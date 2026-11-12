@@ -82,11 +82,11 @@ Claude.ai Cowork; Cursor, Gemini CLI and Kiro are re-expressed against the same 
 
 Each skill states who may invoke it: **user only**, **agent only**, or **both** (the default).
 
-| Audience   | Claude Code                | Codex                                                           | Claude.ai Chat / Cowork |
-| ---------- | -------------------------- | --------------------------------------------------------------- | ----------------------- |
-| user only  | native                     | native, through a generated `agents/openai.yaml` beside a skill | fallback                |
-| agent only | native                     | fallback                                                        | fallback                |
-| both       | native                     | native                                                          | native                  |
+| Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork |
+| ---------- | ----------- | --------------------------------------------------------------- | ----------------------- |
+| user only  | native      | native, through a generated `agents/openai.yaml` beside a skill | fallback                |
+| agent only | native      | fallback                                                        | fallback                |
+| both       | native      | native                                                          | native                  |
 
 **User only, where the host cannot enforce it.** Default fallback: the skill is omitted for that
 host and the build warns, naming the skill and the host, so the author can confirm the plugin still
@@ -150,14 +150,14 @@ A hook is described by two concepts:
   starting or stopping, or the agent stopping.
 - **Power:** what a hook may do at that moment.
 
-| Power          | Affects what happens next |
-| -------------- | ------------------------- |
-| observe        | no                        |
-| add context    | no                        |
-| block          | yes                       |
-| change input   | yes                       |
-| ask the user   | yes                       |
-| change output  | yes                       |
+| Power         | Affects what happens next |
+| ------------- | ------------------------- |
+| observe       | no                        |
+| add context   | no                        |
+| block         | yes                       |
+| change input  | yes                       |
+| ask the user  | yes                       |
+| change output | yes                       |
 
 Hosts that share an event name do not necessarily grant the same powers at it. Portability is
 decided by the capability grid (§7), never by the name.
@@ -192,13 +192,13 @@ pass the answer to the host.
 Each hook declares what happens on a targeted host that does not grant a requested power at that
 moment.
 
-| Fallback | Meaning                                                    |
-| -------- | ---------------------------------------------------------- |
-| stricter | Substitute a more restrictive power, where one exists.     |
-| weaker   | Substitute a less effective power.                         |
-| late     | Deliver after the fact. Valid only under §6.5.             |
-| omit     | Leave the hook out on that host.                           |
-| required | No fallback. The build fails for that host.                |
+| Fallback | Meaning                                                |
+| -------- | ------------------------------------------------------ |
+| stricter | Substitute a more restrictive power, where one exists. |
+| weaker   | Substitute a less effective power.                     |
+| late     | Deliver after the fact. Valid only under §6.5.         |
+| omit     | Leave the hook out on that host.                       |
+| required | No fallback. The build fails for that host.            |
 
 - For **observe** and **add context**, the default is `late` where §6.5 allows it and `omit`
   otherwise, with a warning.
@@ -246,20 +246,20 @@ themselves.
 Each item is an evaluation against the real host. Until it passes, the corresponding projection is
 available only when an author opts in.
 
-| #   | Question                                                                                                              | Hosts                |
-| --- | --------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?           | Codex                |
-| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?                   | Claude Code          |
-| 3   | Does "run once, store, re-surface after compaction" reproduce that behaviour?                                         | Codex, Claude.ai     |
-| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?                 | all                  |
-| 5   | Does the 1,024-character description limit hold enough triggers for a generated entry-point skill?                    | all                  |
-| 6   | Does a prefixed, not-for-direct-use skill name change how readily the agent selects the skill?                        | Codex, Claude.ai     |
-| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload?        | Claude.ai            |
-| 8   | Which hook events fire, and with which powers?                                                                        | Claude.ai Cowork     |
-| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?               | Codex                |
-| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                                      | Codex                |
-| 11  | How is a failed tool call delivered for each tool type?                                                               | Codex                |
-| 12  | Are `allowed-tools` and skill arguments honoured?                                                                     | Codex, Claude.ai     |
+| #   | Question                                                                                                       | Hosts            |
+| --- | -------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?    | Codex            |
+| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?            | Claude Code      |
+| 3   | Does "run once, store, re-surface after compaction" reproduce that behaviour?                                  | Codex, Claude.ai |
+| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?          | all              |
+| 5   | Does the 1,024-character description limit hold enough triggers for a generated entry-point skill?             | all              |
+| 6   | Does a prefixed, not-for-direct-use skill name change how readily the agent selects the skill?                 | Codex, Claude.ai |
+| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload? | Claude.ai        |
+| 8   | Which hook events fire, and with which powers?                                                                 | Claude.ai Cowork |
+| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?        | Codex            |
+| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                               | Codex            |
+| 11  | How is a failed tool call delivered for each tool type?                                                        | Codex            |
+| 12  | Are `allowed-tools` and skill arguments honoured?                                                              | Codex, Claude.ai |
 
 ## 9. Open questions
 
