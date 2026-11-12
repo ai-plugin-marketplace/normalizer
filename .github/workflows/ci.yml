@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck / Lint / Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Read the pinned template revision (single source of truth: .github/template-repo.rev).
+      # Validate the format here so a malformed or empty pin fails with a clear message instead
+      # of an opaque checkout error from the next step.
+      - name: Read pinned template revision
+        id: template-rev
+        run: |
+          sha="$(tr -d '[:space:]' < .github/template-repo.rev)"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error file=.github/template-repo.rev::Expected a single full 40-character hex SHA, got: '$sha'" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Second checkout of the template repo (separate path), pinned to the revision the
+      # Gemini/Kiro bundle parity suites are known to pass against.
+      - name: Checkout pinned template repo
+        uses: actions/checkout@v4
+        with:
+          repository: ai-plugin-marketplace/template
+          ref: ${{ steps.template-rev.outputs.sha }}
+          path: .template-repo
+
+      - uses: pnpm/action-setup@v4
+        # version is read from package.json#packageManager — do not duplicate here
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Single validation gate: typecheck + API report, lint, tests, knip, formatting.
+      # AIPM_TEMPLATE_REPO points the bundle parity suites at the pinned checkout above;
+      # AIPM_REQUIRE_TEMPLATE turns a missing or incomplete checkout into a hard test failure
+      # instead of the local skip-with-reason behavior (see src/test-support/template-repo.ts).
+      - name: Check
+        run: pnpm run check
+        env:
+          AIPM_TEMPLATE_REPO: ${{ github.workspace }}/.template-repo
+          AIPM_REQUIRE_TEMPLATE: '1'
+
+  pack:
+    name: Package shape (pnpm pack)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run build
+
+      - run: pnpm pack

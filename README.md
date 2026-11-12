@@ -1,0 +1,73 @@
+# @ai-plugin-marketplace/normalizer
+
+Host normalization for AI coding-assistant content.
+
+Each agent host (Claude Code, Codex, Cursor, Gemini CLI, Kiro, Open Plugins, the Vercel Skills
+CLI) accepts plugin content in its own shape. This package holds what is known about those
+shapes and the code that carries one authored source to each of them:
+
+- **Schemas and validators** for each host's manifests, MCP config, hooks files and frontmatter.
+- **Hook transforms** that turn a `hooks/claude.yaml` source into each host's hooks file.
+- **Runtime adapters** that generated hooks call: the hook payload adapter, which presents every
+  host's hook payload to a handler in one shape, and the Cursor controller shim.
+- **Manifest scaffolds** for a new plugin, per host.
+- **Bundlers** for hosts that install a single extension per repository (Gemini, Kiro).
+
+It works on a plugin's own content: a plugin directory, a hooks file, a manifest. It has no
+knowledge of where plugins live in a repository, how they are discovered, or how a marketplace
+registry lists them. [`@ai-plugin-marketplace/core`](https://github.com/ai-plugin-marketplace/tools)
+builds that structure on top of this package.
+
+## Install
+
+```sh
+pnpm add @ai-plugin-marketplace/normalizer
+```
+
+Requires Node.js 20 or later. The package is ESM-only.
+
+## Usage
+
+All exports come from the package root; there are no public subpaths.
+
+```ts
+import {
+  convertClaudeHooksYamlToCursorJson,
+  validateClaudePlugin,
+  type Finding,
+} from '@ai-plugin-marketplace/normalizer';
+
+// Project a Claude-dialect hooks source onto Cursor's hooks file.
+const cursorHooksJson = convertClaudeHooksYamlToCursorJson(hooksYamlSource);
+
+// Check a plugin directory against what Claude Code accepts.
+const findings: Finding[] = validateClaudePlugin('/path/to/plugin');
+```
+
+The full public surface is recorded in [`api-report/normalizer.api.md`](api-report/normalizer.api.md).
+
+## Specifications
+
+Source comments cite design specifications as `docs/specs/<name>.md`. Those documents live in the
+[tools repository](https://github.com/ai-plugin-marketplace/tools/tree/main/docs/specs), where this
+code originated.
+
+## Development
+
+```sh
+pnpm install
+pnpm run build   # tsc + API Extractor rollup
+pnpm run check   # typecheck, API report, lint, tests, knip, formatting
+```
+
+Some suites compare the Gemini and Kiro bundlers against a checkout of
+[`ai-plugin-marketplace/template`](https://github.com/ai-plugin-marketplace/template). They look
+for it beside this repository, or at the path in `AIPM_TEMPLATE_REPO`, and skip with a reason when
+it is absent. CI checks the template out at the revision pinned in `.github/template-repo.rev` and
+sets `AIPM_REQUIRE_TEMPLATE=1` so a missing checkout fails instead of skipping.
+
+Changes that affect the published package need a changeset: `pnpm changeset`.
+
+## License
+
+MIT

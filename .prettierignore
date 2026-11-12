@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+node_modules
+dist
+temp
+*.tsbuildinfo
+.template-repo
+
+# Generated API surface (API Extractor)
+api-report

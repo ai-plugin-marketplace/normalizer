@@ -1,0 +1,23 @@
+node_modules/
+dist/
+temp/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+*.local.*
+.env
+.env.*
+!.env.example
+scratch/
+
+# Claude Code local configuration
+.claude/*.local.*
+.claude/worktrees/
+
+# CI-only checkout of ai-plugin-marketplace/template at the pinned revision (see
+# .github/template-repo.rev, .github/workflows/ci.yml). Never committed.
+/.template-repo/
+
+# Local `pnpm pack` output
+*.tgz

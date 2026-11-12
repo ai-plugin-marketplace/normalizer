@@ -1,0 +1,73 @@
+/**
+ * `@ai-plugin-marketplace/normalizer` — host normalization for AI coding-assistant content.
+ *
+ * This package knows what each agent host accepts and how to carry one authored source to each
+ * host's native form: per-host schemas and validators, the hook transforms that turn
+ * `hooks/claude.yaml` into each host's hooks file, the runtime adapters those generated hooks
+ * call (the hook payload adapter and the Cursor controller shim), per-host manifest scaffolds,
+ * and the single-artifact bundlers for hosts that install one extension per repository.
+ *
+ * It operates on a plugin's own content: a plugin directory, a hooks file, a manifest. It knows
+ * nothing about where plugins live in a repository, how they are discovered, or how a
+ * marketplace registry lists them; that structure belongs to the tooling built on top of it.
+ *
+ * Only the exports listed here are part of the public contract, and the package root is the only
+ * public import path.
+ *
+ * @packageDocumentation
+ */
+
+export type { Finding, FindingCode } from './findings.js';
+
+// Hook payload adapter: the generated script that presents every host's hook payload to a
+// handler in one shape.
+export {
+  PAYLOAD_ADAPTER_CONTRACT_VERSION,
+  PAYLOAD_ADAPTER_FILENAME,
+  PAYLOAD_ADAPTER_SOURCE,
+} from './hooks/payload-adapter.js';
+
+// Claude: the authoring dialect for hooks, and a host in its own right.
+export { claudeHookEventSchema, claudeHooksFileSchema } from './targets/claude/schemas.js';
+export type { ClaudeHooksFile } from './targets/claude/schemas.js';
+export { convertClaudeHooksYamlToJson, parseClaudeHooksYaml } from './targets/claude/transform.js';
+export { validateClaudePlugin } from './targets/claude/validate.js';
+export { scaffoldClaudeFiles } from './targets/claude/scaffold.js';
+
+// Codex
+export { validateCodexPlugin } from './targets/codex/validate.js';
+export { scaffoldCodexFiles } from './targets/codex/scaffold.js';
+
+// Cursor
+export {
+  convertClaudeHooksYamlToCursorJson,
+  cursorDocHasGatingHook,
+} from './targets/cursor/transform.js';
+export { CURSOR_SHIM_FILENAME, CURSOR_SHIM_RUNNER_SOURCE } from './targets/cursor/shim-runner.js';
+export { validateCursorPlugin } from './targets/cursor/validate.js';
+export { scaffoldCursorFiles } from './targets/cursor/scaffold.js';
+
+// Gemini
+export { convertClaudeHooksYamlToGeminiJson } from './targets/gemini/transform.js';
+export { bundleGeminiPlugin } from './targets/gemini/bundle.js';
+export type { BundleGeminiPluginResult } from './targets/gemini/bundle.js';
+export { validateGeminiPlugin } from './targets/gemini/validate.js';
+export { scaffoldGeminiFiles } from './targets/gemini/scaffold.js';
+
+// Kiro
+export { bundleKiroPlugin } from './targets/kiro/bundle.js';
+export type { BundleKiroPluginResult } from './targets/kiro/bundle.js';
+export { validateKiroPlugin } from './targets/kiro/validate.js';
+export { scaffoldKiroFiles } from './targets/kiro/scaffold.js';
+
+// Open Plugins
+export { validateOpenPluginsPlugin } from './targets/open-plugins/validate.js';
+export { scaffoldOpenPluginsFiles } from './targets/open-plugins/scaffold.js';
+
+// Vercel Skills
+export { validateVercelPlugin } from './targets/vercel/validate.js';
+export { scaffoldVercelFiles } from './targets/vercel/scaffold.js';
+
+// Shared scaffold contract
+export { INITIAL_PLUGIN_VERSION } from './targets/scaffold-kit.js';
+export type { ScaffoldedFile, TargetScaffoldOptions } from './targets/scaffold-kit.js';

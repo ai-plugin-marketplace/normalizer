@@ -1,0 +1,71 @@
+{
+  "name": "@ai-plugin-marketplace/normalizer",
+  "version": "0.0.0",
+  "description": "Host normalization for AI coding-assistant content: per-host schemas, validators, transforms, and the adapters that carry one authored source to each agent host.",
+  "type": "module",
+  "author": "Mike North <michael.l.north@gmail.com>",
+  "packageManager": "pnpm@10.30.3",
+  "main": "./dist/index.js",
+  "types": "./dist/normalizer.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/normalizer.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc --build && api-extractor run --local",
+    "check": "concurrently --success all --names \"api-report,lint,test,knip,format\" --prefix \"[{name}]\" \"pnpm run check:api-report\" \"pnpm run check:lint-ts\" \"pnpm run test\" \"pnpm run check:knip\" \"pnpm run check:format\"",
+    "check:typecheck": "tsc --build",
+    "check:lint-ts": "eslint src",
+    "check:api-report": "tsc --build && api-extractor run",
+    "check:knip": "knip",
+    "check:format": "prettier --check .",
+    "fix:api-report": "tsc --build && api-extractor run --local",
+    "fix:lint-ts": "eslint src --fix",
+    "fix:format": "prettier --write .",
+    "test": "vitest run",
+    "clean": "tsc --build --clean && rimraf dist temp *.tsbuildinfo",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish"
+  },
+  "dependencies": {
+    "yaml": "^2.7.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@api-extractor-tools/eslint-plugin": "^0.1.1",
+    "@changesets/changelog-github": "^0.7.0",
+    "@changesets/cli": "^2.31.0",
+    "@eslint/js": "^9.18.0",
+    "@microsoft/api-extractor": "^7.58.7",
+    "@types/node": "^22.10.2",
+    "concurrently": "^10.0.0",
+    "eslint": "^9.18.0",
+    "eslint-config-prettier": "^10.0.1",
+    "knip": "^6.15.0",
+    "prettier": "^3.4.2",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^3.0.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-plugin-marketplace/normalizer.git"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
