@@ -51,7 +51,7 @@ function parseFrontmatter(content: string): Record<string, unknown> | undefined 
  * `CLAUDE_TO_GEMINI_TOOLS` produces a soft `schema-invalid` finding indicating
  * it will be dropped from the Gemini bundle.
  *
- * Per §10.2 soft findings do not flip `ValidationResult.passed`.
+ * Soft findings describe portability concerns while leaving native-target content usable.
  */
 function checkAgentToolTranslations(pluginDir: string, pluginName: string): Finding[] {
   const findings: Finding[] = [];

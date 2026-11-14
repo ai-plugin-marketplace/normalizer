@@ -5,7 +5,8 @@
  * rejected filenames merely containing consecutive dots (e.g. `./my..config.json`). Traversal is a
  * whole `..` path SEGMENT — split on both `/` and `\` so a Windows-style `..\` cannot slip through.
  *
- * @see docs/specs/open-plugins-target.md §7 (traversal hardening)
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md#41-general-requirements
  */
 
 import { describe, expect, it } from 'vitest';
