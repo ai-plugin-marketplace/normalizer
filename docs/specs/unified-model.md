@@ -1,8 +1,8 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.1.0
-**Last updated:** 2026-11-11
+**Spec version:** 0.2.0
+**Last updated:** 2026-11-14
 **Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
 
@@ -36,10 +36,13 @@ host or a tool that derives each host's form from one source. This package is th
   project"; an author who knows a skill only makes sense on some hosts says so by targeting (§4.1).
 - **No silent loss of a safeguard.** Where intent is a restriction, the normalizer never relaxes it
   on a host without the author having chosen that outcome (§4.3, §6.4).
-- **A projection ships only with evidence.** Every projection that is not the host's native feature
-  is backed by an evaluation against the real host before it is enabled by default (§8).
-- **Late is not the same as before.** A projection may deliver a moment after the fact only when a
-  hook at that moment can do nothing but observe (§6.5).
+- **Projection defaults require evidence.** A projection requires an evaluation against the real
+  host before it is enabled by default; until then, it requires the author's opt-in (§8). This gate
+  applies only to projections. A mapping documented as native by the host is enabled by default,
+  with an unverified grid entry until its evaluation passes (§7).
+- **Late is not the same as before.** A projection may deliver a moment after the fact only if none
+  of the hook's requested powers at that moment can change the outcome: the requested powers must
+  be limited to **observe** and **add context**. This is the late-delivery rule used in §6.4 and §6.5.
 
 ## 4. Shape of the model
 
@@ -50,14 +53,14 @@ Every feature in the model has the same two parts:
 
 The normalizer reports one outcome per feature per host:
 
-| Outcome  | Meaning                                                             |
-| -------- | ------------------------------------------------------------------- |
-| native   | The host has the feature; the normalizer emits its native form.     |
-| stricter | A more restrictive substitute is emitted.                           |
-| weaker   | A less effective substitute is emitted.                             |
-| late     | The moment is delivered after the fact (observe-only moments only). |
-| widened  | A restriction was relaxed because the author chose that fallback.   |
-| omitted  | The feature is left out of that host's output.                      |
+| Outcome  | Meaning                                                                     |
+| -------- | --------------------------------------------------------------------------- |
+| native   | The host has the feature; the normalizer emits its native form.             |
+| stricter | A more restrictive substitute is emitted.                                   |
+| weaker   | A less effective substitute is emitted.                                     |
+| late     | The moment is delivered after the fact, subject to §3's late-delivery rule. |
+| widened  | A restriction was relaxed because the author chose that fallback.           |
+| omitted  | The feature is left out of that host's output.                              |
 
 ### 4.1 Host targeting
 
@@ -95,19 +98,30 @@ works without it. The author may instead choose **widen**: the skill is emitted 
 both on that host only. The restriction stays enforced on every host that supports it. Stating
 audience "both" is a different statement: it relaxes the restriction everywhere.
 
-**Agent only, where the host cannot hide it.** The skill is emitted as a plain reference file, not
-a skill. It is reached through a conditional-read table (rows of "when this happens, read this
+**Agent only, where the host cannot hide it.** The conditional-read projection emits the content
+as a plain reference file. It is reached through a table (rows of "when this happens, read this
 file") in a skill body:
 
 - in each skill that already references it, when there are any;
 - otherwise in one generated entry-point skill for the plugin, whose description carries the
   triggers and whose body is the table.
 
-This relies only on the progressive-disclosure behaviour the Agent Skills specification already
-requires of a host. If evaluation shows it to be unreliable on a host, the fallback is to keep the
-skill and rename it with a prefix that marks it as not for direct use. Skill names permit only
-lowercase letters, digits and single hyphens, up to 64 characters, and must match the directory
-name, so the prefix takes the form `agent-only-`.
+The conditional-read projection uses the progressive-disclosure behaviour described by the Agent
+Skills specification, but its reliability requires evaluation (§8). If it is unavailable or has
+not passed evaluation for a host, the default is to omit the skill from that host and issue a build
+warning naming the skill and host. The author can opt into an unevaluated projection under §3.
+
+The author may instead opt to keep a skill with an `agent-only-` prefix on that host. The prefix
+signals the intended audience but leaves direct user invocation possible, so the report records
+`widened`. This fallback is never selected automatically, including when the conditional-read
+projection fails evaluation.
+
+Skill names permit only lowercase letters, digits and single hyphens, up to 64 characters, and must
+match the directory name. A prefixed skill uses the prefixed name for its directory too. If the
+result exceeds 64 characters or conflicts with another skill's name in that host's output, the
+build fails for that host. The diagnostic identifies both skills for a collision, or the skill and
+the 64-character limit for an overlong name. For example, a 53-character name fits with the prefix;
+a 54-character name does not. Prefixing `foo` conflicts with an existing `agent-only-foo` skill.
 
 ### 5.2 Invocation references
 
@@ -132,13 +146,31 @@ every build, independent of any projection.
 
 ### 5.4 Dynamic context
 
-Intent: the output of a command is part of the skill's content at the moment the skill loads.
+Intent: each activation of a skill runs its command and supplies the current output as skill
+content. After compaction, the output from the most recent activation is re-surfaced. A second
+activation after external state changes must supply fresh output, even within the same session.
 
-- Claude Code: native.
-- Elsewhere: a projection in which the command is run once when the skill is first used, its output
-  is stored in a file, and the agent is pointed back at that file after the conversation is
-  compacted. This is experimental until evaluated (§8), including a check of what the native
-  behaviour does after compaction, since that is the behaviour being reproduced.
+- **Claude Code:** native, with the command evaluated on every activation.
+- **Hosts with hooks:** prefer a projection that detects activation through the host's tool calls
+  and injects the command's output as context:
+  - If the host has a dedicated skill tool, an after-tool hook matches that tool and runs on each
+    activation.
+  - If activation reads `SKILL.md` through a file or shell tool, a before-tool or after-tool hook
+    matches a read of that plugin's skill path.
+  - Explicit invocation can load a skill without a tool call. A prompt-submitted hook must also
+    match the host's invocation form, such as `$name` on Codex, or the report must identify that
+    activation gap.
+- **Hosts without hooks:** the fallback projection adds an instruction at the start of the skill
+  body telling the agent to run the command on every activation.
+
+Both projections retain the latest command output in a file and point the agent back to it after
+compaction; each activation refreshes it. Their ability to deliver that content requires
+evaluation against the real host (§8), including repeated activations with changed state and
+behaviour after compaction. They are subject to the projection opt-in gate in §3.
+
+On Codex, a plugin that includes hooks cannot appear in the public plugin directory. Choosing the
+hook-based projection therefore requires an explicit author choice for each plugin; its preference
+over the body rewrite never makes it a silent default for Codex.
 
 ## 6. Hooks
 
@@ -176,7 +208,9 @@ decided by the capability grid (§7), never by the name.
 - The canonical model carries a version, so front door and handlers can change independently.
 - The front door lives under the plugin's `hooks/` directory. A top-level `bin/` directory prevents
   a plugin from being installed on some hosts.
-- When several handlers answer the same moment, the most restrictive answer wins.
+- When several handlers answer the same moment, the most restrictive answer wins for the
+  allow / ask / block decision: block takes precedence over ask, and ask over allow. Composition of
+  other effects, such as input rewrites and added context, remains an open question (§9).
 
 The front door replaces the separately generated payload adapter and Cursor controller shim, which
 become parts of it.
@@ -185,8 +219,8 @@ become parts of it.
 
 Each hook declares the powers its handler needs. The declaration is required, because a handler's
 language is the author's choice and its behaviour cannot be inferred. If a handler returns an
-answer that uses a power it did not request, the front door treats that as an error and does not
-pass the answer to the host.
+answer that uses a power it did not request, the front door rejects the answer and handles it as a
+runtime failure under §6.4, including reporting the failure.
 
 ### 6.4 Fallback
 
@@ -201,8 +235,8 @@ moment.
 | omit     | Leave the hook out on that host.                       |
 | required | No fallback. The build fails for that host.            |
 
-- For **observe** and **add context**, the default is `late` where §6.5 allows it and `omit`
-  otherwise, with a warning.
+- For hooks requesting only **observe** and **add context**, the default is `late` where delivery
+  is possible under §3's late-delivery rule and `omit` otherwise, with a warning.
 - For powers that **affect what happens next**, there is **no default**. If a plugin targets a host
   that cannot grant the power, the build fails for that host until the author states a fallback.
 
@@ -210,13 +244,21 @@ One substitution is applied by the front door regardless of fallback, because th
 unsafe: on a host where answering "ask the user" at a moment causes the action to proceed, the
 front door never emits it. The hook's declared fallback decides what is emitted instead.
 
+**Runtime failures.** If a handler crashes, times out, or produces an invalid answer, and any of
+the hook's requested powers affects what happens next, the front door blocks the action whenever
+the host can block at that moment. If blocking is unavailable, the front door applies the hook's
+declared fallback. The failure is reported in either case. An answer using an unrequested power is
+invalid and follows this same policy; rejecting it must not silently allow a protected action to
+proceed. For example, if a handler requesting `block` returns a denial together with unrequested
+context, the front door reports the invalid answer and blocks wherever the host can do so.
+
 ### 6.5 Synthesized moments
 
 Where a host has no event for a moment, the front door may raise the moment itself, by keeping a
 small snapshot in the plugin's data directory and comparing it each time the front door runs.
 
-- This is permitted **only for moments at which a hook can do nothing but observe or add context**.
-  A moment at which a hook could have changed the outcome is never synthesized.
+- Synthesis must satisfy §3's late-delivery rule for the hook's requested powers. An informational
+  context update can be delivered this way; a request to block an earlier action cannot.
 - A synthesized moment is `late`: a change made outside the agent is noticed at the next event the
   host does deliver.
 - Synthesis is an optional layer. A plugin with no hook that needs it carries none of it.
@@ -224,11 +266,17 @@ small snapshot in the plugin's data directory and comparing it each time the fro
 ### 6.6 Event mapping
 
 - The **portable core** is the set of moments at which at least two targeted hosts grant some
-  power, as recorded in the grid.
-- Any other event is written explicitly as specific to one host, passed through to that host, and
-  reported as available there only.
+  power, as recorded in the grid. Native and synthesized availability both count; synthesis remains
+  subject to §3's late-delivery rule and projection evaluation gate. A moment need not have a
+  native event on both hosts to belong to the core.
+- A moment available on only one targeted host is written explicitly as specific to that host,
+  passed through there, and reported as available there only.
 - Tool-related moments match on tool names, which differ per host. Matchers are written against a
-  shared tool vocabulary that the front door translates.
+  shared tool vocabulary that the front door translates. Capability checks compare each hook's
+  matcher with the grid's tool scope, including any narrower scope for output rewriting (§7).
+  Matching an uncovered tool requires the declared fallback, or a build failure where no fallback
+  is available. For example, Codex's before-tool event excludes hosted tools such as web search;
+  a blocking hook matching those tools cannot rely on that event for coverage.
 
 ## 7. The capability grid
 
@@ -237,30 +285,39 @@ documented schema and tests, and the transforms read it instead of encoding supp
 themselves.
 
 - For skills: per host, each feature in §5 and how it is expressed there.
-- For hooks: per host and moment, the powers granted, and the native event that delivers it.
+- For hooks: per host and moment, the powers granted, whether availability is native or
+  synthesized, and the native event or synthesis mechanism that delivers it.
+- For tool-related moments: the tools covered by the event, the tools whose output can be
+  rewritten, and any output constraints. An event's presence alone does not establish support for
+  every tool matched by a hook (§6.6).
 - Each entry records its evidence: a link to the host's own documentation, or an evaluation.
   Entries that rest on documentation alone are marked as unverified until an evaluation confirms
-  them.
+  them. Mappings described as native in the host's documentation default on while unverified.
+  Projections use the evaluation gate in §3 and §8, including synthesized moments.
 
 ## 8. Evaluations required before defaults are set
 
-Each item is an evaluation against the real host. Until it passes, the corresponding projection is
-available only when an author opts in.
+Each item is an evaluation against the real host. The opt-in gate applies to projections only:
+until an evaluation passes, the corresponding projection is available only by author opt-in.
+Mappings documented as native by the host default on and remain marked unverified in the grid
+until their evaluations pass. Evaluating a native mapping does not make it subject to the
+projection gate. Codex's per-plugin choice for hook-based dynamic context also applies (§5.4).
 
-| #   | Question                                                                                                                                                | Hosts            |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?                                             | Codex            |
-| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?                                                     | Claude Code      |
-| 3   | Does "run once, store, re-surface after compaction" reproduce that behaviour?                                                                           | Codex, Claude.ai |
-| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?                                                   | all              |
-| 5   | Does the description length each host accepts (the Agent Skills format allows 1,024 characters) hold enough triggers for a generated entry-point skill? | all              |
-| 6   | Does a prefixed, not-for-direct-use skill name change how readily the agent selects the skill?                                                          | Codex, Claude.ai |
-| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload?                                          | Claude.ai        |
-| 8   | Which hook events fire, and with which powers?                                                                                                          | Claude.ai Cowork |
-| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?                                                 | Codex            |
-| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                                                                        | Codex            |
-| 11  | How is a failed tool call delivered for each tool type?                                                                                                 | Codex            |
-| 12  | Are `allowed-tools` and skill arguments honoured?                                                                                                       | Codex, Claude.ai |
+| #   | Question                                                                                                                                                                    | Hosts            |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?                                                                 | Codex            |
+| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?                                                                         | Claude Code      |
+| 3   | Do the dynamic-context projections run the command on every activation, refresh output when state changes, and re-surface the latest output after compaction?               | Codex, Claude.ai |
+| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?                                                                       | all              |
+| 5   | Does the description length each host accepts (the Agent Skills format allows 1,024 characters) hold enough triggers for a generated entry-point skill?                     | all              |
+| 6   | When an author chooses the prefixed-skill fallback, how does the prefix affect the agent's selection of the skill?                                                          | Codex, Claude.ai |
+| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload?                                                              | Claude.ai        |
+| 8   | Which hook events fire, and with which powers?                                                                                                                              | Claude.ai Cowork |
+| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?                                                                     | Codex            |
+| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                                                                                            | Codex            |
+| 11  | How is a failed tool call delivered for each tool type?                                                                                                                     | Codex            |
+| 12  | Are `allowed-tools` and skill arguments honoured?                                                                                                                           | Codex, Claude.ai |
+| 13  | Does a hook reliably fire for implicit activation, explicit invocation and activation after compaction, add context at each point, and have that context used by the agent? | Codex            |
 
 ## 9. Open questions
 
@@ -269,5 +326,7 @@ available only when an author opts in.
 - How hooks should be run on Windows, and so what form the front door takes there.
 - Where requested power and fallback are declared: beside each hook in the hooks source, or in the
   plugin's configuration.
+- How to compose several handlers' effects beyond the allow / ask / block decision, including two
+  input rewrites or two context additions.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
   floor and not yet modelled.
