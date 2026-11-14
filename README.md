@@ -71,3 +71,9 @@ Changes that affect the published package need a changeset: `pnpm changeset`.
 ## License
 
 MIT
+
+## Validation
+
+Ordinary checks exclude all real-host acceptance suites (`*.uat.test.ts`), including the Cursor UAT.
+Set `LIVE_HOST_TESTS=1` only when intentionally running those suites. The private evaluation
+harness uses its own independent `EVALS_LIVE=1` execution switch.

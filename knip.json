@@ -6,8 +6,9 @@
     "evals/cli.ts",
     "evals/recorder.ts",
     "evals/nonce.ts",
-    "evals/mcp-error.ts"
+    "evals/mcp-error.ts",
+    "test/**/*.test.ts"
   ],
-  "project": ["src/**/*.ts", "evals/*.ts"],
+  "project": ["src/**/*.ts", "evals/*.ts", "test/*.ts"],
   "ignoreBinaries": ["cursor-agent"]
 }

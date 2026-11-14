@@ -7,7 +7,8 @@ list, and lint prevents imports from `src/`.
 ## Offline use
 
 Install with the frozen lockfile. `pnpm run check` includes these tests and strict type checking.
-Real-host UAT suites are excluded unless `EVALS_LIVE=1`. Ordinary validation needs no credentials.
+All real-host acceptance suites (including the Cursor UAT) are excluded unless `LIVE_HOST_TESTS=1`.
+The harness retains its separate `EVALS_LIVE=1` execution opt-in. Ordinary validation needs no credentials.
 
 Preview one trial with zero-based prompt and repetition indices:
 
