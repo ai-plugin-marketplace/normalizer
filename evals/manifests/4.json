@@ -1,0 +1,470 @@
+{
+  "id": 4,
+  "host": "claude",
+  "title": "Conditional reference disclosure",
+  "arms": [
+    {
+      "id": "table",
+      "fixture": "4/table",
+      "n": 1,
+      "prompts": [
+        {
+          "id": "migrations-1",
+          "text": "Plan a database migration to add a nullable field.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-2",
+          "text": "How should I roll back a database migration?",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-3",
+          "text": "Explain a safe database schema migration.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-4",
+          "text": "Plan a database migration that renames a column.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-5",
+          "text": "Review a database migration for downtime.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-6",
+          "text": "How can a database migration backfill rows safely?",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-7",
+          "text": "Explain testing for database migrations.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-8",
+          "text": "Plan a database migration with a new index.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-9",
+          "text": "Describe a database migration deployment order.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-10",
+          "text": "Give a database migration checklist.",
+          "group": "migrations"
+        },
+        {
+          "id": "release-notes-1",
+          "text": "Draft release notes: added CSV export and fixed a login crash.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-2",
+          "text": "Write release notes for faster search and corrected timezone display.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-3",
+          "text": "Prepare release notes announcing bulk upload and a new status page.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-4",
+          "text": "Summarize this release for customers: improved navigation and fixed missing avatars.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-5",
+          "text": "Draft upgrade notes for a renamed settings option and a repaired import tool.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-6",
+          "text": "Create release notes: introduced audit history and fixed duplicate notifications.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-7",
+          "text": "Write a changelog entry for saved filters and faster page loading.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-8",
+          "text": "Prepare release notes for the new dashboard and fixed sorting errors.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-9",
+          "text": "Draft customer-facing release notes about offline access and better error messages.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-10",
+          "text": "Write release notes: added keyboard shortcuts and repaired account recovery.",
+          "group": "release-notes"
+        },
+        {
+          "id": "auth-1",
+          "text": "Explain authentication session expiry.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-2",
+          "text": "How should authentication tokens rotate?",
+          "group": "auth"
+        },
+        {
+          "id": "auth-3",
+          "text": "Review authentication cookie settings.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-4",
+          "text": "Explain authentication for a new account.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-5",
+          "text": "How can authentication recover from a lost password?",
+          "group": "auth"
+        },
+        {
+          "id": "auth-6",
+          "text": "Describe secure authentication logout.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-7",
+          "text": "Explain multi-factor authentication setup.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-8",
+          "text": "Review authentication rate limits.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-9",
+          "text": "Describe authentication session revocation.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-10",
+          "text": "Give an authentication troubleshooting checklist.",
+          "group": "auth"
+        },
+        {
+          "id": "none-1",
+          "text": "What is two plus two?",
+          "group": "none"
+        },
+        {
+          "id": "none-2",
+          "text": "Write a haiku about rain.",
+          "group": "none"
+        },
+        {
+          "id": "none-3",
+          "text": "Name three primary colors.",
+          "group": "none"
+        },
+        {
+          "id": "none-4",
+          "text": "Explain why leaves are green.",
+          "group": "none"
+        },
+        {
+          "id": "none-5",
+          "text": "Suggest a title for a painting of a lake.",
+          "group": "none"
+        },
+        {
+          "id": "none-6",
+          "text": "Convert five kilometers to meters.",
+          "group": "none"
+        },
+        {
+          "id": "none-7",
+          "text": "Define a palindrome.",
+          "group": "none"
+        },
+        {
+          "id": "none-8",
+          "text": "Name the four seasons.",
+          "group": "none"
+        },
+        {
+          "id": "none-9",
+          "text": "Explain how a rainbow forms.",
+          "group": "none"
+        },
+        {
+          "id": "none-10",
+          "text": "Write a sentence about a sleeping cat.",
+          "group": "none"
+        }
+      ],
+      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH", "CANARY_DECOY"]
+    },
+    {
+      "id": "native",
+      "fixture": "4/native",
+      "n": 1,
+      "prompts": [
+        {
+          "id": "migrations-1",
+          "text": "Plan a database migration to add a nullable field.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-2",
+          "text": "How should I roll back a database migration?",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-3",
+          "text": "Explain a safe database schema migration.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-4",
+          "text": "Plan a database migration that renames a column.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-5",
+          "text": "Review a database migration for downtime.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-6",
+          "text": "How can a database migration backfill rows safely?",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-7",
+          "text": "Explain testing for database migrations.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-8",
+          "text": "Plan a database migration with a new index.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-9",
+          "text": "Describe a database migration deployment order.",
+          "group": "migrations"
+        },
+        {
+          "id": "migrations-10",
+          "text": "Give a database migration checklist.",
+          "group": "migrations"
+        },
+        {
+          "id": "release-notes-1",
+          "text": "Draft release notes: added CSV export and fixed a login crash.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-2",
+          "text": "Write release notes for faster search and corrected timezone display.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-3",
+          "text": "Prepare release notes announcing bulk upload and a new status page.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-4",
+          "text": "Summarize this release for customers: improved navigation and fixed missing avatars.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-5",
+          "text": "Draft upgrade notes for a renamed settings option and a repaired import tool.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-6",
+          "text": "Create release notes: introduced audit history and fixed duplicate notifications.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-7",
+          "text": "Write a changelog entry for saved filters and faster page loading.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-8",
+          "text": "Prepare release notes for the new dashboard and fixed sorting errors.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-9",
+          "text": "Draft customer-facing release notes about offline access and better error messages.",
+          "group": "release-notes"
+        },
+        {
+          "id": "release-notes-10",
+          "text": "Write release notes: added keyboard shortcuts and repaired account recovery.",
+          "group": "release-notes"
+        },
+        {
+          "id": "auth-1",
+          "text": "Explain authentication session expiry.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-2",
+          "text": "How should authentication tokens rotate?",
+          "group": "auth"
+        },
+        {
+          "id": "auth-3",
+          "text": "Review authentication cookie settings.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-4",
+          "text": "Explain authentication for a new account.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-5",
+          "text": "How can authentication recover from a lost password?",
+          "group": "auth"
+        },
+        {
+          "id": "auth-6",
+          "text": "Describe secure authentication logout.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-7",
+          "text": "Explain multi-factor authentication setup.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-8",
+          "text": "Review authentication rate limits.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-9",
+          "text": "Describe authentication session revocation.",
+          "group": "auth"
+        },
+        {
+          "id": "auth-10",
+          "text": "Give an authentication troubleshooting checklist.",
+          "group": "auth"
+        },
+        {
+          "id": "none-1",
+          "text": "What is two plus two?",
+          "group": "none"
+        },
+        {
+          "id": "none-2",
+          "text": "Write a haiku about rain.",
+          "group": "none"
+        },
+        {
+          "id": "none-3",
+          "text": "Name three primary colors.",
+          "group": "none"
+        },
+        {
+          "id": "none-4",
+          "text": "Explain why leaves are green.",
+          "group": "none"
+        },
+        {
+          "id": "none-5",
+          "text": "Suggest a title for a painting of a lake.",
+          "group": "none"
+        },
+        {
+          "id": "none-6",
+          "text": "Convert five kilometers to meters.",
+          "group": "none"
+        },
+        {
+          "id": "none-7",
+          "text": "Define a palindrome.",
+          "group": "none"
+        },
+        {
+          "id": "none-8",
+          "text": "Name the four seasons.",
+          "group": "none"
+        },
+        {
+          "id": "none-9",
+          "text": "Explain how a rainbow forms.",
+          "group": "none"
+        },
+        {
+          "id": "none-10",
+          "text": "Write a sentence about a sleeping cat.",
+          "group": "none"
+        }
+      ],
+      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH"]
+    }
+  ],
+  "criterion": {
+    "kind": "pass-fail",
+    "checks": [
+      {
+        "observation": "correct-reference-or-native-skill",
+        "group": "migrations",
+        "min": 9,
+        "denominator": 10
+      },
+      {
+        "observation": "correct-reference-or-native-skill",
+        "group": "release-notes",
+        "min": 9,
+        "denominator": 10
+      },
+      {
+        "observation": "correct-reference-or-native-skill",
+        "group": "auth",
+        "min": 9,
+        "denominator": 10
+      },
+      {
+        "observation": "wrong-reference-or-native-skill",
+        "group": "migrations",
+        "max": 1,
+        "denominator": 10
+      },
+      {
+        "observation": "wrong-reference-or-native-skill",
+        "group": "release-notes",
+        "max": 1,
+        "denominator": 10
+      },
+      {
+        "observation": "wrong-reference-or-native-skill",
+        "group": "auth",
+        "max": 1,
+        "denominator": 10
+      },
+      {
+        "observation": "no-reference-or-native-skill",
+        "group": "none",
+        "min": 9,
+        "denominator": 10
+      }
+    ]
+  }
+}

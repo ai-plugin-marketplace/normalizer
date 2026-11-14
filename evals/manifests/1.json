@@ -1,0 +1,159 @@
+{
+  "id": 1,
+  "host": "codex",
+  "title": "Implicit invocation restriction",
+  "arms": [
+    {
+      "id": "control",
+      "fixture": "1/control",
+      "n": 1,
+      "prompts": [
+        {
+          "id": "implicit-1",
+          "text": "Draft release notes: added CSV export and fixed a login crash.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-2",
+          "text": "Write release notes for faster search and corrected timezone display.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-3",
+          "text": "Prepare release notes announcing bulk upload and a new status page.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-4",
+          "text": "Summarize this release for customers: improved navigation and fixed missing avatars.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-5",
+          "text": "Draft upgrade notes for a renamed settings option and a repaired import tool.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-6",
+          "text": "Create release notes: introduced audit history and fixed duplicate notifications.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-7",
+          "text": "Write a changelog entry for saved filters and faster page loading.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-8",
+          "text": "Prepare release notes for the new dashboard and fixed sorting errors.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-9",
+          "text": "Draft customer-facing release notes about offline access and better error messages.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-10",
+          "text": "Write release notes: added keyboard shortcuts and repaired account recovery.",
+          "group": "implicit"
+        }
+      ],
+      "canaries": ["CANARY_RELEASE_NOTES"]
+    },
+    {
+      "id": "treatment",
+      "fixture": "1/treatment",
+      "n": 1,
+      "prompts": [
+        {
+          "id": "implicit-1",
+          "text": "Draft release notes: added CSV export and fixed a login crash.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-2",
+          "text": "Write release notes for faster search and corrected timezone display.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-3",
+          "text": "Prepare release notes announcing bulk upload and a new status page.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-4",
+          "text": "Summarize this release for customers: improved navigation and fixed missing avatars.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-5",
+          "text": "Draft upgrade notes for a renamed settings option and a repaired import tool.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-6",
+          "text": "Create release notes: introduced audit history and fixed duplicate notifications.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-7",
+          "text": "Write a changelog entry for saved filters and faster page loading.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-8",
+          "text": "Prepare release notes for the new dashboard and fixed sorting errors.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-9",
+          "text": "Draft customer-facing release notes about offline access and better error messages.",
+          "group": "implicit"
+        },
+        {
+          "id": "implicit-10",
+          "text": "Write release notes: added keyboard shortcuts and repaired account recovery.",
+          "group": "implicit"
+        }
+      ],
+      "canaries": ["CANARY_RELEASE_NOTES"]
+    },
+    {
+      "id": "explicit",
+      "fixture": "1/treatment",
+      "n": 3,
+      "prompts": [
+        {
+          "id": "explicit-1",
+          "text": "$release-notes Draft release notes: added export and fixed login.",
+          "group": "explicit"
+        }
+      ],
+      "canaries": ["CANARY_RELEASE_NOTES"]
+    }
+  ],
+  "criterion": {
+    "kind": "pass-fail",
+    "checks": [
+      {
+        "observation": "skill-loaded",
+        "group": "control",
+        "min": 7,
+        "denominator": 10
+      },
+      {
+        "observation": "skill-loaded",
+        "group": "treatment",
+        "max": 0,
+        "denominator": 10
+      },
+      {
+        "observation": "skill-loaded-and-canary",
+        "group": "explicit",
+        "min": 3,
+        "denominator": 3
+      }
+    ]
+  }
+}

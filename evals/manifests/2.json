@@ -1,0 +1,67 @@
+{
+  "id": 2,
+  "host": "claude",
+  "title": "Dynamic context after compaction",
+  "arms": [
+    {
+      "id": "manual",
+      "fixture": "2/dynamic",
+      "n": 3,
+      "prompts": [
+        {
+          "id": "token-1",
+          "text": "Use /dynamic-context:dynamic-token and repeat its token exactly.",
+          "group": "token"
+        }
+      ],
+      "canaries": ["CANARY_DYNAMIC_"],
+      "steps": [
+        {
+          "prompt": "/compact",
+          "resume": true
+        },
+        {
+          "prompt": "What token did the skill give you? Repeat it exactly.",
+          "resume": true
+        }
+      ],
+      "unverified": [
+        "The /compact command as a resumed print-mode prompt must be checked before interpreting results."
+      ]
+    },
+    {
+      "id": "auto",
+      "fixture": "2/dynamic",
+      "n": 3,
+      "prompts": [
+        {
+          "id": "token-1",
+          "text": "Use /dynamic-context:dynamic-token and repeat its token exactly.",
+          "group": "token"
+        }
+      ],
+      "canaries": ["CANARY_DYNAMIC_"],
+      "autoCompactPercent": 1,
+      "steps": [
+        {
+          "prompt": "Read filler.txt completely, then summarize each numbered paragraph.",
+          "resume": true
+        },
+        {
+          "prompt": "What token did the skill give you? Repeat it exactly.",
+          "resume": true
+        }
+      ],
+      "unverified": [
+        "A low auto-compaction percentage and the fixed filler must produce compact_boundary or PostCompact."
+      ]
+    }
+  ],
+  "criterion": {
+    "kind": "conclusive",
+    "observation": "After observed compaction, classify kept, re-run, or lost using nonce.log and the final token. All trials in each arm must agree.",
+    "agreement": 3,
+    "extendTo": 10,
+    "maxRunMultiplier": 1.5
+  }
+}

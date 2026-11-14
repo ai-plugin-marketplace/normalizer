@@ -7,3 +7,6 @@ temp
 
 # Generated API surface (API Extractor)
 api-report
+
+# Persisted evaluation reservations are local runtime data.
+evals/state
