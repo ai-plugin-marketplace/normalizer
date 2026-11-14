@@ -1,4 +1,8 @@
 /**
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
+ */
+/**
  * Tests for the Codex per-target validator.
  *
  * Covers:
@@ -185,7 +189,7 @@ describe('validateCodexPlugin — manifest file-ref failures', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Open Plugins conformance advisories (spec §7 / OP-D10) — always SOFT
+// Name portability advisories — always soft for native-target content
 // ---------------------------------------------------------------------------
 
 describe('validateCodexPlugin — open-plugins-conformance advisories', () => {
@@ -198,12 +202,12 @@ describe('validateCodexPlugin — open-plugins-conformance advisories', () => {
     expect(findings.every((f) => f.severity === 'soft')).toBe(true);
   });
 
-  it('emits a SOFT metadata-dir advisory for a stray file in .codex-plugin/', () => {
+  it('emits no metadata-dir advisory for a stray file in .codex-plugin/', () => {
     writeManifest();
     writeFile('.codex-plugin/notes.md', 'stray');
     const adv = validateCodexPlugin(tmpDir).filter((f) => f.code === 'open-plugins-conformance');
-    expect(adv).toHaveLength(1);
-    expect(adv[0]?.message).toContain('notes.md');
+    // spec 1.0.0 §5.1 / §6.1: discovery does not constrain vendor metadata directories.
+    expect(adv).toEqual([]);
   });
 
   it('emits NO advisory for a native-valid, Open-Plugins-conformant plugin', () => {

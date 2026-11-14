@@ -1,49 +1,148 @@
 /**
- * Zod schemas for the Open Plugins target manifests.
+ * Locally supported Agent Plugins manifest and MCP validation, plus the legacy marketplace shape.
  *
- * These schemas are internal to @ai-plugin-marketplace/core — they are not exported from the
- * package root. Per §3.4 of the architecture spec, this module must not import from any sibling
- * targets/<other>/ folder, so the shapes are intentionally duplicated from the other in-place
- * targets (rather than imported) and may diverge independently in the future.
+ * The tagged prose and official JSON Schemas define the portable format. Zod implements those
+ * rules locally: loading never fetches a schema. Manifest parsing strips unknown fields and
+ * ignores unsupported extension data; the filesystem validator reports the required warnings.
+ * Marketplace validation is a separate legacy contract, outside the portable specification.
  *
- * Open Plugins is a vendor-neutral, in-place marketplace target like Claude/Cursor/Codex: its
- * plugin manifest lives at `.plugin/plugin.json` and is consumed in place (no `dist/` bundle, no
- * mechanical transform). Unlike the native targets, Open Plugins is an EXTERNAL standard, so these
- * schemas encode its published prose specification directly.
- *
- * Two grammars are in play (spec §4.2): the toolkit's scaffold slug (`^[a-z][a-z0-9-]*$`, a strict
- * subset) and the Open Plugins `name` grammar encoded here (1–64 chars, lowercase alphanumeric
- * plus `-`/`.`, alphanumeric start AND end, no `--`, no `..`). The schema accepts the FULL spec
- * grammar so a hand-authored manifest using a digit-start or interior-period name still validates
- * (spec OP-D7); it does not narrow to the scaffold slug.
- *
- * No official JSON Schema is published for Open Plugins v1.0.0 and the referenced `plugin-ref`
- * validator is not on npm (verified 2026-07-07). This Zod schema is therefore the sole authority;
- * it is written directly from the prose spec and pinned at Open Plugins v1.0.0.
- *
- * @see https://open-plugins.com/plugin-builders/specification.md
- * @see https://open-plugins.com/plugin-builders/marketplace.md
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
+ * @see https://agent-plugins.org/schemas/1.0.0/plugin.schema.json
+ * @see https://agent-plugins.org/schemas/1.0.0/mcp.schema.json
  */
-
 import { z } from 'zod';
 
 import { openPluginsNameSchema } from '../open-plugins-conformance.js';
 
-// ---------------------------------------------------------------------------
-// Shared sub-schemas
-// ---------------------------------------------------------------------------
+/** Canonical format identifier, independent of this package's release version (§5.2). */
+export const OPEN_PLUGINS_MANIFEST_SCHEMA =
+  'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
 
-// The Open Plugins `name` grammar (spec §2.1) lives in the shared `open-plugins-conformance` module
-// (`openPluginsNameSchema`) — the single source of truth shared with the SOFT conformance advisories
-// that apply the identical grammar to native targets (spec §7). Imported here so a violation is HARD
-// inside the `open-plugins` target while staying a SOFT advisory elsewhere, with no rule duplication.
+/** Canonical MCP format identifier for the same supported specification (§7.2.1). */
+const OPEN_PLUGINS_MCP_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
+
+/** JSON object predicate; arrays and null are not manifest objects. */
+export function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /**
- * A single component/source path (spec §2.1): MUST be `./`-relative with no parent traversal.
- * Backslashes are rejected outright — manifest paths are POSIX-separated, and allowing `\` would
- * let a Windows-style `..\` segment slip past a `/`-only split (e.g. `./a\..\b`). The refine
- * rejects any path that contains a backslash, does not start with `./`, or contains a `..` segment.
+ * Validate JSON object entries without discarding names such as __proto__. Zod's record parser
+ * omits that name; entry tuples retain it, and Object.fromEntries creates own data properties
+ * rather than invoking a prototype setter. Keys and values still receive ordinary Zod validation.
  */
+function jsonRecordSchema<T extends z.ZodType>(
+  valueSchema: T,
+  keySchema: z.ZodType<string> = z.string(),
+) {
+  return z.custom<Record<string, unknown>>(isJsonObject).transform((record, ctx) => {
+    const entries: [string, z.output<T>][] = [];
+    for (const [key, value] of Object.entries(record)) {
+      const parsedKey = keySchema.safeParse(key);
+      const parsedValue = valueSchema.safeParse(value);
+      if (!parsedKey.success) {
+        ctx.addIssue({ code: 'custom', path: [key], message: parsedKey.error.message });
+      }
+      if (!parsedValue.success) {
+        ctx.addIssue({ code: 'custom', path: [key], message: parsedValue.error.message });
+      }
+      if (parsedKey.success && parsedValue.success) {
+        entries.push([parsedKey.data, parsedValue.data]);
+      }
+    }
+    return Object.fromEntries<z.output<T>>(entries);
+  });
+}
+
+/** Closed optional author metadata; syntax beyond JSON types is advisory (§5.4). */
+const manifestAuthorSchema = z
+  .object({
+    name: z.string().optional(),
+    email: z.string().optional(),
+    url: z.string().optional(),
+  })
+  .strict();
+
+/**
+ * Root plugin.json (§5): unknown top-level fields are stripped, never assigned semantics.
+ * No extension namespaces are implemented here. Per §8.1 their values are not validated;
+ * a non-object extensions field is ignored with a warning supplied by the validator.
+ */
+export const openPluginsManifestSchema = z.object({
+  $schema: z.literal(OPEN_PLUGINS_MANIFEST_SCHEMA),
+  name: openPluginsNameSchema,
+  version: z.string().optional(),
+  description: z.string().optional(),
+  author: manifestAuthorSchema.optional(),
+  homepage: z.string().optional(),
+  repository: z.string().optional(),
+  license: z.string().optional(),
+  keywords: z.array(z.string()).optional(),
+  extensions: z.preprocess(
+    (value) => (isJsonObject(value) ? value : undefined),
+    z.record(z.string(), z.unknown()).optional(),
+  ),
+});
+
+/**
+ * Closed MCP transport variants (§7.2.1). Runtime endpoint, executable and containment semantics
+ * are checked by the filesystem validator; arguments and environment values remain opaque.
+ */
+export const openPluginsMcpServerSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('stdio'),
+      command: z.string().min(1),
+      args: z.array(z.string()).optional(),
+      env: jsonRecordSchema(
+        z.string(),
+        z
+          .string()
+          .refine(
+            (key) => key !== 'PLUGIN_ROOT' && key !== 'PLUGIN_DATA',
+            'reserved environment variable',
+          ),
+      ).optional(),
+      cwd: z
+        .string()
+        .regex(/^(?:\.\/|\$\{PLUGIN_ROOT\}(?:\/|$)|\$\{PLUGIN_DATA\}(?:\/|$))/)
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('streamable-http'),
+      url: z.string().min(1),
+      headers: jsonRecordSchema(z.string()).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('sse'),
+      url: z.string().min(1),
+      headers: jsonRecordSchema(z.string()).optional(),
+    })
+    .strict(),
+]);
+
+/**
+ * MCP document boundary (§7.2.2): validate the closed envelope independently so invalid server
+ * entries do not conceal diagnostics for other entries or disable otherwise valid siblings.
+ */
+export const openPluginsMcpEnvelopeSchema = z
+  .object({
+    $schema: z.literal(OPEN_PLUGINS_MCP_SCHEMA),
+    mcpServers: jsonRecordSchema(z.unknown()),
+  })
+  .strict();
+
+/** Complete MCP shape from the official schema, useful for validating an entire document. */
+export const openPluginsMcpSchema = openPluginsMcpEnvelopeSchema.extend({
+  mcpServers: jsonRecordSchema(openPluginsMcpServerSchema),
+});
+
+/** Legacy marketplace sources retain their original lexical path contract. */
 const relativePathSchema = z
   .string()
   .refine(
@@ -51,107 +150,9 @@ const relativePathSchema = z
     'path must be "./"-relative, POSIX-separated (no "\\"), with no ".." parent-traversal segments',
   );
 
-/**
- * A component-path field (`commands` / `agents` / `skills` / `rules` / `hooks` / `mcpServers` /
- * `lspServers` / `outputStyles`), spec §2.1: `string | string[] | { paths, exclusive? }`. Every
- * embedded path is `./`-relative with no `..`. The object form is strict so unknown keys are
- * rejected.
- */
-const componentPathFieldSchema = z.union([
-  relativePathSchema,
-  z.array(relativePathSchema),
-  z
-    .object({
-      paths: z.array(relativePathSchema),
-      exclusive: z.boolean().optional(),
-    })
-    .strict(),
-]);
-
-/**
- * Author/owner object (spec §2.1, §2.4): `{ name, email?, url? }`. Strict so unknown keys are
- * rejected, matching the native targets' author schemas.
- */
-const openPluginsAuthorSchema = z
-  .object({
-    name: z.string(),
-    email: z.string().optional(),
-    url: z.string().optional(),
-  })
-  .strict();
-
-// ---------------------------------------------------------------------------
-// openPluginsManifestSchema — `.plugin/plugin.json`
-// ---------------------------------------------------------------------------
-
-/**
- * Schema for `.plugin/plugin.json` (spec §2.1).
- *
- * The only REQUIRED field is `name` (Open Plugins grammar). All other fields are optional. The
- * component-path fields accept `string | string[] | { paths, exclusive? }` and constrain every
- * path to `./`-relative, no-`..`. Strict (`additionalProperties: false`) at the top level so
- * unknown keys are rejected. `schemaVersion` is accepted but not validated (§9.4 / §12.2),
- * consistent with every other target manifest.
- */
-export const openPluginsManifestSchema = z
-  .object({
-    /** Reserved for future migrex adoption. Accepted but not validated in v0.1.0. */
-    schemaVersion: z.string().optional(),
-
-    /** Plugin name — Open Plugins grammar (spec §2.1). The one required field. */
-    name: openPluginsNameSchema,
-
-    /** Semantic version string (optional). */
-    version: z
-      .string()
-      .regex(/^\d+\.\d+\.\d+/, 'version must be a valid semver string')
-      .optional(),
-
-    /** What this plugin does. */
-    description: z.string().optional(),
-
-    /** Plugin author information. */
-    author: openPluginsAuthorSchema.optional(),
-
-    /** Plugin homepage URL. */
-    homepage: z.string().optional(),
-
-    /** Source repository URL or shorthand. */
-    repository: z.string().optional(),
-
-    /** SPDX license identifier. */
-    license: z.string().optional(),
-
-    /** Discovery keywords. */
-    keywords: z.array(z.string()).optional(),
-
-    /** Path to a logo asset. */
-    logo: z.string().optional(),
-
-    /** Command component paths. */
-    commands: componentPathFieldSchema.optional(),
-
-    /** Agent component paths. */
-    agents: componentPathFieldSchema.optional(),
-
-    /** Skill component paths. */
-    skills: componentPathFieldSchema.optional(),
-
-    /** Rule component paths. */
-    rules: componentPathFieldSchema.optional(),
-
-    /** Hook component paths. */
-    hooks: componentPathFieldSchema.optional(),
-
-    /** MCP server component paths. */
-    mcpServers: componentPathFieldSchema.optional(),
-
-    /** LSP server component paths. */
-    lspServers: componentPathFieldSchema.optional(),
-
-    /** Output-style component paths. */
-    outputStyles: componentPathFieldSchema.optional(),
-  })
+/** Legacy marketplace author identity still requires a name; it is not manifest author metadata. */
+const legacyMarketplaceAuthorSchema = z
+  .object({ name: z.string(), email: z.string().optional(), url: z.string().optional() })
   .strict();
 
 // ---------------------------------------------------------------------------
@@ -159,7 +160,7 @@ export const openPluginsManifestSchema = z
 // ---------------------------------------------------------------------------
 
 /**
- * A single plugin entry in an Open Plugins `marketplace.json` (spec §2.4): required `name` and a
+ * A single plugin entry in an Open Plugins `marketplace.json` (legacy marketplace contract): required `name` and a
  * `./`-relative `source` pointing at the plugin directory, plus optional metadata overrides. Strict
  * so unknown keys are rejected.
  */
@@ -172,14 +173,14 @@ const openPluginsMarketplaceEntrySchema = z
       .string()
       .regex(/^\d+\.\d+\.\d+/, 'version must be a valid semver string')
       .optional(),
-    author: openPluginsAuthorSchema.optional(),
+    author: legacyMarketplaceAuthorSchema.optional(),
     license: z.string().optional(),
     keywords: z.array(z.string()).optional(),
   })
   .strict();
 
 /**
- * Schema for a repo-root `marketplace.json` (spec §2.4).
+ * Schema for a repo-root `marketplace.json` (legacy marketplace contract).
  *
  * Required: `name` and `plugins[]` with at least one entry. Optional: top-level `owner`
  * `{ name, email?, url? }` and `metadata.pluginRoot` (default `"."`, so omission is legal). Strict
@@ -191,11 +192,11 @@ export const openPluginsMarketplaceSchema = z
     /** Reserved for future migrex adoption. Accepted but not validated in v0.1.0. */
     schemaVersion: z.string().optional(),
 
-    /** Marketplace name — the registry's top-level identity (spec §2.4). Required. */
+    /** Marketplace name — the registry's top-level identity (legacy marketplace contract). Required. */
     name: z.string().min(1, 'marketplace name must not be empty'),
 
     /** Optional marketplace owner. */
-    owner: openPluginsAuthorSchema.optional(),
+    owner: legacyMarketplaceAuthorSchema.optional(),
 
     /** Optional metadata; `pluginRoot` defaults to `"."` when omitted. */
     metadata: z
@@ -205,7 +206,7 @@ export const openPluginsMarketplaceSchema = z
       .strict()
       .optional(),
 
-    /** Plugin entries — at least one required (spec §2.4). */
+    /** Plugin entries — at least one required (legacy marketplace contract). */
     plugins: z
       .array(openPluginsMarketplaceEntrySchema)
       .min(1, 'plugins[] must have at least one entry'),

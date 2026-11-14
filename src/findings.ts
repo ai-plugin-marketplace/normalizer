@@ -12,12 +12,13 @@
  * Stable codes for the classes of host-level problem a validator can report.
  *
  * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
- *   satisfy that host's schema.
+ *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
+ *   severity when the host can continue loading the rest of the plugin.
  * - `name-consistency` — two places a host reads the plugin's name from disagree.
- * - `metadata-dir-isolation` — an Open Plugins component path points outside the plugin directory
- *   or into a reserved metadata directory.
+ * - `metadata-dir-isolation` — reserved legacy code for metadata-directory isolation. Agent Plugins 1.0.0
+ *   does not define this restriction.
  * - `open-plugins-conformance` — the plugin breaks an Open Plugins rule that the host-specific
- *   schemas do not themselves enforce (name grammar, metadata directory contents).
+ *   schemas do not themselves enforce (name grammar).
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.

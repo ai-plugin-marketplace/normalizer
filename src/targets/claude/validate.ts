@@ -19,10 +19,7 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
-import {
-  metadataDirConformanceFindings,
-  nameGrammarConformanceFindings,
-} from '../open-plugins-conformance.js';
+import { nameGrammarConformanceFindings } from '../open-plugins-conformance.js';
 import { hasTraversalSegment } from '../path-safety.js';
 import {
   claudeAgentFrontmatterSchema,
@@ -488,14 +485,9 @@ export function validateClaudePlugin(pluginDir: string): Finding[] {
 }
 
 /**
- * SOFT Open Plugins conformance advisories for a Claude plugin (spec §7 / OP-D10): name-grammar
- * drift and vendor metadata-dir isolation. These never fail the plugin — they only surface what
- * Open Plugins would additionally want.
- *
- * The name-grammar advisory fires only for a NATIVE-VALID manifest: a name that is invalid for
- * Claude already draws a hard finding, so the soft advisory is reserved for genuine drift (a name
- * Claude accepts but Open Plugins rejects, e.g. `a--b`). The metadata-dir advisory is filesystem-
- * only, independent of manifest validity.
+ * Soft name-grammar portability advisories for native-valid manifests. Agent Plugins 1.0.0 §5.5
+ * imposes a stricter name grammar; a mismatch does not invalidate the native plugin. Manifest
+ * failures already have native diagnostics, so they do not receive an additional advisory.
  */
 function validateOpenPluginsConformance(pluginDir: string, pluginName: string): Finding[] {
   const vendorDir = '.claude-plugin';
@@ -520,6 +512,5 @@ function validateOpenPluginsConformance(pluginDir: string, pluginName: string): 
     }
   }
 
-  findings.push(...metadataDirConformanceFindings(pluginDir, vendorDir, pluginName));
   return findings;
 }
