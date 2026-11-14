@@ -19,10 +19,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import type { Finding } from '../../findings.js';
-import {
-  metadataDirConformanceFindings,
-  nameGrammarConformanceFindings,
-} from '../open-plugins-conformance.js';
+import { nameGrammarConformanceFindings } from '../open-plugins-conformance.js';
 import { hasTraversalSegment } from '../path-safety.js';
 import { codexPluginManifestSchema } from './schemas.js';
 
@@ -196,11 +193,9 @@ export function validateCodexPlugin(pluginDir: string): Finding[] {
 }
 
 /**
- * SOFT Open Plugins conformance advisories for a Codex plugin (spec §7 / OP-D10): name-grammar
- * drift and vendor metadata-dir isolation. Never fails the plugin.
- *
- * The name-grammar advisory fires only for a NATIVE-VALID manifest (a Codex-invalid name already
- * draws a hard finding); the metadata-dir advisory is filesystem-only.
+ * Soft name-grammar portability advisories for native-valid manifests. Agent Plugins 1.0.0 §5.5
+ * imposes a stricter name grammar; a mismatch does not invalidate the native plugin. Manifest
+ * failures already have native diagnostics, so they do not receive an additional advisory.
  */
 function validateOpenPluginsConformance(pluginDir: string, pluginName: string): Finding[] {
   const vendorDir = '.codex-plugin';
@@ -225,6 +220,5 @@ function validateOpenPluginsConformance(pluginDir: string, pluginName: string): 
     }
   }
 
-  findings.push(...metadataDirConformanceFindings(pluginDir, vendorDir, pluginName));
   return findings;
 }

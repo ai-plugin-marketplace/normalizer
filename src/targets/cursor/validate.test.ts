@@ -1,4 +1,8 @@
 /**
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
+ */
+/**
  * Tests for the Cursor per-target validator.
  *
  * Covers:
@@ -273,12 +277,12 @@ describe('validateCursorPlugin — open-plugins-conformance advisories', () => {
     expect(findings.every((f) => f.severity === 'soft')).toBe(true);
   });
 
-  it('emits a SOFT metadata-dir advisory for a stray file in .cursor-plugin/', () => {
+  it('emits no metadata-dir advisory for a stray file in .cursor-plugin/', () => {
     writeManifest();
     writeFile('.cursor-plugin/notes.md', 'stray');
     const adv = validateCursorPlugin(tmpDir).filter((f) => f.code === 'open-plugins-conformance');
-    expect(adv).toHaveLength(1);
-    expect(adv[0]?.message).toContain('notes.md');
+    // spec 1.0.0 §5.1 / §6.1: discovery does not constrain vendor metadata directories.
+    expect(adv).toEqual([]);
   });
 
   it('emits NO advisory for a native-valid, Open-Plugins-conformant plugin', () => {

@@ -1,4 +1,8 @@
 /**
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
+ */
+/**
  * Tests for the Claude Code per-target validator.
  *
  * Test fixtures are built programmatically in OS temp directories so that the
@@ -648,13 +652,12 @@ describe('validateClaudePlugin — open-plugins-conformance advisories', () => {
     expect(findings.every((f) => f.severity === 'soft')).toBe(true);
   });
 
-  it('emits a SOFT metadata-dir advisory for a stray file in .claude-plugin/', () => {
+  it('emits no metadata-dir advisory for a stray file in .claude-plugin/', () => {
     writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
     writeFile(tmpDir, '.claude-plugin/notes.md', 'stray');
     const adv = advisories(validateClaudePlugin(tmpDir));
-    expect(adv).toHaveLength(1);
-    expect(adv[0]?.severity).toBe('soft');
-    expect(adv[0]?.message).toContain('notes.md');
+    // spec 1.0.0 §5.1 / §6.1: discovery does not constrain vendor metadata directories.
+    expect(adv).toEqual([]);
   });
 
   it('emits NO advisory for a native-valid, Open-Plugins-conformant plugin', () => {

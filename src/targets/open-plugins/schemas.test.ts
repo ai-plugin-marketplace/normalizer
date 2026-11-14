@@ -1,209 +1,166 @@
 /**
- * Tests for the Open Plugins target Zod schemas.
- *
- * Assertions are derived directly from the Open Plugins v1.0.0 prose specification (no official
- * JSON Schema is published — see the schema module doc). The `name` grammar and component-path
- * rules under test are the spec's normative MUSTs.
- *
- * @see https://open-plugins.com/plugin-builders/specification.md
- * @see https://open-plugins.com/plugin-builders/marketplace.md
+ * Manifest and MCP expectations from Agent Plugins 1.0.0, with legacy marketplace coverage.
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
  */
-
 import { describe, expect, it } from 'vitest';
-import { openPluginsManifestSchema, openPluginsMarketplaceSchema } from './schemas.js';
+import {
+  openPluginsManifestSchema,
+  openPluginsMarketplaceSchema,
+  openPluginsMcpSchema,
+} from './schemas.js';
 
-// ---------------------------------------------------------------------------
-// openPluginsManifestSchema — name grammar (spec §2.1)
-// ---------------------------------------------------------------------------
+/** Hand-authored minimal manifest from spec 1.0.0 §5.2. */
+const manifest = {
+  $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+  name: 'example',
+};
 
-describe('openPluginsManifestSchema — name grammar', () => {
-  const parseName = (name: string) => openPluginsManifestSchema.safeParse({ name });
-
-  it('accepts a digit-start name (spec permits a digit start): "0abc"', () => {
-    expect(parseName('0abc').success).toBe(true);
+describe('Agent Plugins manifest', () => {
+  // spec 1.0.0 §5.5: the full name grammar includes digits, periods and boundary lengths.
+  it.each(['0abc', 'a.b', 'a', 'a'.repeat(64)])('accepts name %s', (name) => {
+    expect(openPluginsManifestSchema.safeParse({ ...manifest, name }).success).toBe(true);
   });
-
-  it('accepts an interior period: "a.b"', () => {
-    expect(parseName('a.b').success).toBe(true);
+  // spec 1.0.0 §5.5: names must satisfy every grammar constraint.
+  it.each([
+    '',
+    'MyPlugin',
+    '-start',
+    'end-',
+    '.start',
+    'end.',
+    'a--b',
+    'a..b',
+    'has space',
+    'a'.repeat(65),
+  ])('rejects name %s', (name) => {
+    expect(openPluginsManifestSchema.safeParse({ ...manifest, name }).success).toBe(false);
   });
-
-  it('accepts a single-character name: "a"', () => {
-    expect(parseName('a').success).toBe(true);
+  // spec 1.0.0 §5.3: both required fields must have the right type and canonical value.
+  it.each([
+    { name: 'example' },
+    { $schema: manifest.$schema },
+    { ...manifest, $schema: 'other' },
+    { ...manifest, $schema: 1 },
+    null,
+    [],
+  ])('rejects invalid required fields: %j', (value) => {
+    expect(openPluginsManifestSchema.safeParse(value).success).toBe(false);
   });
-
-  it('accepts the maximum length (64 chars)', () => {
-    expect(parseName('a'.repeat(64)).success).toBe(true);
+  it('validates metadata by JSON type only and permits an empty author', () => {
+    // spec 1.0.0 §5.4: semver, URL, email and SPDX syntax are recommendations.
+    expect(
+      openPluginsManifestSchema.safeParse({
+        ...manifest,
+        version: 'nightly',
+        description: '',
+        author: { email: 'local', url: 'local' },
+        homepage: 'local',
+        repository: 'local',
+        license: 'custom',
+        keywords: ['tools'],
+      }).success,
+    ).toBe(true);
+    expect(openPluginsManifestSchema.safeParse({ ...manifest, author: {} }).success).toBe(true);
   });
-
-  // Negative cases — each is an Open Plugins name-grammar MUST.
-
-  it('rejects consecutive periods: "a..b"', () => {
-    expect(parseName('a..b').success).toBe(false);
+  // spec 1.0.0 §5.4: author is closed; permitted metadata fields retain their JSON types.
+  it.each([
+    { author: 'person' },
+    { author: { extra: true } },
+    { author: { name: 2 } },
+    { version: 1 },
+    { description: false },
+    { keywords: [1] },
+  ])('rejects invalid metadata: %j', (fields) => {
+    expect(openPluginsManifestSchema.safeParse({ ...manifest, ...fields }).success).toBe(false);
   });
-
-  it('rejects consecutive hyphens: "a--b"', () => {
-    expect(parseName('a--b').success).toBe(false);
+  // spec 1.0.0 §5.2 / §6.1: removed fields have no semantics, irrespective of value or path safety.
+  it.each([
+    'commands',
+    'agents',
+    'skills',
+    'rules',
+    'hooks',
+    'mcpServers',
+    'lspServers',
+    'outputStyles',
+    'schemaVersion',
+    'logo',
+    'displayName',
+    'bogus',
+  ])('ignores unknown field %s', (field) => {
+    expect(
+      openPluginsManifestSchema.parse({
+        ...manifest,
+        [field]: { paths: ['../missing'], bogus: true },
+      }),
+    ).toEqual(manifest);
   });
-
-  it('rejects a name exceeding 64 characters (65 chars)', () => {
-    expect(parseName('a'.repeat(65)).success).toBe(false);
+  it('retains client extension data without interpreting unknown namespaces', () => {
+    // spec 1.0.0 §8.1: unimplemented namespace values are ignored without validation.
+    const extensions = { 'com.example.client': { setting: true }, 'org.unknown.client': 1 };
+    expect(openPluginsManifestSchema.parse({ ...manifest, extensions }).extensions).toEqual(
+      extensions,
+    );
   });
-
-  it('rejects uppercase characters: "MyPlugin"', () => {
-    expect(parseName('MyPlugin').success).toBe(false);
-  });
-
-  it('rejects a trailing hyphen: "abc-"', () => {
-    expect(parseName('abc-').success).toBe(false);
-  });
-
-  it('rejects a trailing period: "abc."', () => {
-    expect(parseName('abc.').success).toBe(false);
-  });
-
-  it('rejects a leading hyphen: "-abc"', () => {
-    expect(parseName('-abc').success).toBe(false);
-  });
-
-  it('rejects an empty name', () => {
-    expect(parseName('').success).toBe(false);
-  });
-
-  it('rejects a missing required name field', () => {
-    expect(openPluginsManifestSchema.safeParse({ version: '1.0.0' }).success).toBe(false);
+  // spec 1.0.0 §8.1: non-object extensions are ignored, not fatal.
+  it.each([null, [], 'invalid', 1])('ignores non-object extensions %j', (extensions) => {
+    expect(openPluginsManifestSchema.parse({ ...manifest, extensions }).extensions).toBeUndefined();
   });
 });
 
-// ---------------------------------------------------------------------------
-// openPluginsManifestSchema — component-path fields (spec §2.1)
-// ---------------------------------------------------------------------------
-
-describe('openPluginsManifestSchema — component paths', () => {
-  const withCommands = (commands: unknown) =>
-    openPluginsManifestSchema.safeParse({ name: 'my-plugin', commands });
-
-  it('accepts a "./"-relative string path: "./commands"', () => {
-    expect(withCommands('./commands').success).toBe(true);
+describe('Agent Plugins MCP schema', () => {
+  /** spec 1.0.0 §7.2.1: required canonical MCP schema identifier. */
+  const $schema = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
+  // spec 1.0.0 §7.2.1: empty servers and all three closed transports are valid.
+  it.each([
+    {},
+    {
+      local: {
+        type: 'stdio',
+        command: 'node',
+        args: ['../opaque'],
+        env: { VALUE: 'text' },
+        cwd: './data',
+      },
+    },
+    {
+      remote: {
+        type: 'streamable-http',
+        url: 'https://example.com/mcp',
+        headers: { 'X-Tenant': 'public' },
+      },
+      legacy: { type: 'sse', url: 'http://localhost/mcp' },
+    },
+  ])('accepts servers %j', (mcpServers) => {
+    expect(openPluginsMcpSchema.safeParse({ $schema, mcpServers }).success).toBe(true);
   });
-
-  it('accepts an array of "./"-relative paths', () => {
-    expect(withCommands(['./commands/a.md', './commands/b.md']).success).toBe(true);
-  });
-
-  it('accepts the { paths, exclusive } object form', () => {
-    expect(withCommands({ paths: ['./commands'], exclusive: true }).success).toBe(true);
-  });
-
-  it('accepts the { paths } object form without exclusive', () => {
-    expect(withCommands({ paths: ['./commands'] }).success).toBe(true);
-  });
-
-  // Negative cases — every path MUST be "./"-relative with no parent traversal (§2.1).
-
-  it('rejects a parent-traversal path: "../x"', () => {
-    expect(withCommands('../x').success).toBe(false);
-  });
-
-  it('rejects a bare (non-"./"-prefixed) path: "x/y"', () => {
-    expect(withCommands('x/y').success).toBe(false);
-  });
-
-  it('rejects a ".." segment inside an otherwise "./"-relative path: "./a/../b"', () => {
-    expect(withCommands('./a/../b').success).toBe(false);
-  });
-
-  it('rejects a bare path inside the array form', () => {
-    expect(withCommands(['./ok', 'not-ok']).success).toBe(false);
-  });
-
-  it('rejects a "../" path inside the { paths } object form', () => {
-    expect(withCommands({ paths: ['../escape'] }).success).toBe(false);
-  });
-
-  it('rejects an unknown key in the { paths } object form (confirms .strict())', () => {
-    expect(withCommands({ paths: ['./ok'], bogus: true }).success).toBe(false);
-  });
-
-  // Regression (PR #28 review): a "/"-only split let Windows-style backslash traversal through —
-  // `./a\..\b` has no "/"-delimited ".." segment. Backslashes are now rejected outright.
-
-  it('rejects a backslash-separated traversal path: "./a\\..\\b"', () => {
-    expect(withCommands('./a\\..\\b').success).toBe(false);
-  });
-
-  it('rejects any backslash in an otherwise valid path: "./a\\b"', () => {
-    expect(withCommands('./a\\b').success).toBe(false);
-  });
-
-  it('rejects a backslash path inside the { paths } object form', () => {
-    expect(withCommands({ paths: ['./a\\..\\b'] }).success).toBe(false);
-  });
-
-  it('accepts every component field name (commands/agents/skills/rules/hooks/mcpServers/lspServers/outputStyles)', () => {
-    const manifest = {
-      name: 'my-plugin',
-      commands: './commands',
-      agents: ['./agents/a.md'],
-      skills: './skills',
-      rules: ['./rules/a.mdc'],
-      hooks: './hooks/hooks.json',
-      mcpServers: './.mcp.json',
-      lspServers: './.lsp.json',
-      outputStyles: { paths: ['./output-styles'] },
-    };
-    expect(openPluginsManifestSchema.safeParse(manifest).success).toBe(true);
+  // spec 1.0.0 §7.2.1 / official mcp.schema.json: required envelope, types, closed variants.
+  it.each([
+    {},
+    { mcpServers: {} },
+    { $schema, mcpServers: [] },
+    { $schema: 'other', mcpServers: {} },
+    { $schema, mcpServers: {}, extra: true },
+    ...[
+      {},
+      { type: 'unknown' },
+      { type: 'stdio', command: '' },
+      { type: 'stdio', command: 'node', url: 'https://example.com' },
+      { type: 'stdio', command: 'node', args: [1] },
+      { type: 'stdio', command: 'node', env: { PLUGIN_ROOT: 'override' } },
+      { type: 'stdio', command: 'node', env: { PLUGIN_DATA: 'override' } },
+      { type: 'stdio', command: 'node', cwd: 'data' },
+      { type: 'sse', url: '' },
+      { type: 'streamable-http', url: 'https://example.com', headers: { X: 1 } },
+      { type: 'sse', url: 'https://example.com', extensions: {} },
+    ].map((server) => ({ $schema, mcpServers: { invalid: server } })),
+  ])('rejects invalid MCP configuration %j', (value) => {
+    expect(openPluginsMcpSchema.safeParse(value).success).toBe(false);
   });
 });
 
-// ---------------------------------------------------------------------------
-// openPluginsManifestSchema — optional fields & strictness
-// ---------------------------------------------------------------------------
-
-describe('openPluginsManifestSchema — optional fields', () => {
-  it('accepts a full manifest with all optional metadata', () => {
-    const manifest = {
-      schemaVersion: '0.1.0',
-      name: 'my-plugin',
-      version: '1.2.3',
-      description: 'Does a thing',
-      author: { name: 'Someone', email: 's@example.com', url: 'https://example.com' },
-      homepage: 'https://example.com',
-      repository: 'https://github.com/x/y',
-      license: 'MIT',
-      logo: './logo.png',
-      keywords: ['a', 'b'],
-    };
-    expect(openPluginsManifestSchema.safeParse(manifest).success).toBe(true);
-  });
-
-  it('accepts schemaVersion without validating it', () => {
-    const result = openPluginsManifestSchema.parse({ name: 'my-plugin', schemaVersion: '99.9.9' });
-    expect(result.schemaVersion).toBe('99.9.9');
-  });
-
-  it('rejects an unknown top-level field (confirms .strict())', () => {
-    expect(openPluginsManifestSchema.safeParse({ name: 'my-plugin', bogus: 1 }).success).toBe(
-      false,
-    );
-  });
-
-  it('rejects a non-object author field', () => {
-    expect(openPluginsManifestSchema.safeParse({ name: 'my-plugin', author: 'nope' }).success).toBe(
-      false,
-    );
-  });
-
-  it('rejects a non-semver version', () => {
-    expect(openPluginsManifestSchema.safeParse({ name: 'my-plugin', version: 'v1' }).success).toBe(
-      false,
-    );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// openPluginsMarketplaceSchema (spec §2.4)
-// ---------------------------------------------------------------------------
-
+// Legacy marketplace contract is outside Agent Plugins 1.0.0; preserved unchanged.
 describe('openPluginsMarketplaceSchema', () => {
   const validEntry = { name: 'alpha', source: './plugins/alpha' };
 

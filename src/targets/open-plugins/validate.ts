@@ -1,220 +1,143 @@
 /**
- * Per-target validator for the Open Plugins target.
- *
- * Responsibilities (v0.1.0):
- *   1. Manifest schema — parse `.plugin/plugin.json` and validate it against
- *      {@link openPluginsManifestSchema} (spec §2.1). Failures are hard `schema-invalid`.
- *   2. Manifest file refs resolve — every declared component path (`commands`/`agents`/`skills`/
- *      `rules`/`hooks`/`mcpServers`/`lspServers`/`outputStyles`) must exist on disk. A declared but
- *      missing path is hard `schema-invalid` (the manifest references a component tree that is not
- *      there).
- *   3. Metadata-dir isolation — the metadata directory `.plugin/` MUST contain ONLY `plugin.json`
- *      (spec §2.1). Any sibling entry is hard `metadata-dir-isolation`.
- *
- * Cross-target concerns (envelope adherence, name consistency, marketplace registration, freshness)
- * are NOT checked here — they live in the pipeline's cross-target validator.
- *
- * @see https://open-plugins.com/plugin-builders/specification.md
- * @see docs/specs/architecture.md §10 (validation contract)
- * @see docs/specs/architecture.md §8.1 (Finding, FindingCode)
+ * Validate the Open Plugins target using Agent Plugins 1.0.0 loading boundaries.
+ * Root manifest failures reject the plugin. Unknown metadata warns and is ignored; component
+ * failures warn without making other component types unusable. This validates configuration,
+ * not skill content, server startup, network connectivity, or client-owned extensions.
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
  */
-
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import type { Finding } from '../../findings.js';
-import { openPluginsManifestSchema } from './schemas.js';
+import { isContainedPackagePath, mcpServerProblem } from './mcp.js';
+import {
+  isJsonObject,
+  openPluginsManifestSchema,
+  openPluginsMcpEnvelopeSchema,
+  openPluginsMcpServerSchema,
+} from './schemas.js';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function makeInvalid(plugin: string, message: string, hint?: string): Finding {
-  const finding: Finding = { severity: 'hard', code: 'schema-invalid', plugin, message };
-  if (hint !== undefined) finding.hint = hint;
-  return finding;
+/** Findings retain the existing code vocabulary; severity expresses the loading boundary. */
+function invalid(plugin: string, message: string, severity: Finding['severity'] = 'soft'): Finding {
+  return { severity, code: 'schema-invalid', plugin, message };
 }
 
 /**
- * A parsed component-path field value: a single path, an array of paths, or the
- * `{ paths, exclusive? }` object form. Normalised to the list of embedded string paths.
+ * Check a package location before reading it. lstat distinguishes an absent location from a
+ * dangling symlink; stat checks the resolved kind after package containment is established.
  */
-type ComponentPathValue = string | string[] | { paths: string[]; exclusive?: boolean } | undefined;
-
-/** Normalise a component-path field to its list of string paths (spec §2.1 accepts three forms). */
-function normalisePathField(value: ComponentPathValue): string[] {
-  if (value === undefined) return [];
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value;
-  return value.paths;
+function locationProblem(
+  pluginDir: string,
+  relative: string,
+  kind: 'file' | 'directory',
+): string | undefined {
+  const full = path.join(pluginDir, relative);
+  if (!isContainedPackagePath(pluginDir, full)) {
+    return `${relative} does not resolve within the plugin root`;
+  }
+  try {
+    const stat = fs.statSync(full);
+    if (kind === 'file' ? !stat.isFile() : !stat.isDirectory()) {
+      return `${relative} must resolve to a regular ${kind}`;
+    }
+  } catch {
+    return `${relative} is missing or unreadable`;
+  }
+  return undefined;
 }
 
-/** The component-path fields the manifest may declare (spec §2.1), in a stable order. */
-const COMPONENT_FIELDS = [
-  'commands',
-  'agents',
-  'skills',
-  'rules',
-  'hooks',
-  'mcpServers',
-  'lspServers',
-  'outputStyles',
-] as const;
-
-/**
- * Resolve a manifest component path against the plugin root, returning `undefined` when the
- * resolved path would escape the plugin directory (spec §2.1: "A plugin MUST NOT reference files
- * outside its own directory"). Defense-in-depth: {@link openPluginsManifestSchema} already rejects
- * non-`./`, backslash, and `..`-segment paths, but this validator touches the filesystem with the
- * resolved path, so it independently confirms containment rather than trusting the schema layer
- * (the two are separately maintained). Lexical only — symlink escapes are a host-install concern,
- * not a manifest-shape concern.
- *
- * Exported for direct unit testing with hostile inputs the schema would normally reject.
- */
-export function resolveContainedPath(pluginDir: string, refPath: string): string | undefined {
-  if (refPath.includes('\\')) return undefined;
-  const resolved = path.resolve(pluginDir, refPath);
-  const root = path.resolve(pluginDir);
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) return undefined;
-  return resolved;
-}
-
-// ---------------------------------------------------------------------------
-// Manifest schema + file-ref validation
-// ---------------------------------------------------------------------------
-
-function validateManifest(pluginDir: string, pluginName: string): Finding[] {
-  const manifestPath = path.join(pluginDir, '.plugin', 'plugin.json');
-  if (!fs.existsSync(manifestPath)) return [];
-
+/** Load the closed MCP envelope, then validate each server under its own failure boundary. */
+function validateMcp(pluginDir: string, pluginName: string): Finding[] {
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    raw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'mcp.json'), 'utf8'));
   } catch {
-    return [
-      makeInvalid(
-        pluginName,
-        `.plugin/plugin.json is not valid JSON`,
-        'Ensure the file is well-formed JSON.',
-      ),
-    ];
+    return [invalid(pluginName, 'mcp.json is not valid JSON or could not be read')];
   }
-
-  const parsed = openPluginsManifestSchema.safeParse(raw);
+  const parsed = openPluginsMcpEnvelopeSchema.safeParse(raw);
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => i.message).join('; ');
-    return [
-      makeInvalid(
-        pluginName,
-        `.plugin/plugin.json failed schema validation: ${issues}`,
-        'Verify the manifest fields match the Open Plugins manifest specification.',
-      ),
-    ];
+    return [invalid(pluginName, `mcp.json failed schema validation: ${parsed.error.message}`)];
   }
-
-  const manifest = parsed.data;
   const findings: Finding[] = [];
-
-  // Every declared component path must stay inside the plugin directory and resolve on disk.
-  // Containment is re-verified here (not just trusted from the schema) because this is the layer
-  // that touches the filesystem with the resolved path — see {@link resolveContainedPath}.
-  for (const field of COMPONENT_FIELDS) {
-    const refPaths = normalisePathField(manifest[field] as ComponentPathValue);
-    for (const refPath of refPaths) {
-      const resolved = resolveContainedPath(pluginDir, refPath);
-      if (resolved === undefined) {
-        findings.push(
-          makeInvalid(
-            pluginName,
-            `.plugin/plugin.json: ${field} path escapes the plugin directory: ${refPath}`,
-            'Component paths must be "./"-relative, POSIX-separated, and stay within the plugin root.',
-          ),
-        );
-        continue;
-      }
-      if (!fs.existsSync(resolved)) {
-        findings.push(
-          makeInvalid(
-            pluginName,
-            `.plugin/plugin.json: ${field} references non-existent path: ${refPath}`,
-            `Create the missing component at ${resolved}, or remove the reference.`,
-          ),
-        );
-      }
+  for (const [name, value] of Object.entries(parsed.data.mcpServers)) {
+    const server = openPluginsMcpServerSchema.safeParse(value);
+    const problem = server.success
+      ? mcpServerProblem(pluginDir, server.data)
+      : server.error.message;
+    if (problem !== undefined) {
+      findings.push(
+        invalid(pluginName, `mcp.json server ${JSON.stringify(name)} is invalid: ${problem}`),
+      );
     }
   }
-
   return findings;
 }
 
-// ---------------------------------------------------------------------------
-// Metadata-dir isolation (spec §2.1)
-// ---------------------------------------------------------------------------
-
 /**
- * The Open Plugins metadata directory `.plugin/` MUST contain only `plugin.json` (spec §2.1). Any
- * other entry (file or directory) is a hard `metadata-dir-isolation` finding. Scoped to `.plugin/`
- * specifically — the native vendor dirs (`.claude-plugin/`, `.cursor-plugin/`) are allowed to hold
- * a `marketplace.json`, so this check does not apply to them.
- */
-function validateMetadataDirIsolation(pluginDir: string, pluginName: string): Finding[] {
-  const metaDir = path.join(pluginDir, '.plugin');
-  if (!fs.existsSync(metaDir)) return [];
-
-  // A readdir failure is itself a violation, not a pass: `.plugin` existing as a FILE (ENOTDIR)
-  // means the metadata directory shape is wrong, and an unreadable directory cannot be shown to
-  // satisfy the isolation rule — either way, report rather than silently skipping the check.
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(metaDir);
-  } catch (err) {
-    const isNotDir = (err as NodeJS.ErrnoException).code === 'ENOTDIR';
-    return [
-      {
-        severity: 'hard',
-        code: 'metadata-dir-isolation',
-        plugin: pluginName,
-        message: isNotDir
-          ? `.plugin exists but is not a directory — the Open Plugins metadata directory must be a directory containing only plugin.json.`
-          : `.plugin/ could not be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}) — its isolation cannot be verified.`,
-        hint: isNotDir
-          ? 'Replace the .plugin file with a .plugin/ directory holding plugin.json.'
-          : 'Fix the directory permissions so .plugin/ is readable.',
-      },
-    ];
-  }
-
-  const extras = entries.filter((e) => e !== 'plugin.json').sort();
-  if (extras.length === 0) return [];
-
-  return [
-    {
-      severity: 'hard',
-      code: 'metadata-dir-isolation',
-      plugin: pluginName,
-      message: `.plugin/ must contain only plugin.json, but also contains: ${extras.join(', ')}.`,
-      hint: 'Move these files out of .plugin/ — the Open Plugins metadata directory may hold only plugin.json.',
-    },
-  ];
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/**
- * Run all Open Plugins-specific validators against a plugin directory.
+ * Validate root plugin.json before discovering fixed skills/ and mcp.json locations.
  *
- * `pluginDir` is the absolute path to a `plugins/<name>/` directory. All findings use
- * `plugin: path.basename(pluginDir)`.
+ * Component findings use soft severity because only the affected type or server is disabled
+ * (§6.2 / §7.2.2). Hard findings mean the manifest prevents all component discovery (§5.2).
+ * `pluginDir` is the absolute package directory; findings identify it by its basename.
  *
  * @public
  */
 export function validateOpenPluginsPlugin(pluginDir: string): Finding[] {
   const pluginName = path.basename(pluginDir);
-  return [
-    ...validateManifest(pluginDir, pluginName),
-    ...validateMetadataDirIsolation(pluginDir, pluginName),
-  ];
+  const manifestProblem = locationProblem(pluginDir, 'plugin.json', 'file');
+  if (manifestProblem !== undefined) {
+    return [invalid(pluginName, manifestProblem, 'hard')];
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
+  } catch {
+    return [invalid(pluginName, 'plugin.json is not valid JSON or could not be read', 'hard')];
+  }
+  const parsed = openPluginsManifestSchema.safeParse(raw);
+  const findings: Finding[] = [];
+  if (isJsonObject(raw)) {
+    for (const field of Object.keys(raw)) {
+      if (!Object.hasOwn(openPluginsManifestSchema.shape, field)) {
+        findings.push(
+          invalid(
+            pluginName,
+            `plugin.json: unknown top-level field ${JSON.stringify(field)} is ignored`,
+          ),
+        );
+      }
+    }
+    if (Object.hasOwn(raw, 'extensions') && !isJsonObject(raw['extensions'])) {
+      findings.push(invalid(pluginName, 'plugin.json: non-object extensions field is ignored'));
+    }
+  }
+  if (!parsed.success) {
+    return [
+      ...findings,
+      invalid(pluginName, `plugin.json failed schema validation: ${parsed.error.message}`, 'hard'),
+    ];
+  }
+
+  // Fixed locations alone control discovery. Unknown manifest paths are never accessed (§6.1).
+  for (const [relative, kind] of [
+    ['skills', 'directory'],
+    ['mcp.json', 'file'],
+  ] as const) {
+    try {
+      if (fs.lstatSync(path.join(pluginDir, relative), { throwIfNoEntry: false }) === undefined) {
+        continue;
+      }
+    } catch {
+      findings.push(invalid(pluginName, `${relative} could not be inspected`));
+      continue;
+    }
+    const problem = locationProblem(pluginDir, relative, kind);
+    if (problem !== undefined) {
+      findings.push(invalid(pluginName, problem));
+    } else if (relative === 'mcp.json') {
+      findings.push(...validateMcp(pluginDir, pluginName));
+    }
+  }
+  return findings;
 }
