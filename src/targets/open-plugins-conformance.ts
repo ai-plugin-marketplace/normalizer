@@ -1,24 +1,11 @@
 /**
- * Shared Open Plugins conformance helpers.
+ * Shared portable-name grammar and native-target portability advisories.
+ * The Open Plugins target enforces Agent Plugins 1.0.0 §5.5 as a hard manifest requirement.
+ * Native Claude, Cursor and Codex validators use the same grammar only to advise on portability:
+ * Finding.severity is always soft, so a name mismatch does not invalidate the native plugin.
  *
- * This module lives at `targets/` (not inside any single target folder), so importing it from a
- * `targets/<target>/…` file does NOT violate the cross-target-import rule (§3.4) — that rule forbids
- * importing from a *sibling target* folder, not from shared infrastructure (same status as
- * `scaffold-kit.ts`).
- *
- * It provides two things:
- *   1. The canonical Open Plugins `name` grammar (predicate + Zod schema), the single source of
- *      truth consumed by both the `open-plugins` target schema (where a violation is HARD) and the
- *      conformance advisories below (where the identical rule is SOFT on native targets).
- *   2. SOFT `open-plugins-conformance` advisory builders emitted by the native `claude`/`cursor`/
- *      `codex` validators. These are portability nudges — never hard, never flipping
- *      `ValidationResult.passed` (spec §7 / OP-D10). A native plugin that trips one is still fully
- *      valid for its declared targets; the advisory only says what Open Plugins would additionally
- *      want.
- *
- * @see docs/specs/open-plugins-target.md §7 (conformance-overlap advisories, OP-D10)
  * @see https://agent-plugins.org/specification.md
- * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md#55-plugin-name-constraints
  */
 
 import { z } from 'zod';
@@ -72,15 +59,14 @@ export const openPluginsNameSchema = z
 // ---------------------------------------------------------------------------
 
 /**
- * Build a SOFT `open-plugins-conformance` finding. Always soft — it must never flip
- * `ValidationResult.passed` (spec §7).
+ * Build a soft portability finding. The native plugin remains usable for its declared target.
  */
 function conformanceAdvisory(pluginName: string, message: string, hint: string): Finding {
   return { severity: 'soft', code: 'open-plugins-conformance', plugin: pluginName, message, hint };
 }
 
 // ---------------------------------------------------------------------------
-// Name-grammar drift advisory (spec §7)
+// Name-grammar portability advisory (Agent Plugins 1.0.0 §5.5)
 // ---------------------------------------------------------------------------
 
 /**

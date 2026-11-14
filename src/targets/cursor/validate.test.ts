@@ -264,7 +264,7 @@ describe.skipIf(!TEMPLATE_REPO_AVAILABLE)('validateCursorPlugin — skill-evalua
 });
 
 // ---------------------------------------------------------------------------
-// Open Plugins conformance advisories (spec §7 / OP-D10) — always SOFT
+// Name portability advisories — always soft for native-target content
 // ---------------------------------------------------------------------------
 
 describe('validateCursorPlugin — open-plugins-conformance advisories', () => {

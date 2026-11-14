@@ -58,28 +58,82 @@ export function isContainedPackagePath(pluginDir: string, candidate: string): bo
 }
 
 /**
- * Check cwd's declared root and containment. PLUGIN_DATA has no installation path in this API;
- * lexical escapes can be rejected here, but data-directory symlinks require client-time checks.
+ * A lower bound on a cwd suffix after a single non-recursive placeholder pass. The unknown data
+ * path contributes a separator and zero guaranteed segments, never a guessed basename. Its real
+ * segments and symlinks remain client-time checks. knownPrefix ends before the first unknown
+ * expansion, so filesystem inspection never probes invented paths beyond that boundary.
+ */
+interface ICwdSuffix {
+  readonly lexicalFloor: string;
+  readonly knownPrefix: string | undefined;
+}
+
+/** Interpret only original placeholder tokens; replacement text is literal package-path data. */
+function expandCwdSuffix(suffix: string, pluginRoot: string): ICwdSuffix {
+  let lexicalFloor = '';
+  let knownPrefix: string | undefined;
+  let offset = 0;
+  for (const match of suffix.matchAll(/\$\{PLUGIN_(?:ROOT|DATA)\}/g)) {
+    lexicalFloor += suffix.slice(offset, match.index);
+    if (match[0] === '${PLUGIN_ROOT}') {
+      lexicalFloor += pluginRoot;
+    } else {
+      knownPrefix ??= lexicalFloor;
+      lexicalFloor += '/';
+    }
+    offset = match.index + match[0].length;
+  }
+  lexicalFloor += suffix.slice(offset);
+  return { lexicalFloor, knownPrefix };
+}
+
+/**
+ * An opaque root has no parent accessible to the suffix. Reject traversal above that boundary
+ * even if later text happens to spell a possible installation basename (§7.2.1 / §9.1).
+ * Unknown embedded data paths add no guaranteed depth; uncertain traversals cannot be certified.
+ */
+function staysBelowBoundary(suffix: string): boolean {
+  let depth = 0;
+  for (const segment of suffix.split('/')) {
+    if (segment === '..') {
+      if (depth === 0) {
+        return false;
+      }
+      depth--;
+    } else if (segment !== '' && segment !== '.') {
+      depth++;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check the declared cwd root and statically provable containment. PLUGIN_ROOT is known and
+ * filesystem-resolved. PLUGIN_DATA is client-selected; only its opaque lexical boundary and
+ * known package prefixes can be checked here, without rescanning replacement text (§9.2).
  */
 function validCwd(pluginDir: string, cwd: string): boolean {
   if (cwd.includes('\\') || cwd.includes('\0')) {
     return false;
   }
-  if (cwd.startsWith('${PLUGIN_DATA}')) {
-    const suffix = cwd.slice('${PLUGIN_DATA}'.length);
-    // A virtual root models only the relative relationship, never an actual client data location.
-    const virtualRoot = path.resolve(path.sep, 'plugin-data');
-    return (
-      !suffix.includes('${PLUGIN_ROOT}') &&
-      !suffix.includes('${PLUGIN_DATA}') &&
-      isWithin(virtualRoot, path.resolve(virtualRoot, `.${suffix}`))
-    );
+  const dataRooted = cwd.startsWith('${PLUGIN_DATA}');
+  const suffix = dataRooted
+    ? cwd.slice('${PLUGIN_DATA}'.length)
+    : cwd.startsWith('${PLUGIN_ROOT}')
+      ? cwd.slice('${PLUGIN_ROOT}'.length)
+      : cwd.slice('./'.length);
+  const root = fs.realpathSync.native(pluginDir);
+  const expanded = expandCwdSuffix(suffix, root);
+  if (dataRooted) {
+    return staysBelowBoundary(expanded.lexicalFloor);
   }
-  const expanded = cwd.replaceAll('${PLUGIN_ROOT}', path.resolve(pluginDir));
-  if (expanded.includes('${PLUGIN_DATA}')) {
-    return false;
+  if (expanded.knownPrefix === undefined) {
+    return isContainedPackagePath(pluginDir, `${root}/${expanded.lexicalFloor}`);
   }
-  return isContainedPackagePath(pluginDir, expanded);
+  return (
+    staysBelowBoundary(expanded.lexicalFloor) &&
+    isContainedPackagePath(pluginDir, `${root}/${expanded.knownPrefix}`)
+  );
 }
 
 /** Loopback hosts are the only endpoints allowed to use unencrypted HTTP (§7.2.1). */
@@ -103,7 +157,7 @@ export function mcpServerProblem(pluginDir: string, server: IMcpServer): string 
       return 'command resolves outside the plugin root';
     }
     if (server.cwd !== undefined && !validCwd(pluginDir, server.cwd)) {
-      return 'cwd must remain within its declared plugin or data root';
+      return 'cwd containment within its declared plugin or data root cannot be established';
     }
     return undefined;
   }

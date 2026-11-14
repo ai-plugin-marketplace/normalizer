@@ -243,3 +243,30 @@ describe('openPluginsMarketplaceSchema', () => {
     ).toBe(false);
   });
 });
+
+describe('MCP record preservation', () => {
+  it('retains every legal JSON server, environment and header key', () => {
+    // spec 1.0.0 §7.2.1: these maps have string member names; __proto__ is not reserved.
+    const config = {
+      $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+      mcpServers: {
+        ['__proto__']: { type: 'stdio', command: 'node', env: { ['__proto__']: 'literal' } },
+        remote: {
+          type: 'sse',
+          url: 'https://example.com/mcp',
+          headers: { ['__proto__']: 'literal' },
+        },
+      },
+    };
+    expect(openPluginsMcpSchema.parse(config)).toEqual(config);
+  });
+  it('rejects an invalid transport even for a __proto__ server', () => {
+    // spec 1.0.0 §7.2.1: member names never exempt entries from closed transport validation.
+    expect(
+      openPluginsMcpSchema.safeParse({
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+        mcpServers: { ['__proto__']: { type: 'unknown' } },
+      }).success,
+    ).toBe(false);
+  });
+});

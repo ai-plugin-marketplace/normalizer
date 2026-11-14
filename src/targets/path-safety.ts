@@ -4,7 +4,8 @@
  * Lives at `targets/` (not inside any single target folder) so any target validator may import it
  * without violating the cross-target-import rule (§3.4) — same status as `scaffold-kit.ts`.
  *
- * @see docs/specs/open-plugins-target.md §7 (traversal hardening)
+ * @see https://agent-plugins.org/specification.md
+ * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md#41-general-requirements
  */
 
 /**

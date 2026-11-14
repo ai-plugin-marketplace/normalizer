@@ -305,3 +305,137 @@ describe('MCP loading', () => {
     ]);
   });
 });
+
+describe('portable cwd roots and placeholder expansion', () => {
+  // spec 1.0.0 §7.2.1 / §9.1: the data root's client-selected name cannot justify an escape.
+  it.each(['${PLUGIN_DATA}/../plugin-data', '${PLUGIN_DATA}/cache/../../plugin-data'])(
+    'rejects traversal above the opaque data boundary: %s',
+    (cwd) => {
+      writeManifest();
+      writeMcp({ local: { type: 'stdio', command: 'node', cwd } });
+      expect(validateOpenPluginsPlugin(tmpDir)).toEqual([
+        containing({ severity: 'soft', message: containingText('local') }),
+      ]);
+    },
+  );
+  // spec 1.0.0 §9.2: every original placeholder is expanded once; embedded absolute text is not a new path root.
+  it.each([
+    '${PLUGIN_DATA}/cache/${PLUGIN_DATA}',
+    '${PLUGIN_DATA}/cache/${PLUGIN_ROOT}',
+    '${PLUGIN_ROOT}/cache/${PLUGIN_DATA}',
+    './cache/${PLUGIN_DATA}',
+    '${PLUGIN_DATA}/cache/../state',
+  ])('accepts contained cwd with repeated or mixed placeholders: %s', (cwd) => {
+    writeManifest();
+    writeMcp({ local: { type: 'stdio', command: 'node', cwd } });
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([]);
+  });
+  // spec 1.0.0 §9.2: placeholder-looking text introduced by expansion remains literal.
+  it.each(['${PLUGIN_DATA}', '${PLUGIN_ROOT}', '${PLUGIN_DATA}suffix'])(
+    'does not rescan installation path text: %s',
+    (name) => {
+      const plugin = path.join(tmpDir, name);
+      fs.mkdirSync(plugin);
+      fs.writeFileSync(
+        path.join(plugin, 'plugin.json'),
+        JSON.stringify({
+          $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+          name: 'example',
+        }),
+      );
+      fs.writeFileSync(
+        path.join(plugin, 'mcp.json'),
+        JSON.stringify({
+          $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+          mcpServers: { local: { type: 'stdio', command: 'node', cwd: '${PLUGIN_ROOT}' } },
+        }),
+      );
+      expect(validateOpenPluginsPlugin(plugin)).toEqual([]);
+    },
+  );
+});
+
+describe('skill entry containment', () => {
+  // spec 1.0.0 §4.1 / §7.1: an external directory or SKILL.md invalidates that skill only.
+  it.each(['directory', 'file'])('reports an escaping skill %s and continues with MCP', (kind) => {
+    writeManifest();
+    fs.writeFileSync(
+      path.join(outsideDir, 'SKILL.md'),
+      '---\nname: unsafe\ndescription: Example\n---\nExample',
+    );
+    writeFile('skills/safe/SKILL.md', '---\nname: safe\ndescription: Example\n---\nExample');
+    if (kind === 'directory') {
+      fs.symlinkSync(outsideDir, path.join(tmpDir, 'skills', 'unsafe'));
+    } else {
+      fs.mkdirSync(path.join(tmpDir, 'skills', 'unsafe'));
+      fs.symlinkSync(
+        path.join(outsideDir, 'SKILL.md'),
+        path.join(tmpDir, 'skills', 'unsafe', 'SKILL.md'),
+      );
+    }
+    writeMcp({ invalid: { type: 'unknown' } });
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([
+      containing({ severity: 'soft', message: containingText('unsafe') }),
+      containing({ severity: 'soft', message: containingText('invalid') }),
+    ]);
+  });
+  it('allows skill directory and SKILL.md symlinks that remain in the package', () => {
+    writeManifest();
+    writeFile('bundled/SKILL.md', '---\nname: example\ndescription: Example\n---\nExample');
+    fs.mkdirSync(path.join(tmpDir, 'skills', 'file'), { recursive: true });
+    fs.symlinkSync(path.join(tmpDir, 'bundled'), path.join(tmpDir, 'skills', 'directory'));
+    fs.symlinkSync(
+      path.join(tmpDir, 'bundled', 'SKILL.md'),
+      path.join(tmpDir, 'skills', 'file', 'SKILL.md'),
+    );
+    // spec 1.0.0 §4.1(3): paths may resolve through symlinks to in-root targets.
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([]);
+  });
+  it('does not recursively discover deeper skills or differently named files', () => {
+    writeManifest();
+    writeFile('skills/group/skill.md', 'not a discovered skill');
+    fs.mkdirSync(path.join(tmpDir, 'skills', 'group', 'nested'));
+    fs.symlinkSync(outsideDir, path.join(tmpDir, 'skills', 'group', 'nested', 'SKILL.md'));
+    // spec 1.0.0 §7.1: only exact SKILL.md paths in immediate skill directories are discovered.
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([]);
+  });
+});
+
+describe('MCP JSON member names', () => {
+  it('reports invalid servers whose JSON name is __proto__', () => {
+    writeManifest();
+    writeMcp({ ['__proto__']: { type: 'unknown' } });
+    // spec 1.0.0 §7.2.2(3): every own server member has the same independent validation boundary.
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([
+      containing({ severity: 'soft', message: containingText('__proto__') }),
+    ]);
+  });
+  // spec 1.0.0 §7.2.1: HTTP header names are case-insensitive, including legal __proto__ names.
+  it.each(['sse', 'streamable-http'])('reports case-duplicate __proto__ headers for %s', (type) => {
+    writeManifest();
+    writeMcp({
+      remote: {
+        type,
+        url: 'https://example.com/mcp',
+        headers: { ['__proto__']: 'a', __PROTO__: 'b' },
+      },
+    });
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([
+      containing({ severity: 'soft', message: containingText('remote') }),
+    ]);
+  });
+  it('validates the value of a __proto__ header', () => {
+    writeManifest();
+    writeMcp({
+      remote: {
+        type: 'sse',
+        url: 'https://example.com/mcp',
+        headers: { ['__proto__']: 'bad\r\nvalue' },
+      },
+    });
+    // spec 1.0.0 §7.2.1: every configured header value must be a valid HTTP field value.
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([
+      containing({ severity: 'soft', message: containingText('remote') }),
+    ]);
+  });
+});

@@ -202,7 +202,7 @@ describe('validateGeminiPlugin', () => {
 
       const findings = validateGeminiPlugin(pluginDir);
 
-      // All soft — none should be 'hard', confirming ValidationResult.passed stays true
+      // Soft portability findings leave native-target content usable.
       expect(findings.every((f) => f.severity === 'soft')).toBe(true);
       expect(findings.some((f) => f.severity === 'hard')).toBe(false);
     });

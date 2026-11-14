@@ -47,6 +47,56 @@ function locationProblem(
   return undefined;
 }
 
+/**
+ * Inspect only immediate skill directories and their exact SKILL.md entry (§7.1). Containment
+ * precedes inspection of each resolved path; invalid skills produce independent soft findings.
+ * Skill prose and frontmatter belong to the separate Agent Skills format and are not read here.
+ */
+function validateSkills(pluginDir: string, pluginName: string): Finding[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(pluginDir, 'skills')).sort();
+  } catch {
+    return [invalid(pluginName, 'skills directory could not be read')];
+  }
+  const findings: Finding[] = [];
+  for (const name of names) {
+    const relative = path.join('skills', name);
+    const directory = path.join(pluginDir, relative);
+    if (!isContainedPackagePath(pluginDir, directory)) {
+      findings.push(
+        invalid(pluginName, `${relative} does not resolve within the plugin root; skill ignored`),
+      );
+      continue;
+    }
+    try {
+      if (!fs.statSync(directory).isDirectory()) {
+        continue;
+      }
+      const skill = path.join(directory, 'SKILL.md');
+      if (fs.lstatSync(skill, { throwIfNoEntry: false }) === undefined) {
+        continue;
+      }
+      if (!isContainedPackagePath(pluginDir, skill)) {
+        findings.push(
+          invalid(
+            pluginName,
+            `${relative}/SKILL.md does not resolve within the plugin root; skill ignored`,
+          ),
+        );
+        continue;
+      }
+      // Only a regular-file SKILL.md is discoverable. Other in-root kinds have no skill semantics.
+      if (!fs.statSync(skill).isFile()) {
+        continue;
+      }
+    } catch {
+      findings.push(invalid(pluginName, `${relative} could not be inspected; skill ignored`));
+    }
+  }
+  return findings;
+}
+
 /** Load the closed MCP envelope, then validate each server under its own failure boundary. */
 function validateMcp(pluginDir: string, pluginName: string): Finding[] {
   let raw: unknown;
@@ -137,6 +187,8 @@ export function validateOpenPluginsPlugin(pluginDir: string): Finding[] {
       findings.push(invalid(pluginName, problem));
     } else if (relative === 'mcp.json') {
       findings.push(...validateMcp(pluginDir, pluginName));
+    } else {
+      findings.push(...validateSkills(pluginDir, pluginName));
     }
   }
   return findings;

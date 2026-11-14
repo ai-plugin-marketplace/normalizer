@@ -189,7 +189,7 @@ describe('validateCodexPlugin — manifest file-ref failures', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Open Plugins conformance advisories (spec §7 / OP-D10) — always SOFT
+// Name portability advisories — always soft for native-target content
 // ---------------------------------------------------------------------------
 
 describe('validateCodexPlugin — open-plugins-conformance advisories', () => {

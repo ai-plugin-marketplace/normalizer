@@ -622,7 +622,7 @@ describe('validateClaudePlugin', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Open Plugins conformance advisories (spec §7 / OP-D10) — always SOFT
+// Name portability advisories — always soft for native-target content
 // ---------------------------------------------------------------------------
 
 describe('validateClaudePlugin — open-plugins-conformance advisories', () => {

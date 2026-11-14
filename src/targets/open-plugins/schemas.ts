@@ -27,6 +27,34 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Validate JSON object entries without discarding names such as __proto__. Zod's record parser
+ * omits that name; entry tuples retain it, and Object.fromEntries creates own data properties
+ * rather than invoking a prototype setter. Keys and values still receive ordinary Zod validation.
+ */
+function jsonRecordSchema<T extends z.ZodType>(
+  valueSchema: T,
+  keySchema: z.ZodType<string> = z.string(),
+) {
+  return z.custom<Record<string, unknown>>(isJsonObject).transform((record, ctx) => {
+    const entries: [string, z.output<T>][] = [];
+    for (const [key, value] of Object.entries(record)) {
+      const parsedKey = keySchema.safeParse(key);
+      const parsedValue = valueSchema.safeParse(value);
+      if (!parsedKey.success) {
+        ctx.addIssue({ code: 'custom', path: [key], message: parsedKey.error.message });
+      }
+      if (!parsedValue.success) {
+        ctx.addIssue({ code: 'custom', path: [key], message: parsedValue.error.message });
+      }
+      if (parsedKey.success && parsedValue.success) {
+        entries.push([parsedKey.data, parsedValue.data]);
+      }
+    }
+    return Object.fromEntries<z.output<T>>(entries);
+  });
+}
+
 /** Closed optional author metadata; syntax beyond JSON types is advisory (§5.4). */
 const manifestAuthorSchema = z
   .object({
@@ -67,17 +95,15 @@ export const openPluginsMcpServerSchema = z.discriminatedUnion('type', [
       type: z.literal('stdio'),
       command: z.string().min(1),
       args: z.array(z.string()).optional(),
-      env: z
-        .record(
-          z
-            .string()
-            .refine(
-              (key) => key !== 'PLUGIN_ROOT' && key !== 'PLUGIN_DATA',
-              'reserved environment variable',
-            ),
-          z.string(),
-        )
-        .optional(),
+      env: jsonRecordSchema(
+        z.string(),
+        z
+          .string()
+          .refine(
+            (key) => key !== 'PLUGIN_ROOT' && key !== 'PLUGIN_DATA',
+            'reserved environment variable',
+          ),
+      ).optional(),
       cwd: z
         .string()
         .regex(/^(?:\.\/|\$\{PLUGIN_ROOT\}(?:\/|$)|\$\{PLUGIN_DATA\}(?:\/|$))/)
@@ -88,14 +114,14 @@ export const openPluginsMcpServerSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('streamable-http'),
       url: z.string().min(1),
-      headers: z.record(z.string(), z.string()).optional(),
+      headers: jsonRecordSchema(z.string()).optional(),
     })
     .strict(),
   z
     .object({
       type: z.literal('sse'),
       url: z.string().min(1),
-      headers: z.record(z.string(), z.string()).optional(),
+      headers: jsonRecordSchema(z.string()).optional(),
     })
     .strict(),
 ]);
@@ -107,13 +133,13 @@ export const openPluginsMcpServerSchema = z.discriminatedUnion('type', [
 export const openPluginsMcpEnvelopeSchema = z
   .object({
     $schema: z.literal(OPEN_PLUGINS_MCP_SCHEMA),
-    mcpServers: z.record(z.string(), z.unknown()),
+    mcpServers: jsonRecordSchema(z.unknown()),
   })
   .strict();
 
 /** Complete MCP shape from the official schema, useful for validating an entire document. */
 export const openPluginsMcpSchema = openPluginsMcpEnvelopeSchema.extend({
-  mcpServers: z.record(z.string(), openPluginsMcpServerSchema),
+  mcpServers: jsonRecordSchema(openPluginsMcpServerSchema),
 });
 
 /** Legacy marketplace sources retain their original lexical path contract. */

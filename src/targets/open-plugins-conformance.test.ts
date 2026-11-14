@@ -2,9 +2,8 @@
  * Tests for the shared Open Plugins conformance helpers.
  *
  * The name grammar under test is the Agent Plugins 1.0.0 spec §5.5 grammar; the advisories are the
- * SOFT, portability-only nudges of spec §7 / OP-D10 (they must never be hard).
+ * soft portability findings that do not invalidate native-target content.
  *
- * @see docs/specs/open-plugins-target.md §7
  * @see https://agent-plugins.org/specification.md
  * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
  */
@@ -41,7 +40,7 @@ describe('isValidOpenPluginsName', () => {
 });
 
 // ---------------------------------------------------------------------------
-// nameGrammarConformanceFindings (spec §7)
+// nameGrammarConformanceFindings — soft portability advisories
 // ---------------------------------------------------------------------------
 
 describe('nameGrammarConformanceFindings', () => {

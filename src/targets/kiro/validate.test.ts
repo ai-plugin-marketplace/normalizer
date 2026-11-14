@@ -547,7 +547,7 @@ tools:
 
       expect(findings).toHaveLength(1);
       expect(findings[0]?.severity).toBe('soft');
-      // Soft findings should NOT be hard — they must not flip ValidationResult.passed
+      // Soft findings leave valid native-target content usable.
     });
   });
 
