@@ -2,7 +2,6 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isEntrypoint } from './entrypoint.js';
 import { buildConsumer } from './builder.js';
 import { readLimits } from './caps.js';
@@ -26,22 +25,33 @@ export async function trial(
   env: NodeJS.ProcessEnv,
   state = join(assetRoot, 'state'),
 ): Promise<ITrialResult> {
-  const [id, armId, promptIndex, repetition, model, mode] = args;
-  if (args.length > 6 || (mode !== undefined && mode !== '--dry-run' && mode !== '--execute')) {
+  const [id, host, armId, promptIndex, repetition, model, mode] = args;
+  if (args.length > 7 || (mode !== undefined && mode !== '--dry-run' && mode !== '--execute')) {
     throw new Error('Unknown trial flag');
   }
-  if (!id || !/^(1|2|4|5|11)$/.test(id) || !armId || !model) {
+  if (
+    !id ||
+    !/^(1|2|4|5|11)$/.test(id) ||
+    (host !== 'claude' && host !== 'codex') ||
+    !armId ||
+    !model
+  ) {
     throw new Error(
-      'Usage: trial <1|2|4|5|11> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
+      'Usage: trial <1|2|4|5|11> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
     );
   }
   const manifest = await loadManifest(join(assetRoot, 'manifests', `${id}.json`));
-  const arm = manifest.arms.find((value) => value.id === armId);
+  const arm = manifest.arms.find((value) => value.id === armId && value.host === host);
+  if (!arm) {
+    throw new Error('Trial selection out of range');
+  }
+  if (arm.status === 'pending') {
+    throw new Error(`Pending arm ${host}:${arm.id}: ${arm.reason}`);
+  }
   const index = Number(promptIndex);
   const repeat = Number(repetition);
-  const prompt = arm?.prompts[index];
+  const prompt = arm.prompts[index];
   if (
-    !arm ||
     !prompt ||
     !Number.isInteger(index) ||
     !Number.isInteger(repeat) ||
@@ -54,12 +64,13 @@ export async function trial(
   if (!dry && env['EVALS_LIVE'] !== '1') {
     throw new Error('Execution requires EVALS_LIVE=1');
   }
-  const consumer = await buildConsumer(manifest.host, join(assetRoot, 'fixtures', arm.fixture));
+  const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture));
   const frozen = JSON.stringify(manifest);
   await writeFile(
     join(consumer.runDir, 'trial.json'),
     JSON.stringify({
       evaluation: manifest.id,
+      host: arm.host,
       arm: arm.id,
       prompt: prompt.id,
       repetition: repeat,
@@ -78,7 +89,7 @@ export async function trial(
     }
     const result = await run(
       {
-        host: manifest.host,
+        host: arm.host,
         consumer,
         state,
         model,
@@ -90,11 +101,7 @@ export async function trial(
         ...(arm.autoCompactPercent !== undefined
           ? { autoCompactPercent: arm.autoCompactPercent }
           : {}),
-        ...(arm.allowedTools ? { allowedTools: arm.allowedTools } : {}),
-        ...(arm.sandbox ? { sandbox: arm.sandbox } : {}),
-        ...(arm.mcp
-          ? { mcpServer: fileURLToPath(new URL('./mcp-error.js', import.meta.url)) }
-          : {}),
+        ...(arm.mcp ? { mcpServer: join(consumer.runtime, 'mcp-error.js') } : {}),
       },
       env,
     );

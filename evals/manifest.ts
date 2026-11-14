@@ -27,56 +27,72 @@ const criterion = z.discriminatedUnion('kind', [
     })
     .strict(),
 ]);
-/** Only the commissioned waves have manifests; deferred hosts and evaluations cannot slip in. */
+/** Arm identity is scoped to its host so the same comparison can be expressed independently. */
+const armIdentity = z.object({
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  host: z.enum(['claude', 'codex']),
+});
+/** Ready arms have all material needed for a trial; pending arms cannot claim fixture availability. */
+const armSchema = z.discriminatedUnion('status', [
+  armIdentity
+    .extend({
+      status: z.literal('ready'),
+      fixture: fixturePath,
+      n: z.number().int().positive(),
+      prompts: z
+        .array(
+          z
+            .object({
+              id: z.string().min(1),
+              text: z.string().min(1),
+              group: z.string().min(1),
+              availableWhen: z.string().optional(),
+            })
+            .strict(),
+        )
+        .min(1),
+      canaries: z.array(z.string().min(1)).min(1),
+      steps: z
+        .array(z.object({ prompt: z.string().min(1), resume: z.boolean() }).strict())
+        .optional(),
+      autoCompactPercent: z.number().int().min(1).max(100).optional(),
+      mcp: z.boolean().optional(),
+      unverified: z.array(z.string()).optional(),
+    })
+    .strict(),
+  armIdentity
+    .extend({
+      status: z.literal('pending'),
+      plannedTrials: z.number().int().positive(),
+      reason: z.string().min(1),
+    })
+    .strict(),
+]);
+/** Supported evaluations keep their host comparisons together without enabling unavailable fixtures. */
 const manifestSchema = z
   .object({
     id: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(5), z.literal(11)]),
-    host: z.enum(['claude', 'codex']),
     title: z.string().min(1),
     criterion,
-    arms: z
-      .array(
-        z
-          .object({
-            id: z.string().regex(/^[a-z0-9-]+$/),
-            fixture: fixturePath,
-            n: z.number().int().positive(),
-            prompts: z
-              .array(
-                z
-                  .object({
-                    id: z.string().min(1),
-                    text: z.string().min(1),
-                    group: z.string().min(1),
-                    availableWhen: z.string().optional(),
-                  })
-                  .strict(),
-              )
-              .min(1),
-            canaries: z.array(z.string().min(1)).min(1),
-            steps: z
-              .array(z.object({ prompt: z.string().min(1), resume: z.boolean() }).strict())
-              .optional(),
-            autoCompactPercent: z.number().int().min(1).max(100).optional(),
-            allowedTools: z.array(z.string().min(1)).optional(),
-            sandbox: z.enum(['read-only', 'workspace-write']).optional(),
-            mcp: z.boolean().optional(),
-            unverified: z.array(z.string()).optional(),
-          })
-          .strict(),
-      )
-      .min(1),
+    arms: z.array(armSchema).min(1),
   })
   .strict()
   .superRefine((value, context) => {
-    if ((value.id === 1 || value.id === 11) !== (value.host === 'codex')) {
-      context.addIssue({ code: 'custom', message: 'Evaluation/host mismatch' });
-    }
-    if (new Set(value.arms.map((arm) => arm.id)).size !== value.arms.length) {
-      context.addIssue({ code: 'custom', message: 'Duplicate arm id' });
+    const identities = value.arms.map((arm) => `${arm.host}:${arm.id}`);
+    if (new Set(identities).size !== identities.length) {
+      context.addIssue({ code: 'custom', message: 'Duplicate host/arm id' });
     }
     for (const arm of value.arms) {
-      if (new Set(arm.prompts.map((prompt) => prompt.id)).size !== arm.prompts.length) {
+      if (
+        (value.id === 2 && arm.host !== 'claude') ||
+        ((value.id === 1 || value.id === 11) && arm.host !== 'codex')
+      ) {
+        context.addIssue({ code: 'custom', message: 'Evaluation/host mismatch' });
+      }
+      if (
+        arm.status === 'ready' &&
+        new Set(arm.prompts.map((prompt) => prompt.id)).size !== arm.prompts.length
+      ) {
         context.addIssue({ code: 'custom', message: 'Duplicate prompt id' });
       }
     }

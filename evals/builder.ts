@@ -1,8 +1,20 @@
 /** Build an isolated consumer from a single fixture; the source checkout is never modified. */
-import { access, cp, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import {
+  access,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { claudePolicy, codexProfile } from './permissions.js';
+import { installRuntime } from './runtime.js';
 import { hookConfig } from './hooks.js';
 import type { Host, IConsumer } from './types.js';
 
@@ -29,7 +41,7 @@ async function checkTree(path: string): Promise<void> {
  */
 export async function buildConsumer(host: Host, fixture: string): Promise<IConsumer> {
   await checkTree(fixture);
-  const root = await mkdtemp(join(tmpdir(), 'normalizer-eval-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'normalizer-eval-')));
   const consumer: IConsumer = {
     root,
     project: join(root, 'project'),
@@ -37,6 +49,10 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
     home: join(root, 'home'),
     hostHome: join(root, 'host-home'),
     runDir: join(root, 'run'),
+    runtime: join(root, 'project/.eval-runtime'),
+    ...(existsSync(join(fixture, 'skills/dynamic-token/scripts/nonce.sh'))
+      ? { nonceScript: join(root, 'plugin/skills/dynamic-token/scripts/nonce.sh') }
+      : {}),
   };
   try {
     for (const dir of [
@@ -64,17 +80,27 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
         throw error;
       }
     }
-    const recorder = fileURLToPath(new URL('./recorder.js', import.meta.url));
+    await installRuntime(consumer);
+    const recorder = join(consumer.runtime, 'recorder.js');
     const config = hookConfig(host, recorder, join(consumer.runDir, 'hooks.jsonl'));
     if (host === 'claude') {
       await mkdir(join(consumer.project, '.claude'));
-      await writeFile(join(consumer.project, '.claude/settings.json'), JSON.stringify(config));
+      const policy = claudePolicy(consumer);
+      await writeFile(
+        join(consumer.project, '.claude/settings.json'),
+        JSON.stringify({ ...config, ...policy }),
+      );
+      // CLI settings carry the same boundary on every resumed turn without duplicating hook registrations.
+      await writeFile(join(consumer.root, 'claude-settings.json'), JSON.stringify(policy), {
+        mode: 0o600,
+      });
     } else {
       await mkdir(join(consumer.project, '.agents'), { recursive: true });
       await cp(join(fixture, 'skills'), join(consumer.project, '.agents/skills'), {
         recursive: true,
       });
       await mkdir(join(consumer.project, '.codex'));
+      await writeFile(join(consumer.hostHome, 'config.toml'), codexProfile, { mode: 0o600 });
       await writeFile(join(consumer.project, '.codex/hooks.json'), JSON.stringify(config));
       // A minimal repository is sufficient for discovery; no global Git configuration or hooks run.
       await mkdir(join(consumer.project, '.git/refs/heads'), { recursive: true });

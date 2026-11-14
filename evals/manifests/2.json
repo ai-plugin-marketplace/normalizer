@@ -1,6 +1,5 @@
 {
   "id": 2,
-  "host": "claude",
   "title": "Dynamic context after compaction",
   "arms": [
     {
@@ -27,7 +26,9 @@
       ],
       "unverified": [
         "The /compact command as a resumed print-mode prompt must be checked before interpreting results."
-      ]
+      ],
+      "host": "claude",
+      "status": "ready"
     },
     {
       "id": "auto",
@@ -54,7 +55,9 @@
       ],
       "unverified": [
         "A low auto-compaction percentage and the fixed filler must produce compact_boundary or PostCompact."
-      ]
+      ],
+      "host": "claude",
+      "status": "ready"
     }
   ],
   "criterion": {

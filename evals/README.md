@@ -8,13 +8,14 @@ list, and lint prevents imports from `src/`.
 
 Install with the frozen lockfile. `pnpm run check` includes these tests and strict type checking.
 All real-host acceptance suites (including the Cursor UAT) are excluded unless `LIVE_HOST_TESTS=1`.
-The harness retains its separate `EVALS_LIVE=1` execution opt-in. Ordinary validation needs no credentials.
+The harness retains its separate `EVALS_LIVE=1` execution opt-in. Ordinary validation needs no
+credentials.
 
 Preview one trial with zero-based prompt and repetition indices:
 
 ```sh
-pnpm run evals:trial 1 control 0 0 chosen-codex-model --dry-run
-pnpm run evals:trial 2 manual 0 0 sonnet --dry-run
+pnpm run evals:trial 1 codex control 0 0 chosen-codex-model --dry-run
+pnpm run evals:trial 2 claude manual 0 0 sonnet --dry-run
 ```
 
 The output contains argv, timeout and environment variable **names**. Values are withheld. Dry runs
@@ -28,32 +29,44 @@ pnpm run evals:descriptions /absolute/path/to/template
 ```
 
 Each agent-only skill (`user-invocable: false`) contributes its trimmed description as one trigger
-clause. Clauses are ordered by skill directory name and joined with one space. Length counts
-Unicode code points. Every plugin gets an entry, including those with no such skills. An empty
-entry fits the limit but supplies no evidence about descriptions with many triggers. Subagent
-files under `agents/` are not skills and do not contribute clauses.
+clause. Clauses are ordered by skill directory name and joined with one space. Length counts Unicode
+code points. Every plugin gets an entry, including those with no such skills. An empty entry fits
+the limit but supplies no evidence about descriptions with many triggers. Subagent files under
+`agents/` are not skills and do not contribute clauses.
 
 ## Executable trials
 
 Executing a trial requires `--execute`, `EVALS_LIVE=1`, and the selected host's credential in the
 calling environment: `CLAUDE_CODE_OAUTH_TOKEN` or `CODEX_API_KEY`. Supply an explicit model selector
-as the fifth argument. A missing credential refuses before any host process starts. No login or
-credential discovery is performed by the harness.
+after the host, arm, prompt index and repetition. A missing credential refuses before any host
+process starts. No login or credential discovery is performed by the harness.
 
 Each independent trial creates a fresh project, home, host-state directory, temporary directory and
 run directory. Only the selected fixture is installed. Claude receives a temporary plugin directory,
-project-only settings and strict MCP configuration. Codex receives `.agents/skills/`,
-`.codex/hooks.json`, a repository discovery boundary and a trusted path scoped to the temporary
-project. Its credential store is file-only in the fresh `CODEX_HOME`; it cannot use a saved account.
-Only the selected credential and a small explicit environment reach the host. No caller settings,
-provider overrides, shell startup overrides or alternative credential variables are inherited.
+project-only settings and strict MCP configuration. A path-scoped Read grant and the
+outside-working-directory block constrain file tools to the trial. The same policy is supplied
+through `--settings` on every turn. Shell commands require a strict sandbox with root reads denied,
+trial reads allowed and fixed system runtime exceptions; unsandboxed fallback and automatic shell
+approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a repository discovery
+boundary and a trusted path scoped to the temporary project. Its `eval-trial` permission profile
+denies root reads, permits workspace reads and the documented minimal system runtime, and denies
+unrelated temporary directories. No legacy `--sandbox` option is passed. Its credential store is
+file-only in the fresh `CODEX_HOME`; it cannot use a saved account. Only the selected credential and
+a small explicit environment reach the host. No caller settings, provider overrides, shell startup
+overrides or alternative credential variables are inherited.
 
-The recorder is registered for the documented events in `hooks.ts`. It appends event identity,
-ISO timestamp and raw stdin to `run/hooks.jsonl`; it returns no decisions. The registrations do
-not filter by matcher. Actual event support is a host-version-dependent observation.
+The recorder, nonce and MCP scripts, their Node-only dependencies and package metadata are copied
+into `.eval-runtime/` in the consumer project. They need no general repository read grant. The
+dynamic-context fixture preapproves exactly `sh
+"<trial-plugin>/skills/dynamic-token/scripts/nonce.sh"`; it grants no other Bash command. The script
+uses the fixed Node interpreter from the launch environment.
 
-`caps.json` is the single policy file: 130 Claude invocations, 160 Codex invocations, 600 seconds per
-invocation, and a $0.50 Claude budget. Codex spending also depends on the separately provisioned
+The recorder is registered for the documented events in `hooks.ts`. It appends event identity, ISO
+timestamp and raw stdin to `run/hooks.jsonl`; it returns no decisions. The registrations do not
+filter by matcher. Actual event support is a host-version-dependent observation.
+
+`caps.json` is the single policy file: 130 Claude invocations, 160 Codex invocations, 600 seconds
+per invocation, and a $0.50 Claude budget. Codex spending also depends on the separately provisioned
 key's spending limit. `evals/state/counts.json` persists reservations across CLI invocations. Do not
 delete or change that state between trials. Each resumed turn counts as another invocation. A failed
 start still counts. A corrupt ledger, existing reservation lock or exhausted cap refuses; there are
@@ -72,6 +85,10 @@ stdout, stderr and recorder payloads before persistence.
 | 4          | Claude Code | table, native                | 40 + 40                          |
 | 5B         | Claude Code | first, last                  | 10 + 10                          |
 | 11         | Codex       | failures                     | 5 tool types × 2                 |
+
+Every arm names its host. Codex evaluation 4 (40 trials) and evaluation 5B (20 trials) are
+explicitly pending, with no fixture paths or executable trials. Selecting a pending arm refuses
+before creating a project.
 
 The manifests hold prompts, fixtures, repetition count `n`, canaries and criteria before any launch.
 `n` applies to each prompt. In evaluation 4, apply each topic's bounds independently to both arms;
@@ -92,23 +109,27 @@ a failure payload. No failure-response schema is assumed in advance.
 
 ## Evidence and assertions
 
-`run/trial.json` freezes the complete validated manifest, its SHA-256 and the selected trial.
-For each invocation, `run/turn-N/` contains sanitized launch metadata, transcript JSONL, stderr and
-`result.json`. Failed starts also retain a result; `failure.json` records why execution stopped.
-The result includes host version, requested model selector, observed identifier when supplied by
-host events, provenance, completion and process status. Claude's init event supplies its resolved
+`run/trial.json` freezes the complete validated manifest, its SHA-256 and the selected trial. For
+each invocation, `run/turn-N/` contains sanitized launch metadata, transcript JSONL, stderr and
+`result.json`. Failed starts also retain a result; `failure.json` records why execution stopped. The
+result includes host version, requested model selector, observed identifier when supplied by host
+events, provenance, completion and process status. Claude's init event supplies its resolved
 identifier; Codex's recorder payload supplies its active identifier. Missing observed provenance is
 explicitly marked `requested`. Evidence remains in the temporary directory for inspection and must
 be retained before clearing temporary storage.
 
 `assertions.ts` provides skill loading, exact file reads, tool names/arguments, recorder events and
-output canaries. Prompt echoes and tool inputs do not satisfy output canaries. Codex reads require
-a successful completed command. Shell read detection deliberately recognizes only plain `cat`
-commands (including quoted paths and `--`); shell wrappers, pipelines and other readers require
-inspection or a tested parser extension. Unknown event shapes never imply success. No grading
-service is used.
+output canaries. Prompt echoes and tool inputs do not satisfy output canaries. Claude reads and
+skill loads require a matching successful `tool_result` after the `tool_use` id. Missing, denied,
+failed or incomplete results provide attempted-call evidence only. Codex reads require a successful
+completed command. Shell read detection deliberately recognizes only plain `cat` commands (including
+POSIX quote concatenation, escaped whitespace and `--`); shell wrappers, pipelines and other readers
+require inspection or a tested parser extension. Unknown event shapes never imply success. No
+grading service is used.
 
 Hand-written transcript samples cite the host documentation or public type definitions next to the
-samples. They establish the parser contract, not live host compatibility. The first authorized smoke
-trial must check the installed versions, plugin discovery, project hook trust, recorder invocation,
-compaction and actual transcript field shapes before interpreting a full wave.
+samples. They establish the parser contract, not live host compatibility. Offline sentinel tests
+inspect the generated launch policy, without claiming to prove host enforcement. The first
+authorized smoke trial must check the installed versions, plugin discovery, project hook trust,
+recorder invocation, compaction and actual transcript field shapes before interpreting subsequent
+trials.

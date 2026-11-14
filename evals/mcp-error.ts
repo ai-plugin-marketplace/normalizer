@@ -1,10 +1,9 @@
 /** Minimal stdio MCP fixture. Tool failures are protocol-success responses with isError set. */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { isEntrypoint } from './entrypoint.js';
 import { isRow } from './assertions.js';
-import { assetRoot } from './paths.js';
+import { packageFile } from './paths.js';
 
 /** Handle only discovery, initialization and the one deterministic failing tool. @internal */
 export async function respond(message: unknown): Promise<unknown> {
@@ -13,7 +12,7 @@ export async function respond(message: unknown): Promise<unknown> {
   }
   const base = { jsonrpc: '2.0', id: message['id'] };
   if (message['method'] === 'initialize') {
-    const pkg: unknown = JSON.parse(await readFile(join(assetRoot, '../package.json'), 'utf8'));
+    const pkg: unknown = JSON.parse(await readFile(packageFile, 'utf8'));
     if (!isRow(pkg) || typeof pkg['version'] !== 'string') {
       throw new Error('Missing package version');
     }

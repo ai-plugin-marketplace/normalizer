@@ -3,13 +3,19 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as builder from './builder.js';
+import * as transport from './transport.js';
 import { trial } from './cli.js';
 it('writes a frozen trial definition and dry-plans all compaction steps', async () => {
   const state = await mkdtemp(join(tmpdir(), 'eval-trial-state-'));
   let root: string | undefined;
   try {
-    const result = await trial(['2', 'manual', '0', '0', 'sonnet', '--dry-run'], {}, state);
+    const result = await trial(
+      ['2', 'claude', 'manual', '0', '0', 'sonnet', '--dry-run'],
+      {},
+      state,
+    );
     root = result.root;
     const frozen: unknown = JSON.parse(await readFile(join(root, 'run/trial.json'), 'utf8'));
     expect(frozen).toMatchObject({
@@ -30,6 +36,57 @@ it('writes a frozen trial definition and dry-plans all compaction steps', async 
   }
 });
 it('rejects out-of-range trials and unknown flags before allocating storage', async () => {
-  await expect(trial(['1', 'control', '99', '0', 'test'], {})).rejects.toThrow(/range/);
-  await expect(trial(['1', 'control', '0', '0', 'test', '--bad'], {})).rejects.toThrow(/flag/);
+  await expect(trial(['1', 'codex', 'control', '99', '0', 'test'], {})).rejects.toThrow(/range/);
+  await expect(trial(['1', 'codex', 'control', '0', '0', 'test', '--bad'], {})).rejects.toThrow(
+    /flag/,
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+it('refuses CLI --execute without EVALS_LIVE before allocating or calling transport', async () => {
+  const buildSpy = vi.spyOn(builder, 'buildConsumer');
+  const transportSpy = vi
+    .spyOn(transport, 'executeProcess')
+    .mockRejectedValue(new Error('Transport forbidden in offline guard test'));
+  await expect(
+    trial(['1', 'codex', 'control', '0', '0', 'test-choice', '--execute'], {
+      CODEX_API_KEY: 'synthetic-test-credential',
+    }),
+  ).rejects.toThrow('Execution requires EVALS_LIVE=1');
+  expect(buildSpy).not.toHaveBeenCalled();
+  expect(transportSpy).not.toHaveBeenCalled();
+});
+it('defaults to a dry plan when no mode is supplied, even with a credential present', async () => {
+  const spy = vi
+    .spyOn(transport, 'executeProcess')
+    .mockRejectedValue(new Error('Transport forbidden in offline guard test'));
+  const state = await mkdtemp(join(tmpdir(), 'eval-default-state-'));
+  let root: string | undefined;
+  try {
+    const result = await trial(
+      ['1', 'codex', 'control', '0', '0', 'test-choice'],
+      { CODEX_API_KEY: 'synthetic-test-credential' },
+      state,
+    );
+    root = result.root;
+    expect(result.output).toHaveLength(1);
+    expect(result.output[0]).toContain('"binary": "codex"');
+    expect(spy).not.toHaveBeenCalled();
+    await expect(readFile(join(state, 'counts.json'))).rejects.toThrow();
+  } finally {
+    await rm(state, { recursive: true, force: true });
+    if (root) {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+it('refuses a pending host arm before allocating a consumer', async () => {
+  const spy = vi.spyOn(builder, 'buildConsumer');
+  await expect(trial(['4', 'codex', 'table', '0', '0', 'test-choice'], {})).rejects.toThrow(
+    'Pending arm codex:table',
+  );
+  expect(spy).not.toHaveBeenCalled();
 });

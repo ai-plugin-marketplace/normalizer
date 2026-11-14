@@ -1,6 +1,5 @@
 {
   "id": 5,
-  "host": "claude",
   "title": "Entry description clause position",
   "arms": [
     {
@@ -59,7 +58,9 @@
           "group": "implicit"
         }
       ],
-      "canaries": ["CANARY_LENGTH_TARGET"]
+      "canaries": ["CANARY_LENGTH_TARGET"],
+      "host": "claude",
+      "status": "ready"
     },
     {
       "id": "last",
@@ -117,7 +118,23 @@
           "group": "implicit"
         }
       ],
-      "canaries": ["CANARY_LENGTH_TARGET"]
+      "canaries": ["CANARY_LENGTH_TARGET"],
+      "host": "claude",
+      "status": "ready"
+    },
+    {
+      "id": "first",
+      "host": "codex",
+      "status": "pending",
+      "plannedTrials": 10,
+      "reason": "Codex description-position fixtures are pending."
+    },
+    {
+      "id": "last",
+      "host": "codex",
+      "status": "pending",
+      "plannedTrials": 10,
+      "reason": "Codex description-position fixtures are pending."
     }
   ],
   "criterion": {

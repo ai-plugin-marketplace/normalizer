@@ -14,7 +14,12 @@ it.each([
   const manifest = await loadManifest(
     new URL(`./manifests/${id.toString()}.json`, import.meta.url).pathname,
   );
-  expect(manifest.arms.reduce((total, arm) => total + arm.n * arm.prompts.length, 0)).toBe(count);
+  expect(
+    manifest.arms.reduce(
+      (total, arm) => total + (arm.status === 'ready' ? arm.n * arm.prompts.length : 0),
+      0,
+    ),
+  ).toBe(count);
   expect(manifest.criterion.kind).toBe(id === 2 || id === 11 ? 'conclusive' : 'pass-fail');
 });
 it('rejects unknown hosts, absent criteria, deferred evaluations, and N/prompt mismatches', async () => {
@@ -22,7 +27,9 @@ it('rejects unknown hosts, absent criteria, deferred evaluations, and N/prompt m
     await readFile(new URL('./manifests/1.json', import.meta.url), 'utf8'),
   );
   const manifest = validateManifest(raw);
-  expect(() => validateManifest({ ...manifest, host: 'claude.ai' })).toThrow();
+  expect(() =>
+    validateManifest({ ...manifest, arms: [{ ...manifest.arms[0], host: 'claude.ai' }] }),
+  ).toThrow();
   expect(() => validateManifest({ ...manifest, criterion: undefined })).toThrow();
   expect(() => validateManifest({ ...manifest, id: 7 })).toThrow();
   expect(() => validateManifest({ ...manifest, arms: [{ ...manifest.arms[0], n: 0 }] })).toThrow();

@@ -4,13 +4,15 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as transport from './transport.js';
 import { buildConsumer } from './builder.js';
 import { launchPlan, run, dryRun } from './runner.js';
 import { reserveRun, readLimits } from './caps.js';
 
 const roots: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 async function setup(host: 'claude' | 'codex') {
@@ -48,10 +50,12 @@ it('builds the complete Claude argv and only the permitted environment', async (
     '--setting-sources',
     'project',
     '--strict-mcp-config',
+    '--settings',
+    join(options.consumer.root, 'claude-settings.json'),
     '--permission-mode',
     'dontAsk',
     '--allowedTools',
-    'Read,Glob,Grep,Skill',
+    `Read(/${options.consumer.root}/**),Skill`,
     '--model',
     'test-choice',
     '--max-budget-usd',
@@ -75,8 +79,8 @@ it('builds Codex API-only, ephemeral sandboxed argv with isolated trust', async 
     'exec',
     '--json',
     '--ephemeral',
-    '--sandbox',
-    'read-only',
+    '-c',
+    'default_permissions="eval-trial"',
     '--skip-git-repo-check',
     '--dangerously-bypass-hook-trust',
     '-C',
@@ -169,3 +173,24 @@ it('redacts credentials even when a dry-run argument contains one', async () => 
   expect(output).not.toContain('test-only-secret');
   expect(output).toContain('[REDACTED]');
 });
+
+it.each(['claude', 'codex'] as const)(
+  'refuses credential-present %s execution without EVALS_LIVE before transport or reservation',
+  async (host) => {
+    const options = await setup(host);
+    const spy = vi
+      .spyOn(transport, 'executeProcess')
+      .mockRejectedValue(new Error('Transport forbidden in offline guard test'));
+    const env = {
+      [host === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'CODEX_API_KEY']:
+        'synthetic-test-credential',
+    };
+    const failure: unknown = await run({ ...options, dry: false }, env).catch(
+      (error: unknown) => error,
+    );
+    expect(spy).not.toHaveBeenCalled();
+    await expect(readFile(join(options.state, 'counts.json'))).rejects.toThrow();
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({ message: 'Executable runs require EVALS_LIVE=1' });
+  },
+);

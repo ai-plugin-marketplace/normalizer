@@ -1,9 +1,9 @@
 /** Host launch contracts, credential refusals, reservations and per-invocation evidence. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseJsonl } from './assertions.js';
 import { reserveRun } from './caps.js';
+import { claudePolicy } from './permissions.js';
 import { transcriptMetadata } from './results.js';
 import { executeProcess, redact } from './transport.js';
 import type { Host, IConsumer, ILimits } from './types.js';
@@ -19,8 +19,6 @@ export interface IRunOptions {
   readonly dry: boolean;
   readonly resume?: string;
   readonly autoCompactPercent?: number;
-  readonly sandbox?: 'read-only' | 'workspace-write';
-  readonly allowedTools?: readonly string[];
   readonly mcpServer?: string;
   readonly turn?: number;
 }
@@ -52,7 +50,8 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     XDG_DATA_HOME: join(consumer.home, '.local/share'),
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
-    EVAL_NONCE_SCRIPT: fileURLToPath(new URL('./nonce.js', import.meta.url)),
+    EVAL_NONCE_SCRIPT: join(consumer.runtime, 'nonce.js'),
+    EVAL_NODE_BINARY: process.execPath,
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
     [credentials[host]]: source[credentials[host]],
   };
@@ -66,10 +65,12 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
       '--setting-sources',
       'project',
       '--strict-mcp-config',
+      '--settings',
+      join(consumer.root, 'claude-settings.json'),
       '--permission-mode',
       'dontAsk',
       '--allowedTools',
-      (options.allowedTools ?? ['Read', 'Glob', 'Grep', 'Skill']).join(','),
+      claudePolicy(consumer).permissions.allow.join(','),
       '--model',
       options.model,
       '--max-budget-usd',
@@ -90,8 +91,8 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
       'exec',
       '--json',
       '--ephemeral',
-      '--sandbox',
-      options.sandbox ?? 'read-only',
+      '-c',
+      'default_permissions="eval-trial"',
       '--skip-git-repo-check',
       '--dangerously-bypass-hook-trust',
       '-C',

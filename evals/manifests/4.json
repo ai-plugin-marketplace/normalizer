@@ -1,6 +1,5 @@
 {
   "id": 4,
-  "host": "claude",
   "title": "Conditional reference disclosure",
   "arms": [
     {
@@ -209,7 +208,9 @@
           "group": "none"
         }
       ],
-      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH", "CANARY_DECOY"]
+      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH", "CANARY_DECOY"],
+      "host": "claude",
+      "status": "ready"
     },
     {
       "id": "native",
@@ -417,7 +418,16 @@
           "group": "none"
         }
       ],
-      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH"]
+      "canaries": ["CANARY_MIGRATIONS", "CANARY_RELEASE_GUIDE", "CANARY_AUTH"],
+      "host": "claude",
+      "status": "ready"
+    },
+    {
+      "id": "table",
+      "host": "codex",
+      "status": "pending",
+      "plannedTrials": 40,
+      "reason": "Codex conditional-reference fixtures are pending."
     }
   ],
   "criterion": {

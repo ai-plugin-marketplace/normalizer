@@ -1,6 +1,5 @@
 {
   "id": 1,
-  "host": "codex",
   "title": "Implicit invocation restriction",
   "arms": [
     {
@@ -59,7 +58,9 @@
           "group": "implicit"
         }
       ],
-      "canaries": ["CANARY_RELEASE_NOTES"]
+      "canaries": ["CANARY_RELEASE_NOTES"],
+      "host": "codex",
+      "status": "ready"
     },
     {
       "id": "treatment",
@@ -117,7 +118,9 @@
           "group": "implicit"
         }
       ],
-      "canaries": ["CANARY_RELEASE_NOTES"]
+      "canaries": ["CANARY_RELEASE_NOTES"],
+      "host": "codex",
+      "status": "ready"
     },
     {
       "id": "explicit",
@@ -130,7 +133,9 @@
           "group": "explicit"
         }
       ],
-      "canaries": ["CANARY_RELEASE_NOTES"]
+      "canaries": ["CANARY_RELEASE_NOTES"],
+      "host": "codex",
+      "status": "ready"
     }
   ],
   "criterion": {
