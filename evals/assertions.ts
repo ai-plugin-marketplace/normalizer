@@ -31,7 +31,41 @@ interface IToolCall {
 /** Extract only host event forms whose tool-input meaning is documented. @internal */
 function toolCalls(rows: readonly Row[], host: Host): IToolCall[] {
   const calls: IToolCall[] = [];
-  for (const row of rows) {
+  // A request proves an attempt. Content delivery requires one later, successful result for that id.
+  const results = new Map<string, { index: number; success: boolean }[]>();
+  const uses = new Map<string, number>();
+  for (const [index, row] of rows.entries()) {
+    if (!isRow(row['message']) || !Array.isArray(row['message']['content'])) {
+      continue;
+    }
+    for (const part of row['message']['content']) {
+      if (!isRow(part)) {
+        continue;
+      }
+      if (
+        row['type'] === 'assistant' &&
+        part['type'] === 'tool_use' &&
+        typeof part['id'] === 'string'
+      ) {
+        uses.set(part['id'], (uses.get(part['id']) ?? 0) + 1);
+      }
+      if (
+        row['type'] === 'user' &&
+        part['type'] === 'tool_result' &&
+        typeof part['tool_use_id'] === 'string'
+      ) {
+        const entries = results.get(part['tool_use_id']) ?? [];
+        entries.push({
+          index,
+          success:
+            (part['is_error'] === undefined || part['is_error'] === false) &&
+            (typeof part['content'] === 'string' || Array.isArray(part['content'])),
+        });
+        results.set(part['tool_use_id'], entries);
+      }
+    }
+  }
+  for (const [index, row] of rows.entries()) {
     if (host === 'claude' && row['type'] === 'assistant' && isRow(row['message'])) {
       const content = row['message']['content'];
       if (Array.isArray(content)) {
@@ -42,7 +76,19 @@ function toolCalls(rows: readonly Row[], host: Host): IToolCall[] {
             typeof part['name'] === 'string' &&
             isRow(part['input'])
           ) {
-            calls.push({ name: part['name'], input: part['input'] });
+            const id = part['id'];
+            const matches = typeof id === 'string' ? results.get(id) : undefined;
+            const result = matches?.length === 1 ? matches[0] : undefined;
+            calls.push({
+              name: part['name'],
+              input: part['input'],
+              succeeded:
+                typeof id === 'string' &&
+                uses.get(id) === 1 &&
+                result !== undefined &&
+                result.index > index &&
+                result.success,
+            });
           }
         }
       }
@@ -80,38 +126,112 @@ export function toolCalled(
       Object.entries(input).every(([key, value]) => isDeepStrictEqual(call.input[key], value)),
   );
 }
-/** Recognize conservative cat reads; arbitrary shell syntax requires recorder evidence or a new adapter. */
+/**
+ * Parse literal POSIX words, including concatenated quote fragments and escaped whitespace.
+ * Expansions, operators, globs, newlines and unclosed quotes are outside this evidence dialect.
+ */
+function literalWords(command: string): string[] | undefined {
+  const words: string[] = [];
+  let word = '';
+  let started = false;
+  let quote: "'" | '"' | undefined;
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index];
+    if (char === undefined || char === '\n' || char === '\r' || char === '\0') {
+      return undefined;
+    }
+    if (quote === "'") {
+      if (char === "'") {
+        quote = undefined;
+      } else {
+        word += char;
+      }
+      continue;
+    }
+    if (char === '\\') {
+      const next = command[++index];
+      if (next === undefined || next === '\n' || next === '\r') {
+        return undefined;
+      }
+      if (quote === '"' && !['$', '`', '"', '\\'].includes(next)) {
+        word += '\\';
+      }
+      word += next;
+      started = true;
+      continue;
+    }
+    if (char === '$' || char === '`') {
+      return undefined;
+    }
+    if (quote === '"') {
+      if (char === '"') {
+        quote = undefined;
+      } else {
+        word += char;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (char === '#' && !started) {
+      return undefined;
+    }
+    if (char === ' ' || char === '\t') {
+      if (started) {
+        words.push(word);
+        word = '';
+        started = false;
+      }
+      continue;
+    }
+    if (';&|<>(){}*?[]~'.includes(char)) {
+      return undefined;
+    }
+    word += char;
+    started = true;
+  }
+  if (quote) {
+    return undefined;
+  }
+  if (started) {
+    words.push(word);
+  }
+  return words;
+}
+/** Only a literal cat invocation establishes which file operands were read. */
 function catPaths(command: string): string[] {
-  const simple = /^(?:cat|\/bin\/cat)\s+(.+)$/.exec(command);
-  if (!simple?.[1] || /[;&|<>`$\n]/.test(simple[1])) {
+  const words = literalWords(command);
+  if (!words || (words[0] !== 'cat' && words[0] !== '/bin/cat')) {
     return [];
   }
-  const paths = Array.from(
-    simple[1].matchAll(/'([^']*)'|"([^"]*)"|([^\s]+)/g),
-    (match) => match[1] ?? match[2] ?? match[3] ?? '',
-  );
-  if (paths[0] === '--') {
-    return paths.slice(1);
-  }
+  const paths = words.slice(words[1] === '--' ? 2 : 1);
   return paths.some((path) => path.startsWith('-')) ? [] : paths;
 }
 /** File-read evidence excludes arbitrary commands that merely mention a filename. @internal */
 export function fileRead(rows: readonly Row[], host: Host, file: string): boolean {
   return toolCalls(rows, host).some((call) =>
-    call.name === 'Read'
+    call.name === 'Read' && call.succeeded === true
       ? call.input['file_path'] === file
       : call.name === 'Bash' &&
-        (host !== 'codex' || call.succeeded === true) &&
+        call.succeeded === true &&
         typeof call.input['command'] === 'string' &&
         catPaths(call.input['command']).includes(file),
   );
 }
-/** Native Skill calls or exact SKILL.md reads establish selection independently of canaries. @internal */
+/** Completed native Skill loads or successful exact SKILL.md reads establish selection independently of canaries. @internal */
 export function skillLoaded(rows: readonly Row[], host: Host, skill: string): boolean {
   return toolCalls(rows, host).some((call) => {
     if (host === 'claude') {
       const name = call.input['skill'];
-      return call.name === 'Skill' && typeof name === 'string' && name.split(':').at(-1) === skill;
+      return (
+        call.name === 'Skill' &&
+        call.succeeded === true &&
+        typeof name === 'string' &&
+        name.split(':').at(-1) === skill
+      );
     }
     return (
       call.name === 'Bash' &&
