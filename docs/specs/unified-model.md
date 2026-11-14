@@ -13,8 +13,9 @@ The vendor-neutral specifications cover a small floor:
 - **Agent Skills** defines a `SKILL.md` with `name`, `description`, `license`, `compatibility`,
   `metadata` and an experimental `allowed-tools`, plus bundled `scripts/`, `references/` and
   `assets/`.
-- **Agent Plugins** v1.0.0 defines a `plugin.json` with identity fields, and two component kinds:
-  skills and MCP servers.
+- **Agent Plugins** v1.0.0 ([published text](https://agent-plugins.org/specification.md)) defines a
+  `plugin.json` with identity fields, and two component kinds: skills and MCP servers. The 1.1.0
+  working draft keeps the same two component kinds.
 
 Neither says anything about who may invoke a skill, arguments, running a command when a skill
 loads, commands, subagents, or hooks. Every host answers those questions differently. A plugin
@@ -246,28 +247,26 @@ themselves.
 Each item is an evaluation against the real host. Until it passes, the corresponding projection is
 available only when an author opts in.
 
-| #   | Question                                                                                                       | Hosts            |
-| --- | -------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?    | Codex            |
-| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?            | Claude Code      |
-| 3   | Does "run once, store, re-surface after compaction" reproduce that behaviour?                                  | Codex, Claude.ai |
-| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?          | all              |
-| 5   | Does the 1,024-character description limit hold enough triggers for a generated entry-point skill?             | all              |
-| 6   | Does a prefixed, not-for-direct-use skill name change how readily the agent selects the skill?                 | Codex, Claude.ai |
-| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload? | Claude.ai        |
-| 8   | Which hook events fire, and with which powers?                                                                 | Claude.ai Cowork |
-| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?        | Codex            |
-| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                               | Codex            |
-| 11  | How is a failed tool call delivered for each tool type?                                                        | Codex            |
-| 12  | Are `allowed-tools` and skill arguments honoured?                                                              | Codex, Claude.ai |
+| #   | Question                                                                                                                                                | Hosts            |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 1   | Does a generated `agents/openai.yaml` with implicit invocation disabled stop the agent selecting the skill?                                             | Codex            |
+| 2   | What does native dynamic context do after compaction? Is the injected output kept, re-run, or lost?                                                     | Claude Code      |
+| 3   | Does "run once, store, re-surface after compaction" reproduce that behaviour?                                                                           | Codex, Claude.ai |
+| 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?                                                   | all              |
+| 5   | Does the description length each host accepts (the Agent Skills format allows 1,024 characters) hold enough triggers for a generated entry-point skill? | all              |
+| 6   | Does a prefixed, not-for-direct-use skill name change how readily the agent selects the skill?                                                          | Codex, Claude.ai |
+| 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload?                                          | Claude.ai        |
+| 8   | Which hook events fire, and with which powers?                                                                                                          | Claude.ai Cowork |
+| 9   | Can "working directory changed" and "file changed" be synthesized reliably, and at what cost per event?                                                 | Codex            |
+| 10  | Can a model switch be detected, so that "after model switch" can be synthesized?                                                                        | Codex            |
+| 11  | How is a failed tool call delivered for each tool type?                                                                                                 | Codex            |
+| 12  | Are `allowed-tools` and skill arguments honoured?                                                                                                       | Codex, Claude.ai |
 
 ## 9. Open questions
 
 - Syntax of the invocation reference marker. It must cover skills and subagents as well as
   commands.
 - How hooks should be run on Windows, and so what form the front door takes there.
-- Whether the current Agent Plugins specification still defines component kinds beyond skills and
-  MCP servers; the existing Open Plugins target was written against an earlier text.
 - Where requested power and fallback are declared: beside each hook in the hooks source, or in the
   plugin's configuration.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
