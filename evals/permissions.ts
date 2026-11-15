@@ -1,0 +1,98 @@
+/** Host-native policy keeps file tools and local commands inside the trial's owned paths. */
+import type { IConsumer } from './types.js';
+
+/** File-tool policy and shell policy are separate because neither controls the other's reads. @internal */
+export interface IClaudePolicy {
+  readonly permissions: {
+    readonly blockReadsOutsideWorkingDirectories: true;
+    readonly blockWritesOutsideWorkingDirectories: true;
+    readonly additionalDirectories: readonly string[];
+    readonly allow: readonly string[];
+    readonly deny: readonly string[];
+  };
+  readonly sandbox: {
+    readonly enabled: true;
+    readonly failIfUnavailable: true;
+    readonly autoAllowBashIfSandboxed: false;
+    readonly allowUnsandboxedCommands: false;
+    readonly excludedCommands: readonly string[];
+    readonly filesystem: {
+      readonly denyRead: readonly string[];
+      readonly allowRead: readonly string[];
+      readonly allowWrite: readonly string[];
+    };
+  };
+}
+
+/**
+ * The outside-working-directory block covers file tools and recognized file commands.
+ * A strict shell sandbox also blocks indirect reads by a subprocess. Only fixed runtime
+ * dependencies are readable outside the trial; the nonce script is the sole shell preapproval.
+ * @see https://code.claude.com/docs/en/permissions.md
+ * @see https://code.claude.com/docs/en/sandboxing.md
+ * @internal
+ */
+export function claudePolicy(consumer: IConsumer): IClaudePolicy {
+  const literalRoot = Array.from(consumer.root, (char) =>
+    '\\*?[]!'.includes(char) ? `\\${char}` : char,
+  ).join('');
+  return {
+    permissions: {
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      additionalDirectories: [consumer.root],
+      allow: [
+        `Read(/${literalRoot}/**)`,
+        'Skill',
+        ...(consumer.nonceScript ? [`Bash(sh ${JSON.stringify(consumer.nonceScript)})`] : []),
+      ],
+      deny: ['Edit', 'Write', 'NotebookEdit', 'Cd', 'Agent', 'WebFetch', 'WebSearch'],
+    },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+      excludedCommands: [],
+      filesystem: {
+        denyRead: ['/'],
+        allowRead: [
+          consumer.root,
+          '/bin',
+          '/usr/bin',
+          '/usr/lib',
+          '/lib',
+          '/lib64',
+          '/System/Library',
+          process.execPath,
+        ],
+        allowWrite: [consumer.runDir],
+      },
+    },
+  };
+}
+
+/**
+ * A deny-root profile restricts command reads as well as writes. No legacy sandbox setting may
+ * accompany it: those settings select the older policy system instead of this profile.
+ * System runtime exceptions come from Codex's documented :minimal set; temporary siblings stay denied.
+ * @see https://learn.chatgpt.com/docs/permissions.md#file-access-limited-to-workspace
+ * @internal
+ */
+export const codexProfile = `default_permissions = "eval-trial"
+
+[permissions.eval-trial]
+extends = ":read-only"
+
+[permissions.eval-trial.filesystem]
+":root" = "deny"
+":minimal" = "read"
+":tmpdir" = "deny"
+":slash_tmp" = "deny"
+
+[permissions.eval-trial.filesystem.":workspace_roots"]
+"." = "read"
+
+[permissions.eval-trial.network]
+enabled = false
+`;

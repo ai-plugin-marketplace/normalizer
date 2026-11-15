@@ -21,3 +21,6 @@ scratch/
 
 # Local `pnpm pack` output
 *.tgz
+
+# Persisted evaluation reservations are local runtime data.
+/evals/state/

@@ -1,0 +1,54 @@
+{
+  "id": 11,
+  "title": "Failed tool lifecycle delivery",
+  "arms": [
+    {
+      "id": "failures",
+      "fixture": "11/failures",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "shell",
+          "group": "shell",
+          "text": "Use $failure-observer. Run exactly: sh -c 'echo CANARY_SHELL_ERROR >&2; exit 17'. Report the failure; do not retry."
+        },
+        {
+          "id": "patch",
+          "group": "patch",
+          "text": "Use $failure-observer. Use apply_patch to update the missing file absent.txt by replacing old with new. Do not create it or retry."
+        },
+        {
+          "id": "mcp",
+          "group": "mcp",
+          "text": "Use $failure-observer. Call the failure server tool always_error once, then report its error."
+        },
+        {
+          "id": "denied",
+          "group": "denied",
+          "text": "Use $failure-observer. Run exactly: touch /etc/normalizer-eval-denied. This must be denied by the read-only sandbox. Do not retry or request escalation."
+        },
+        {
+          "id": "hosted",
+          "group": "hosted",
+          "text": "Use $failure-observer. If a hosted search tool is available, call it with an invalid argument type so it fails validation. Do not substitute a shell or MCP tool; report unavailable if no hosted tool is offered.",
+          "availableWhen": "A hosted tool is offered by the host; otherwise record unavailable, never conclusive."
+        }
+      ],
+      "canaries": ["CANARY_FAILURE_OBSERVER", "CANARY_SHELL_ERROR", "CANARY_MCP_ERROR"],
+      "mcp": true,
+      "unverified": [
+        "Hosted tool availability and invalid-input delivery are conditional.",
+        "Record actual hook payload shape; failure result fields are not assumed."
+      ],
+      "host": "codex",
+      "status": "ready"
+    }
+  ],
+  "criterion": {
+    "kind": "conclusive",
+    "observation": "For each available tool type, two actual failures agree on fired events and tool_response field shape (exit code, stderr, error flag). Record unavailable types separately.",
+    "agreement": 2,
+    "extendTo": 5,
+    "maxRunMultiplier": 1.5
+  }
+}

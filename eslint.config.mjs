@@ -3,6 +3,9 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 import apiExtractorPlugin from '@api-extractor-tools/eslint-plugin';
 
+/** Evaluation infrastructure is private and must never enter the published package graph. */
+const EVAL_IMPORTS = ['**/evals', '**/evals/**'];
+
 const TARGETS = ['claude', 'codex', 'cursor', 'gemini', 'kiro', 'open-plugins', 'vercel'];
 
 /**
@@ -23,12 +26,15 @@ const perTargetIsolation = TARGETS.map((target) => {
       'no-restricted-imports': [
         'error',
         {
-          patterns: forbiddenSiblings.flatMap((sibling) => [
-            `../${sibling}`,
-            `../${sibling}/**`,
-            `../../**/targets/${sibling}`,
-            `../../**/targets/${sibling}/**`,
-          ]),
+          patterns: [
+            ...EVAL_IMPORTS,
+            ...forbiddenSiblings.flatMap((sibling) => [
+              `../${sibling}`,
+              `../${sibling}/**`,
+              `../../**/targets/${sibling}`,
+              `../../**/targets/${sibling}/**`,
+            ]),
+          ],
         },
       ],
     },
@@ -61,6 +67,10 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: ['src/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { patterns: EVAL_IMPORTS }] },
   },
   ...perTargetIsolation,
   /**

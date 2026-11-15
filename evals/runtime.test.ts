@@ -1,0 +1,127 @@
+/** Owned runtime assets execute without borrowing source paths or user configuration.
+ * @see https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#stdio
+ * @see https://code.claude.com/docs/en/skills.md#inject-dynamic-context
+ * @see https://code.claude.com/docs/en/hooks.md */
+import { spawnSync } from 'node:child_process';
+import { readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { isRow, parseJsonl } from './assertions.js';
+import { buildConsumer } from './builder.js';
+import { readLimits } from './caps.js';
+import { launchPlan } from './runner.js';
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+});
+it('runs copied stdio MCP initialization and failure responses using trial-local metadata', async () => {
+  const consumer = await buildConsumer(
+    'codex',
+    new URL('./fixtures/11/failures', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const plan = launchPlan(
+    {
+      host: 'codex',
+      consumer,
+      state: consumer.root,
+      model: 'unused',
+      prompt: 'unused',
+      dry: true,
+      limits: await readLimits(),
+      mcpServer: join(consumer.runtime, 'mcp-error.js'),
+    },
+    {},
+  );
+  // Hand-written JSON-RPC messages: https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle
+  const result = spawnSync(process.execPath, [join(consumer.runtime, 'mcp-error.js')], {
+    encoding: 'utf8',
+    cwd: consumer.project,
+    env: plan.env,
+    input:
+      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"always_error","arguments":{}}}\n',
+  });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  const pkg: unknown = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  if (!isRow(pkg)) {
+    throw new Error('Missing package metadata');
+  }
+  expect(parseJsonl(result.stdout)).toEqual([
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'evaluation-failure', version: pkg['version'] },
+      },
+    },
+    {
+      jsonrpc: '2.0',
+      id: 2,
+      result: {
+        content: [{ type: 'text', text: 'CANARY_MCP_ERROR: intentional tool failure' }],
+        isError: true,
+      },
+    },
+  ]);
+  expect(plan.argv).toContain(
+    `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js')])}`,
+  );
+});
+it('runs the nonce script with the fixed interpreter and records exactly the returned token', async () => {
+  const consumer = await buildConsumer(
+    'claude',
+    new URL('./fixtures/2/dynamic', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const plan = launchPlan(
+    {
+      host: 'claude',
+      consumer,
+      state: consumer.root,
+      model: 'unused',
+      prompt: 'unused',
+      dry: true,
+      limits: await readLimits(),
+    },
+    {},
+  );
+  const result = spawnSync(
+    '/bin/sh',
+    [join(consumer.plugin, 'skills/dynamic-token/scripts/nonce.sh')],
+    { encoding: 'utf8', cwd: consumer.project, env: plan.env },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  expect(result.stdout).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}\n$/);
+  expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(result.stdout);
+});
+it('runs the copied recorder with no repository runtime reads', async () => {
+  const consumer = await buildConsumer(
+    'codex',
+    new URL('./fixtures/1/control', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const file = join(consumer.runDir, 'hooks.jsonl');
+  const result = spawnSync(
+    process.execPath,
+    [join(consumer.runtime, 'recorder.js'), file, 'PostToolUse'],
+    {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: { HOME: consumer.home },
+      input: '{"tool_name":"Bash"}',
+    },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe('');
+  expect(parseJsonl(await readFile(file, 'utf8'))).toMatchObject([
+    { event: 'PostToolUse', stdin: '{"tool_name":"Bash"}' },
+  ]);
+});
