@@ -13,6 +13,30 @@ export interface ITranscriptMetadata {
   /** Host-reported failure details, preserved even if the process exits successfully. */
   readonly failureReason?: string;
 }
+
+/** Displayed API diagnostics live in assistant text; top-level error values can be codes only. */
+function errorDetail(row: Row): string {
+  if (typeof row['result'] === 'string' && row['result'].trim()) {
+    return row['result'];
+  }
+  if (
+    row['type'] === 'assistant' &&
+    isRow(row['message']) &&
+    Array.isArray(row['message']['content'])
+  ) {
+    const text = row['message']['content']
+      .filter(
+        (part: unknown): part is Row =>
+          isRow(part) && part['type'] === 'text' && typeof part['text'] === 'string',
+      )
+      .map((part) => part['text'])
+      .join('\n');
+    if (text.trim()) {
+      return text;
+    }
+  }
+  return typeof row['error'] === 'string' ? row['error'] : 'Host reported an error';
+}
 /** Successful process exit alone is insufficient: a documented successful end event is required. @internal */
 export function transcriptMetadata(
   host: Host,
@@ -50,12 +74,7 @@ export function transcriptMetadata(
         (row['type'] === 'result' && row['is_error'] === true)
       ) {
         failed = true;
-        const detail =
-          typeof row['result'] === 'string'
-            ? row['result']
-            : typeof row['error'] === 'string'
-              ? row['error']
-              : 'Host reported an error';
+        const detail = errorDetail(row);
         const api =
           row['is_api_error_message'] === true ||
           row['terminal_reason'] === 'api_error' ||

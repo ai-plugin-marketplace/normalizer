@@ -1,11 +1,12 @@
 /** Exact launch contracts and offline refusal paths.
  * @see https://code.claude.com/docs/en/cli-reference.md
  * @see https://developers.openai.com/codex/noninteractive.md */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as transport from './transport.js';
+import { record } from './recorder.js';
 import { isRow } from './assertions.js';
 import { buildConsumer } from './builder.js';
 import { launchPlan, run, dryRun } from './runner.js';
@@ -198,16 +199,25 @@ async function simulate(
   host: 'claude' | 'codex',
   stdout: string,
   stderr = '',
-  hooks: string | null = '{"event":"SessionStart","ts":"2026-01-01T00:00:00Z","stdin":"{}"}\n',
-  onInvocation?: (runDir: string) => Promise<void>,
+  hooks: string | null | ((env: NodeJS.ProcessEnv, cwd: string) => string) = (env, cwd) =>
+    JSON.stringify({
+      event: 'SessionStart',
+      ts: new Date().toISOString(),
+      invocationId: env['EVAL_INVOCATION_ID'],
+      stdin: JSON.stringify({ cwd }),
+    }) + '\n',
+  onInvocation?: (runDir: string, env: NodeJS.ProcessEnv) => Promise<void>,
 ) {
   const options = await setup(host);
-  vi.spyOn(transport, 'executeProcess').mockImplementation(async (_binary, argv) => {
+  vi.spyOn(transport, 'executeProcess').mockImplementation(async (_binary, argv, plan) => {
     if (argv[0] !== '--version') {
       if (hooks !== null) {
-        await writeFile(join(options.consumer.runDir, 'hooks.jsonl'), hooks);
+        await appendFile(
+          join(options.consumer.runDir, 'hooks.jsonl'),
+          typeof hooks === 'function' ? hooks(plan.env, plan.cwd) : hooks,
+        );
       }
-      await onInvocation?.(options.consumer.runDir);
+      await onInvocation?.(options.consumer.runDir, plan.env);
     }
     return {
       stdout: argv[0] === '--version' ? 'test-version' : stdout,
@@ -249,11 +259,11 @@ it.each([null, '', '\n  \n', '{"unrelated":"row"}\n'])(
   async (hooks) => {
     const { options, env } = await simulate('codex', '{"type":"turn.completed"}', '', hooks);
     await expect(run(options, env)).rejects.toThrow();
-    await expectFailure(options, /recorder.*missing or empty/i);
+    await expectFailure(options, /recorder.*(missing or empty|does not belong)/i);
   },
 );
 it('does not reuse prior-turn hook evidence', async () => {
-  const { options, env } = await simulate('codex', '{"type":"turn.completed"}');
+  const { options, env } = await simulate('codex', '{"type":"turn.completed"}', '', null);
   await writeFile(
     join(options.consumer.runDir, 'hooks.jsonl'),
     '{"event":"SessionStart","ts":"2026-01-01T00:00:00Z","stdin":"{}"}\n',
@@ -317,10 +327,10 @@ it('rejects an MCP approval denial even when the turn completes and hooks were r
 it('accepts an MCP failure only with a fixture execution receipt', async () => {
   const { options, env } = await simulate(
     'codex',
-    '{"type":"turn.completed"}',
+    fixtureFailureTranscript(),
     '',
     undefined,
-    async (runDir) => {
+    async (runDir, env) => {
       const { respond } = await import('./mcp-error.js');
       expect(
         await respond(
@@ -331,11 +341,12 @@ it('accepts an MCP failure only with a fixture execution receipt', async () => {
             params: { name: 'always_error', arguments: {} },
           },
           join(runDir, 'mcp-calls.jsonl'),
+          env['EVAL_INVOCATION_ID'],
         ),
       ).toMatchObject({ result: { isError: true } });
     },
   );
-  await expect(run({ ...options, requireMcpFailure: true }, env)).resolves.toBe('');
+  await expect(run({ ...options, requireMcpFailure: true }, env)).resolves.toBe('current');
 });
 
 it.each([
@@ -353,7 +364,7 @@ it.each([
     },
   );
   await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
-  await expectFailure(options, /MCP.*never executed/i);
+  await expectFailure(options, /MCP.*(never executed|does not belong)/i);
 });
 it('does not reuse a prior MCP fixture receipt', async () => {
   const { options, env } = await simulate('codex', '{"type":"turn.completed"}');
@@ -361,6 +372,7 @@ it('does not reuse a prior MCP fixture receipt', async () => {
   await respond(
     { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'always_error' } },
     join(options.consumer.runDir, 'mcp-calls.jsonl'),
+    'prior-invocation',
   );
   await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
   await expectFailure(options, /MCP.*never executed/i);
@@ -382,4 +394,264 @@ it('preserves a Claude API error when recorder evidence is corrupt', async () =>
   );
   await expect(run(options, env)).rejects.toThrow();
   await expectFailure(options, /API.*401.*authentication_error/);
+});
+
+/** The stdio RPC id is independent of the host's item id; the fixture has one fixed tool result. */
+function fixtureFailureTranscript(
+  server = 'failure',
+  tool = 'always_error',
+  text = 'CANARY_MCP_ERROR: intentional tool failure',
+): string {
+  return [
+    { type: 'thread.started', thread_id: 'current' },
+    {
+      type: 'item.completed',
+      item: {
+        id: 'item-current',
+        type: 'mcp_tool_call',
+        server,
+        tool,
+        status: 'failed',
+        result: { content: [{ type: 'text', text }] },
+        error: null,
+      },
+    },
+    { type: 'turn.completed' },
+  ]
+    .map((row) => JSON.stringify(row))
+    .join('\n');
+}
+
+it.each([
+  { kind: 'foreign invocation marker', marker: 'foreign', timestamp: 'current', payload: {} },
+  { kind: 'replayed timestamp', marker: 'current', timestamp: '2020-01-01T00:00:00Z', payload: {} },
+  {
+    kind: 'foreign session',
+    marker: 'current',
+    timestamp: 'current',
+    payload: { session_id: 'foreign', model: 'foreign-model' },
+  },
+  {
+    kind: 'foreign workspace',
+    marker: 'current',
+    timestamp: 'current',
+    payload: { cwd: '/other/project', model: 'foreign-model' },
+  },
+])(
+  'rejects a $kind hook row appended after the invocation snapshot',
+  async ({ marker, timestamp, payload }) => {
+    const { options, env } = await simulate(
+      'codex',
+      '{"type":"thread.started","thread_id":"current"}\n{"type":"turn.completed"}',
+      '',
+      (env, cwd) =>
+        JSON.stringify({
+          event: 'SessionStart',
+          invocationId: marker === 'current' ? env['EVAL_INVOCATION_ID'] : marker,
+          ts: timestamp === 'current' ? new Date().toISOString() : timestamp,
+          stdin: JSON.stringify({ cwd, ...payload }),
+        }) + '\n',
+    );
+    await expect(run(options, env)).rejects.toThrow();
+    await expectFailure(options, /recorder.*invocation/i);
+    const result: unknown = JSON.parse(
+      await readFile(join(options.consumer.runDir, 'turn-0/result.json'), 'utf8'),
+    );
+    expect(result).toMatchObject({ modelId: 'test-choice', modelIdSource: 'requested' });
+  },
+);
+
+it('accepts current-session hooks and uses only their provenance', async () => {
+  const { options, env } = await simulate(
+    'codex',
+    '{"type":"thread.started","thread_id":"current"}\n{"type":"turn.completed"}',
+    '',
+    (env, cwd) =>
+      JSON.stringify({
+        event: 'SessionStart',
+        invocationId: env['EVAL_INVOCATION_ID'],
+        ts: new Date().toISOString(),
+        stdin: JSON.stringify({ session_id: 'current', cwd, model: 'current-model' }),
+      }) + '\n',
+  );
+  await expect(run(options, env)).resolves.toBe('current');
+  const result: unknown = JSON.parse(
+    await readFile(join(options.consumer.runDir, 'turn-0/result.json'), 'utf8'),
+  );
+  expect(result).toMatchObject({ modelId: 'current-model', modelIdSource: 'host' });
+});
+
+it('rejects a hook workspace inconsistent with the transcript', async () => {
+  const { options, env } = await simulate(
+    'claude',
+    '{"type":"system","subtype":"init","session_id":"current","cwd":"/other/project"}\n{"type":"result","is_error":false}',
+  );
+  await expect(run(options, env)).rejects.toThrow();
+  await expectFailure(options, /recorder.*invocation/i);
+});
+
+it.each([
+  { kind: 'foreign invocation', marker: 'foreign', timestamp: 'current' },
+  { kind: 'replayed timestamp', marker: 'current', timestamp: '2020-01-01T00:00:00Z' },
+])('rejects a $kind MCP receipt appended after the snapshot', async ({ marker, timestamp }) => {
+  const { options, env } = await simulate(
+    'codex',
+    fixtureFailureTranscript(),
+    '',
+    undefined,
+    async (runDir, env) => {
+      await appendFile(
+        join(runDir, 'mcp-calls.jsonl'),
+        JSON.stringify({
+          tool: 'always_error',
+          requestId: 2,
+          invocationId: marker === 'current' ? env['EVAL_INVOCATION_ID'] : marker,
+          ts: timestamp === 'current' ? new Date().toISOString() : timestamp,
+        }) + '\n',
+      );
+    },
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
+  await expectFailure(options, /MCP.*invocation/i);
+});
+
+it.each([
+  {
+    kind: 'no fixture call',
+    transcript: '{"type":"thread.started","thread_id":"current"}\n{"type":"turn.completed"}',
+  },
+  { kind: 'another server', transcript: fixtureFailureTranscript('other') },
+  { kind: 'another tool', transcript: fixtureFailureTranscript('failure', 'other') },
+  {
+    kind: 'an approval denial',
+    transcript: fixtureFailureTranscript(
+      'failure',
+      'always_error',
+      'MCP tool call requires approval, but approval policy is never',
+    ),
+  },
+])('rejects a receipt paired with $kind in the transcript', async ({ transcript }) => {
+  const { options, env } = await simulate(
+    'codex',
+    transcript,
+    '',
+    undefined,
+    async (runDir, env) => {
+      await record(join(runDir, 'mcp-calls.jsonl'), {
+        tool: 'always_error',
+        requestId: 2,
+        invocationId: env['EVAL_INVOCATION_ID'] ?? '',
+      });
+    },
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
+  await expectFailure(options, /MCP.*transcript/i);
+});
+
+it('rejects replayed hook bytes appended by a prior turn after the new snapshot', async () => {
+  let previous = '';
+  const { options, env } = await simulate(
+    'codex',
+    '{"type":"thread.started","thread_id":"current"}\n{"type":"turn.completed"}',
+    '',
+    null,
+    async (runDir, env) => {
+      const file = join(runDir, 'hooks.jsonl');
+      if (previous) {
+        await appendFile(file, previous);
+      } else {
+        await record(file, {
+          event: 'SessionStart',
+          stdin: '{"session_id":"current"}',
+          invocationId: env['EVAL_INVOCATION_ID'] ?? '',
+        });
+        previous = await readFile(file, 'utf8');
+      }
+    },
+  );
+  await expect(run(options, env)).resolves.toBe('current');
+  await expect(run({ ...options, turn: 1 }, env)).rejects.toThrow(/recorder.*invocation/i);
+});
+
+it('rejects replayed MCP bytes appended by a prior turn after the new snapshot', async () => {
+  let previous = '';
+  const { options, env } = await simulate(
+    'codex',
+    fixtureFailureTranscript(),
+    '',
+    undefined,
+    async (runDir, env) => {
+      const file = join(runDir, 'mcp-calls.jsonl');
+      if (previous) {
+        await appendFile(file, previous);
+      } else {
+        await record(file, {
+          tool: 'always_error',
+          requestId: 2,
+          invocationId: env['EVAL_INVOCATION_ID'] ?? '',
+        });
+        previous = await readFile(file, 'utf8');
+      }
+    },
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).resolves.toBe('current');
+  await expect(run({ ...options, requireMcpFailure: true, turn: 1 }, env)).rejects.toThrow(
+    /MCP.*invocation/i,
+  );
+});
+
+it('preserves redacted displayed text from an assistant-only API error', async () => {
+  // Assistant error codes are identifiers; the displayed explanation lives in message.content.
+  const { options, env } = await simulate(
+    'claude',
+    JSON.stringify({
+      type: 'assistant',
+      is_api_error_message: true,
+      api_error_status: 401,
+      api_error_type: 'authentication_error',
+      error: 'authentication_failed',
+      message: {
+        content: [
+          {
+            type: 'text',
+            text: 'Failed to authenticate. API Error: 401 OAuth access token is invalid. Rejected synthetic-test-credential.',
+          },
+        ],
+      },
+    }),
+  );
+  const error: unknown = await run(options, env).catch((value: unknown) => value);
+  if (!(error instanceof Error)) {
+    throw new Error('Expected an invocation failure');
+  }
+  expect(error.message).toContain('OAuth access token is invalid');
+  expect(error.message).not.toContain('synthetic-test-credential');
+  expect(error.message).toContain('[REDACTED]');
+  await expectFailure(options, /OAuth access token is invalid/);
+  for (const file of ['result.json', 'failure.json', 'transcript.jsonl']) {
+    const text = await readFile(join(options.consumer.runDir, 'turn-0', file), 'utf8');
+    expect(text).not.toContain('synthetic-test-credential');
+    expect(text).toContain('OAuth access token is invalid');
+  }
+});
+
+it('accepts new observations on a resumed turn with a fresh invocation marker', async () => {
+  const { options, env } = await simulate(
+    'claude',
+    '{"type":"system","subtype":"init","session_id":"current"}\n{"type":"result","is_error":false}',
+  );
+  await expect(run(options, env)).resolves.toBe('current');
+  await expect(run({ ...options, turn: 1, resume: 'current' }, env)).resolves.toBe('current');
+  const first: unknown = JSON.parse(
+    await readFile(join(options.consumer.runDir, 'turn-0/result.json'), 'utf8'),
+  );
+  const second: unknown = JSON.parse(
+    await readFile(join(options.consumer.runDir, 'turn-1/result.json'), 'utf8'),
+  );
+  if (!isRow(first) || !isRow(second)) {
+    throw new Error('Missing invocation results');
+  }
+  expect(typeof first['invocationId']).toBe('string');
+  expect(typeof second['invocationId']).toBe('string');
+  expect(first['invocationId']).not.toBe(second['invocationId']);
 });

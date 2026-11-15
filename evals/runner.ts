@@ -1,11 +1,13 @@
 /** Host launch contracts, credential refusals, reservations and per-invocation evidence. */
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isRow, parseJsonl } from './assertions.js';
+import { parseJsonl } from './assertions.js';
 import type { Row } from './assertions.js';
 import { reserveRun } from './caps.js';
 import { claudePolicy } from './permissions.js';
-import { hostEvents } from './hooks.js';
+import { hookEvidence, mcpFailureReason } from './evidence.js';
+import type { IInvocationIdentity } from './evidence.js';
 import { transcriptMetadata } from './results.js';
 import { executeProcess, redact } from './transport.js';
 import type { Host, IConsumer, ILimits } from './types.js';
@@ -28,6 +30,8 @@ export interface IRunOptions {
 }
 /** Secret values stay in memory; dry-run serialization exposes only environment names. @internal */
 export interface ILaunchPlan {
+  /** Fresh ownership marker shared by the host hooks and the fixture process. */
+  readonly invocationId: string;
   readonly binary: Host;
   readonly argv: readonly string[];
   readonly env: NodeJS.ProcessEnv;
@@ -46,6 +50,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     throw new Error('Model and prompt are required');
   }
   const { consumer, host } = options;
+  const invocationId = randomUUID();
   const env: NodeJS.ProcessEnv = {
     PATH: source['PATH'] ?? '/usr/bin:/bin',
     HOME: consumer.home,
@@ -54,6 +59,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     XDG_DATA_HOME: join(consumer.home, '.local/share'),
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
+    EVAL_INVOCATION_ID: invocationId,
     EVAL_NONCE_SCRIPT: join(consumer.runtime, 'nonce.js'),
     EVAL_NODE_BINARY: process.execPath,
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
@@ -111,7 +117,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
         '-c',
         `mcp_servers.failure.command=${JSON.stringify(process.execPath)}`,
         '-c',
-        `mcp_servers.failure.args=${JSON.stringify([options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl')])}`,
+        `mcp_servers.failure.args=${JSON.stringify([options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl'), invocationId])}`,
         '-c',
         'mcp_servers.failure.enabled_tools=["always_error"]',
         '-c',
@@ -121,6 +127,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     argv.push(options.prompt);
   }
   return {
+    invocationId,
     binary: host,
     argv,
     env,
@@ -141,34 +148,6 @@ async function observerText(file: string): Promise<string> {
   }
 }
 
-/** Only recorder-shaped rows for registered events establish a hook observation. */
-function hasHook(rows: readonly Row[], host: Host): boolean {
-  return rows.some(
-    (row) =>
-      typeof row['event'] === 'string' &&
-      hostEvents[host].includes(row['event']) &&
-      typeof row['ts'] === 'string' &&
-      !Number.isNaN(Date.parse(row['ts'])) &&
-      typeof row['stdin'] === 'string',
-  );
-}
-
-/** A fixture receipt proves execution independently of a host's attempted-call transcript. */
-function hasMcpFailure(rows: readonly Row[]): boolean {
-  return rows.some((row) => {
-    if (row['event'] !== 'always_error' || typeof row['stdin'] !== 'string') {
-      return false;
-    }
-    const request: unknown = JSON.parse(row['stdin']);
-    return (
-      isRow(request) &&
-      'id' in request &&
-      request['method'] === 'tools/call' &&
-      isRow(request['params']) &&
-      request['params']['name'] === 'always_error'
-    );
-  });
-}
 /** Serialize argv and environment names only; never serialize a launch plan directly. @internal */
 export function dryRun(plan: ILaunchPlan): string {
   return JSON.stringify(
@@ -232,33 +211,52 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     // A resumed turn must produce its own evidence rather than inheriting an earlier observation.
     const priorHooks = await observerText(hookFile);
     const priorMcp = options.requireMcpFailure ? await observerText(mcpFile) : '';
+    const startedAt = Date.now();
     const outcome = await executeProcess(plan.binary, plan.argv, plan);
+    const endedAt = Date.now();
     const transcript = redact(outcome.stdout, secrets);
     await writeFile(join(dir, 'transcript.jsonl'), transcript, { mode: 0o600 });
     await writeFile(join(dir, 'stderr.txt'), redact(outcome.stderr, secrets), { mode: 0o600 });
     let metadata = transcriptMetadata(options.host, options.model, [], []);
     let parseError = false;
-    let hookObserved = false;
-    let mcpExecuted = false;
-    let hooks: Row[] = [];
+    let rows: Row[] = [];
+    // Preserve host failure details independently of corrupt observer evidence.
     try {
-      const hookText = await observerText(hookFile);
-      hooks = parseJsonl(hookText.startsWith(priorHooks) ? hookText.slice(priorHooks.length) : '');
-      hookObserved = hasHook(hooks, options.host);
+      rows = parseJsonl(transcript);
+      metadata = transcriptMetadata(options.host, options.model, rows, []);
     } catch {
       parseError = true;
     }
-    // Host failure details remain available even if an independent observer log is corrupt.
+    const identity: IInvocationIdentity = {
+      invocationId: plan.invocationId,
+      startedAt,
+      endedAt,
+      project: options.consumer.project,
+      ...(metadata.sessionId ? { sessionId: metadata.sessionId } : {}),
+    };
+    let recorderFailure: string | undefined = 'Recorder log missing or empty for this invocation';
+    let mcpFailure: string | undefined;
     try {
-      metadata = transcriptMetadata(options.host, options.model, parseJsonl(transcript), hooks);
+      const hookText = await observerText(hookFile);
+      const evidence = hookEvidence(
+        parseJsonl(hookText.startsWith(priorHooks) ? hookText.slice(priorHooks.length) : ''),
+        options.host,
+        identity,
+        rows,
+      );
+      recorderFailure = evidence.failureReason;
+      metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {
       parseError = true;
     }
     if (options.requireMcpFailure) {
+      mcpFailure = 'MCP failure tool was never executed; no fixture execution receipt';
       try {
         const mcpText = await observerText(mcpFile);
-        mcpExecuted = hasMcpFailure(
+        mcpFailure = mcpFailureReason(
           parseJsonl(mcpText.startsWith(priorMcp) ? mcpText.slice(priorMcp.length) : ''),
+          identity,
+          rows,
         );
       } catch {
         parseError = true;
@@ -278,11 +276,11 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         'Claude ignored project permission entries; workspace trust or permission policy was not applied',
       );
     }
-    if (!hookObserved) {
-      reasons.push('Recorder log missing or empty for this invocation');
+    if (recorderFailure) {
+      reasons.push(recorderFailure);
     }
-    if (options.requireMcpFailure && !mcpExecuted) {
-      reasons.push('MCP failure tool was never executed; no fixture execution receipt');
+    if (mcpFailure) {
+      reasons.push(mcpFailure);
     }
     if (outcome.timedOut) {
       reasons.push('Host invocation timed out');
@@ -305,6 +303,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       JSON.stringify({
         host: options.host,
         hostVersion,
+        invocationId: plan.invocationId,
         ...metadata,
         failed: reasons.length > 0,
         ...(failureReason ? { failureReason } : {}),
@@ -328,6 +327,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         JSON.stringify({
           host: options.host,
           hostVersion,
+          invocationId: plan.invocationId,
           modelId: options.model,
           modelIdSource: 'requested',
           requestedModel: options.model,
@@ -342,6 +342,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       JSON.stringify({
         host: options.host,
         hostVersion,
+        invocationId: plan.invocationId,
         modelId: options.model,
         modelIdSource: 'requested',
         error: redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets),

@@ -64,7 +64,8 @@ dynamic-context fixture preapproves exactly `sh
 uses the fixed Node interpreter from the launch environment.
 
 The recorder is registered for the documented events in `hooks.ts`. It appends event identity, ISO
-timestamp and raw stdin to `run/hooks.jsonl`; it returns no decisions. The registrations do not
+timestamp, invocation marker and redacted stdin to `run/hooks.jsonl`; it returns no decisions. The
+launcher gives every turn a fresh marker through `EVAL_INVOCATION_ID`. The registrations do not
 filter by matcher. Actual event support is a host-version-dependent observation.
 
 `caps.json` is the single policy file: 130 Claude invocations, 160 Codex invocations, 600 seconds
@@ -107,7 +108,10 @@ planned trial count require revisiting the trial design.
 Evaluation 11 installs a minimal stdio MCP server whose `always_error` tool returns a deterministic
 tool error. Only this fixture tool is enabled and preapproved. The server appends an execution
 receipt to `run/mcp-calls.jsonl` when it receives the call; discovery and approval denials produce no
-receipt. Shell, patch, MCP, sandbox denial and a conditional hosted-tool failure each have fixed
+receipt. A receipt contains only tool name, JSON-RPC request id, timestamp and the invocation marker
+passed to the fixture. Arguments and arbitrary request metadata are never stored. The shared writer
+redacts the selected credential sources for both imported callers and recorder commands.
+Shell, patch, MCP, sandbox denial and a conditional hosted-tool failure each have fixed
 prompts. A missing hosted tool or an unattempted call is unavailable/inconclusive, never evidence of
 a failure payload. No failure-response schema is assumed in advance.
 
@@ -123,11 +127,17 @@ explicitly marked `requested`. Evidence remains in the temporary directory for i
 be retained before clearing temporary storage.
 
 A completed host turn is accepted only with new recorder observations from that invocation. Missing,
-empty, corrupt or stale recorder evidence fails the trial. Ignored Claude permission entries also
-fail the trial. The MCP failure scenario additionally requires a new fixture execution receipt.
+empty, corrupt, stale or foreign recorder evidence fails the trial. Markers and timestamps must match
+the current invocation; supplied hook session and workspace fields must agree with the transcript
+and launched consumer. Only validated hooks supply provenance. Ignored Claude permission entries also
+fail the trial. The MCP failure scenario requires an invocation-owned fixture receipt and a matching
+completed fixture call carrying its intentional failure in the current transcript. Native transcript
+item ids and stdio request ids are distinct, so correlation uses the sole fixture call within the
+invocation rather than equating those ids.
 These failures set `failed` and `failureReason` in `result.json`, retain the reason in `failure.json`
 and exit non-zero. Claude API errors retain the reported status, error type and detail, including
-streams that end before a final result.
+streams that end before a final result. Assistant-only API errors use the displayed text in
+`message.content` rather than an error code as their diagnostic.
 
 `assertions.ts` provides skill loading, exact file reads, tool names/arguments, recorder events and
 output canaries. Prompt echoes and tool inputs do not satisfy output canaries. Claude reads and

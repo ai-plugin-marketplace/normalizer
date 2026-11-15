@@ -6,19 +6,29 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModuleKind, ScriptTarget, transpileModule } from 'typescript';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { parseJsonl } from './assertions.js';
 import { record } from './recorder.js';
 import { hookConfig, hostEvents } from './hooks.js';
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 it('appends one JSON record for each call and preserves non-JSON stdin', async () => {
   const root = await mkdtemp(join(tmpdir(), 'eval-recorder-'));
   roots.push(root);
   const file = join(root, 'hooks.jsonl');
-  await record(file, 'PreToolUse', '{"tool_name":"Bash"}');
-  await record(file, 'PostToolUse', 'invalid\ninput');
+  await record(file, {
+    event: 'PreToolUse',
+    stdin: '{"tool_name":"Bash"}',
+    invocationId: 'test-invocation',
+  });
+  await record(file, {
+    event: 'PostToolUse',
+    stdin: 'invalid\ninput',
+    invocationId: 'test-invocation',
+  });
   const rows = (await readFile(file, 'utf8'))
     .trim()
     .split('\n')
@@ -39,7 +49,9 @@ it.each(['claude', 'codex'] as const)(
   },
 );
 it('rejects missing event identity', async () => {
-  await expect(record('/tmp/unused', '', '{}')).rejects.toThrow(/event/);
+  await expect(
+    record('/tmp/unused', { event: '', stdin: '{}', invocationId: 'test-invocation' }),
+  ).rejects.toThrow(/event/);
 });
 
 it('runs the registered command with literal paths and never persists its credential', async () => {
@@ -69,7 +81,12 @@ it('runs the registered command with literal paths and never persists its creden
   const result = spawnSync('/bin/sh', ['-c', command], {
     encoding: 'utf8',
     input: '{"tool_response":"recorder-test-secret"}',
-    env: { HOME: root, PATH: '/usr/bin:/bin', CODEX_API_KEY: 'recorder-test-secret' },
+    env: {
+      HOME: root,
+      PATH: '/usr/bin:/bin',
+      CODEX_API_KEY: 'recorder-test-secret',
+      EVAL_INVOCATION_ID: 'test-invocation',
+    },
   });
   expect(result.status).toBe(0);
   expect(result.stdout).toBe('');
@@ -80,4 +97,23 @@ it('runs the registered command with literal paths and never persists its creden
     event: 'PostToolUse',
     stdin: '{"tool_response":"[REDACTED]"}',
   });
+});
+
+it('redacts escaped credentials when the writer is imported for hook persistence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'eval-shared-redaction-'));
+  roots.push(root);
+  const file = join(root, 'hooks.jsonl');
+  const secret = 'synthetic-"quoted"-credential\\suffix';
+  vi.stubEnv('CODEX_API_KEY', secret);
+  await record(file, {
+    event: 'PreToolUse',
+    stdin: JSON.stringify({ token: secret }),
+    invocationId: 'test-invocation',
+  });
+  const [row] = parseJsonl(await readFile(file, 'utf8'));
+  if (typeof row?.['stdin'] !== 'string') {
+    throw new Error('Missing hook payload');
+  }
+  const payload: unknown = JSON.parse(row['stdin']);
+  expect(payload).toEqual({ token: '[REDACTED]' });
 });
