@@ -42,7 +42,11 @@ after the host, arm, prompt index and repetition. A missing credential refuses b
 process starts. No login or credential discovery is performed by the harness.
 
 Each independent trial creates a fresh project, home, host-state directory, temporary directory and
-run directory. Only the selected fixture is installed. Claude receives a temporary plugin directory,
+run directory. `TMPDIR` must resolve outside every Git checkout and the account's real home directory.
+The builder checks its canonical ancestry for checkout markers and home placement before allocating
+consumer files, and refuses unsafe or unverifiable placement with a `TMPDIR` error. This prevents
+ancestor checkout/home instructions and trust roots from entering the trial.
+Only the selected fixture is installed. Claude receives a temporary plugin directory,
 project-only settings and strict MCP configuration. A path-scoped Read grant and the
 outside-working-directory block constrain file tools to the trial. The same policy is supplied
 through `--settings` on every turn. The isolated Claude configuration trusts only the trial project
@@ -128,8 +132,11 @@ be retained before clearing temporary storage.
 
 A completed host turn is accepted only with new recorder observations from that invocation. Missing,
 empty, corrupt, stale or foreign recorder evidence fails the trial. Markers and timestamps must match
-the current invocation; supplied hook session and workspace fields must agree with the transcript
-and launched consumer. Only validated hooks supply provenance. Ignored Claude permission entries also
+the current invocation. Native session IDs are compared when the transcript exposes an expected ID;
+an omitted counterpart remains unknown and is not inferred from hooks. Supplied workspace fields
+are compared by canonical filesystem identity against the transcript and launched consumer. Trailing
+separators and symlink aliases are accepted; unresolvable paths fail explicitly. Only validated hooks
+supply provenance. Ignored Claude permission entries also
 fail the trial. The MCP failure scenario requires an invocation-owned fixture receipt and a matching
 completed fixture call carrying its intentional failure in the current transcript. Native transcript
 item ids and stdio request ids are distinct, so correlation uses the sole fixture call within the

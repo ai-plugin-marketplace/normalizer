@@ -1,4 +1,6 @@
 /** Attribute observer output to one invocation before using it for trial gates or provenance. */
+import { realpath } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { isRow } from './assertions.js';
 import type { Row } from './assertions.js';
 import { hostEvents } from './hooks.js';
@@ -24,34 +26,34 @@ function belongsToInvocation(row: Row, identity: IInvocationIdentity): boolean {
   );
 }
 
-/** Validate supplied native identities; absent fields do not invent host provenance. */
-function matchesPayload(
+/** Unresolved or relative names cannot establish the identity of a launched workspace. */
+async function canonicalWorkspace(path: unknown): Promise<string> {
+  if (typeof path !== 'string' || !isAbsolute(path)) {
+    throw new Error('Workspace path must be absolute');
+  }
+  return realpath(path);
+}
+
+/** Native session comparisons require a known transcript counterpart; cwd uses filesystem identity. */
+async function matchesPayload(
   payload: unknown,
   identity: IInvocationIdentity,
-  rows: readonly Row[],
-): boolean {
+  project: string,
+): Promise<boolean> {
   if (!isRow(payload)) {
     return false;
   }
-  for (const key of ['session_id', 'thread_id']) {
-    if (
-      key in payload &&
-      (typeof payload[key] !== 'string' || payload[key] !== identity.sessionId)
-    ) {
-      return false;
+  if (identity.sessionId !== undefined) {
+    for (const key of ['session_id', 'thread_id']) {
+      if (
+        key in payload &&
+        (typeof payload[key] !== 'string' || payload[key] !== identity.sessionId)
+      ) {
+        return false;
+      }
     }
   }
-  if ('cwd' in payload && payload['cwd'] !== identity.project) {
-    return false;
-  }
-  // Init/thread events can supply a workspace; it must agree with the launched consumer as well.
-  return !rows.some(
-    (row) =>
-      ((row['type'] === 'system' && row['subtype'] === 'init') ||
-        row['type'] === 'thread.started') &&
-      'cwd' in row &&
-      row['cwd'] !== identity.project,
-  );
+  return !('cwd' in payload) || (await canonicalWorkspace(payload['cwd'])) === project;
 }
 
 /** Validated hook rows alone may contribute model provenance. @internal */
@@ -61,37 +63,68 @@ export interface IHookEvidence {
 }
 
 /** Reject foreign observations even when a separate valid observation is also present. @internal */
-export function hookEvidence(
+export async function hookEvidence(
   hooks: readonly Row[],
   host: Host,
   identity: IInvocationIdentity,
   transcript: readonly Row[],
-): IHookEvidence {
+): Promise<IHookEvidence> {
   if (hooks.length === 0) {
     return { hooks: [], failureReason: 'Recorder log missing or empty for this invocation' };
   }
-  const valid = hooks.filter((row) => {
+  let project: string;
+  try {
+    project = await canonicalWorkspace(identity.project);
+    // Check transcript paths independently of optional hook cwd fields.
+    for (const row of transcript) {
+      if (
+        ((row['type'] === 'system' && row['subtype'] === 'init') ||
+          row['type'] === 'thread.started') &&
+        'cwd' in row &&
+        (await canonicalWorkspace(row['cwd'])) !== project
+      ) {
+        return { hooks: [], failureReason: 'Recorder evidence does not belong to this invocation' };
+      }
+    }
+  } catch {
+    return {
+      hooks: [],
+      failureReason: 'Recorder workspace path could not be resolved for this invocation',
+    };
+  }
+  const valid: Row[] = [];
+  let unresolvedWorkspace = false;
+  for (const row of hooks) {
     if (
       !belongsToInvocation(row, identity) ||
       typeof row['event'] !== 'string' ||
       !hostEvents[host].includes(row['event']) ||
       typeof row['stdin'] !== 'string'
     ) {
-      return false;
+      continue;
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(row['stdin']);
+    } catch {
+      continue;
     }
     try {
-      return matchesPayload(JSON.parse(row['stdin']), identity, transcript);
+      if (await matchesPayload(payload, identity, project)) {
+        valid.push(row);
+      }
     } catch {
-      return false;
+      // Failed resolution is an explicit evidence failure, never a fallback to string comparison.
+      unresolvedWorkspace = true;
     }
-  });
+  }
   return {
     hooks: valid,
-    ...(valid.length !== hooks.length
-      ? {
-          failureReason: 'Recorder evidence does not belong to this invocation',
-        }
-      : {}),
+    ...(unresolvedWorkspace
+      ? { failureReason: 'Recorder workspace path could not be resolved for this invocation' }
+      : valid.length !== hooks.length
+        ? { failureReason: 'Recorder evidence does not belong to this invocation' }
+        : {}),
   };
 }
 

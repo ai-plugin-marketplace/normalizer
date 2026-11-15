@@ -238,7 +238,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     let mcpFailure: string | undefined;
     try {
       const hookText = await observerText(hookFile);
-      const evidence = hookEvidence(
+      const evidence = await hookEvidence(
         parseJsonl(hookText.startsWith(priorHooks) ? hookText.slice(priorHooks.length) : ''),
         options.host,
         identity,

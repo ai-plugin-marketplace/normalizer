@@ -11,8 +11,8 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { tmpdir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
 import { claudePolicy, codexProfile } from './permissions.js';
 import { installRuntime } from './runtime.js';
 import { hookConfig } from './hooks.js';
@@ -34,14 +34,54 @@ async function checkTree(path: string): Promise<void> {
 }
 
 /**
- * Separate workspace, plugin and home paths keep host discovery bounded to this trial.
+ * Hosts can discover instructions and trust roots above a fresh project. Refuse caller-selected
+ * temp placement inside an existing checkout or the user's home before creating any consumer files.
+ * Canonical paths prevent symlink aliases from bypassing the ancestry boundary.
+ */
+async function isolatedTempDirectory(): Promise<string> {
+  let directory: string;
+  let home: string;
+  try {
+    directory = await realpath(tmpdir());
+    // Account metadata identifies the real home even when the caller overrides HOME.
+    home = await realpath(userInfo().homedir);
+  } catch {
+    throw new Error(
+      'TMPDIR isolation could not be validated: temporary or home directory could not be resolved',
+    );
+  }
+  for (let ancestor = directory; ; ancestor = dirname(ancestor)) {
+    if (ancestor === home) {
+      throw new Error('TMPDIR must be outside the user home directory to isolate host discovery');
+    }
+    let gitMarker = false;
+    try {
+      await lstat(join(ancestor, '.git'));
+      gitMarker = true;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw new Error('TMPDIR ancestry could not be checked for a git checkout');
+      }
+    }
+    if (gitMarker) {
+      throw new Error('TMPDIR must be outside every git checkout to isolate host discovery');
+    }
+    if (dirname(ancestor) === ancestor) {
+      return directory;
+    }
+  }
+}
+
+/**
+ * Safe ancestry plus separate workspace, plugin and home paths bound host discovery to the trial.
  * Codex gets a repository boundary so ancestor skill/rule discovery cannot reach the real home.
  * Runtime scripts are compiled by build:evals before executable use.
  * @internal
  */
 export async function buildConsumer(host: Host, fixture: string): Promise<IConsumer> {
   await checkTree(fixture);
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'normalizer-eval-')));
+  const directory = await isolatedTempDirectory();
+  const root = await realpath(await mkdtemp(join(directory, 'normalizer-eval-')));
   const consumer: IConsumer = {
     root,
     project: join(root, 'project'),
