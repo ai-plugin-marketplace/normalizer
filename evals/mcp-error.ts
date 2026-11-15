@@ -4,9 +4,14 @@ import { createInterface } from 'node:readline';
 import { isEntrypoint } from './entrypoint.js';
 import { isRow } from './assertions.js';
 import { packageFile } from './paths.js';
+import { record } from './recorder.js';
 
-/** Handle only discovery, initialization and the one deterministic failing tool. @internal */
-export async function respond(message: unknown): Promise<unknown> {
+/**
+ * Handle discovery, initialization and the deterministic failing tool. An optional receipt path
+ * records tool execution independently of host transcripts; discovery produces no receipt.
+ * @internal
+ */
+export async function respond(message: unknown, receipt?: string): Promise<unknown> {
   if (!isRow(message) || !('id' in message)) {
     return undefined;
   }
@@ -50,6 +55,10 @@ export async function respond(message: unknown): Promise<unknown> {
     isRow(message['params']) &&
     message['params']['name'] === 'always_error'
   ) {
+    // Only receipt of the fixture tool call proves execution; discovery and approval denials do not.
+    if (receipt) {
+      await record(receipt, 'always_error', JSON.stringify(message));
+    }
     return {
       ...base,
       result: {
@@ -63,7 +72,7 @@ export async function respond(message: unknown): Promise<unknown> {
 if (isEntrypoint(import.meta.url, process.argv[1])) {
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     try {
-      const answer = await respond(JSON.parse(line));
+      const answer = await respond(JSON.parse(line), process.argv[2]);
       if (answer !== undefined) {
         process.stdout.write(`${JSON.stringify(answer)}\n`);
       }

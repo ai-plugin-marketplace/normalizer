@@ -90,3 +90,23 @@ it('refuses a pending host arm before allocating a consumer', async () => {
   );
   expect(spy).not.toHaveBeenCalled();
 });
+
+it.each([
+  { index: '2', required: true },
+  { index: '0', required: false },
+])(
+  'requires fixture execution only for the MCP failure prompt $index',
+  async ({ index, required }) => {
+    const runner = await import('./runner.js');
+    const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+    const result = await trial(['11', 'codex', 'failures', index, '0', 'unused'], {});
+    try {
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ requireMcpFailure: required }),
+        {},
+      );
+    } finally {
+      await rm(result.root, { recursive: true, force: true });
+    }
+  },
+);

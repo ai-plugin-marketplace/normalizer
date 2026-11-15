@@ -1,11 +1,12 @@
 /** Exact launch contracts and offline refusal paths.
  * @see https://code.claude.com/docs/en/cli-reference.md
  * @see https://developers.openai.com/codex/noninteractive.md */
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as transport from './transport.js';
+import { isRow } from './assertions.js';
 import { buildConsumer } from './builder.js';
 import { launchPlan, run, dryRun } from './runner.js';
 import { reserveRun, readLimits } from './caps.js';
@@ -86,8 +87,6 @@ it('builds Codex API-only, ephemeral sandboxed argv with isolated trust', async 
     '-C',
     options.consumer.project,
     '-c',
-    `projects.${JSON.stringify(options.consumer.project)}.trust_level="trusted"`,
-    '-c',
     'cli_auth_credentials_store="file"',
     '-m',
     'test-choice',
@@ -147,7 +146,6 @@ it('refuses a live invocation at the cap before probing or spawning the host', a
 });
 it('rejects a corrupt ledger rather than resetting its count', async () => {
   const options = await setup('codex');
-  const { writeFile } = await import('node:fs/promises');
   await writeFile(join(options.state, 'counts.json'), '{"codex":-1}');
   await expect(reserveRun(options.state, 'codex', 160)).rejects.toThrow();
   expect(await readFile(join(options.state, 'counts.json'), 'utf8')).toBe('{"codex":-1}');
@@ -194,3 +192,194 @@ it.each(['claude', 'codex'] as const)(
     expect(failure).toMatchObject({ message: 'Executable runs require EVALS_LIVE=1' });
   },
 );
+
+/** Synthetic transport outcomes exercise persisted failures without starting either host. */
+async function simulate(
+  host: 'claude' | 'codex',
+  stdout: string,
+  stderr = '',
+  hooks: string | null = '{"event":"SessionStart","ts":"2026-01-01T00:00:00Z","stdin":"{}"}\n',
+  onInvocation?: (runDir: string) => Promise<void>,
+) {
+  const options = await setup(host);
+  vi.spyOn(transport, 'executeProcess').mockImplementation(async (_binary, argv) => {
+    if (argv[0] !== '--version') {
+      if (hooks !== null) {
+        await writeFile(join(options.consumer.runDir, 'hooks.jsonl'), hooks);
+      }
+      await onInvocation?.(options.consumer.runDir);
+    }
+    return {
+      stdout: argv[0] === '--version' ? 'test-version' : stdout,
+      stderr,
+      exitCode: 0,
+      timedOut: false,
+      outputLimit: false,
+    };
+  });
+  const env = {
+    EVALS_LIVE: '1',
+    [host === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'CODEX_API_KEY']: 'synthetic-test-credential',
+  };
+  return { options: { ...options, dry: false }, env };
+}
+/** Both result and failure artifacts must agree when a nominally completed host run is rejected. */
+async function expectFailure(options: Awaited<ReturnType<typeof setup>>, reason: RegExp) {
+  const dir = join(options.consumer.runDir, 'turn-0');
+  const failure: unknown = JSON.parse(await readFile(join(dir, 'failure.json'), 'utf8'));
+  const result: unknown = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
+  if (!isRow(failure) || !isRow(result)) {
+    throw new Error('Missing failure artifacts');
+  }
+  expect(failure['error']).toMatch(reason);
+  expect(result['failed']).toBe(true);
+  expect(result['failureReason']).toMatch(reason);
+}
+it('rejects ignored Claude permission entries even after a successful host result', async () => {
+  const { options, env } = await simulate(
+    'claude',
+    '{"type":"result","is_error":false}',
+    'Ignoring 3 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.',
+  );
+  await expect(run(options, env)).rejects.toThrow();
+  await expectFailure(options, /ignored.*permission/i);
+});
+it.each([null, '', '\n  \n', '{"unrelated":"row"}\n'])(
+  'rejects missing, empty or non-recorder evidence (%s) after a completed Codex turn',
+  async (hooks) => {
+    const { options, env } = await simulate('codex', '{"type":"turn.completed"}', '', hooks);
+    await expect(run(options, env)).rejects.toThrow();
+    await expectFailure(options, /recorder.*missing or empty/i);
+  },
+);
+it('does not reuse prior-turn hook evidence', async () => {
+  const { options, env } = await simulate('codex', '{"type":"turn.completed"}');
+  await writeFile(
+    join(options.consumer.runDir, 'hooks.jsonl'),
+    '{"event":"SessionStart","ts":"2026-01-01T00:00:00Z","stdin":"{}"}\n',
+  );
+  await expect(run(options, env)).rejects.toThrow();
+  await expectFailure(options, /recorder.*missing or empty/i);
+});
+it('accepts a completed Codex turn with new recorder evidence', async () => {
+  const { options, env } = await simulate(
+    'codex',
+    '{"type":"thread.started","thread_id":"one"}\n{"type":"turn.completed"}',
+  );
+  await expect(run(options, env)).resolves.toBe('one');
+});
+it.each([
+  {
+    type: 'result',
+    is_error: true,
+    terminal_reason: 'api_error',
+    api_error_status: 401,
+    api_error_type: 'authentication_error',
+    result: 'Failed to authenticate. synthetic-test-credential',
+  },
+  {
+    type: 'assistant',
+    is_api_error_message: true,
+    api_error_status: 403,
+    api_error_type: 'permission_error',
+    error: 'API access denied',
+  },
+])('preserves Claude API error details as the failure reason', async (row) => {
+  const { options, env } = await simulate('claude', JSON.stringify(row));
+  await expect(run(options, env)).rejects.toThrow();
+  await expectFailure(options, /API.*(401.*authentication_error|403.*permission_error)/);
+  expect(
+    await readFile(join(options.consumer.runDir, 'turn-0/failure.json'), 'utf8'),
+  ).not.toContain('synthetic-test-credential');
+});
+it('rejects an MCP approval denial even when the turn completes and hooks were recorded', async () => {
+  const rows = [
+    {
+      type: 'item.completed',
+      item: {
+        type: 'mcp_tool_call',
+        server: 'failure',
+        tool: 'always_error',
+        status: 'failed',
+        result: null,
+        error: { message: 'MCP tool call requires approval, but approval policy is never' },
+      },
+    },
+    { type: 'turn.completed' },
+  ];
+  const { options, env } = await simulate(
+    'codex',
+    rows.map((row) => JSON.stringify(row)).join('\n'),
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
+  await expectFailure(options, /MCP.*never executed/i);
+});
+it('accepts an MCP failure only with a fixture execution receipt', async () => {
+  const { options, env } = await simulate(
+    'codex',
+    '{"type":"turn.completed"}',
+    '',
+    undefined,
+    async (runDir) => {
+      const { respond } = await import('./mcp-error.js');
+      expect(
+        await respond(
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'always_error', arguments: {} },
+          },
+          join(runDir, 'mcp-calls.jsonl'),
+        ),
+      ).toMatchObject({ result: { isError: true } });
+    },
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).resolves.toBe('');
+});
+
+it.each([
+  '',
+  '{"event":"tools/list","stdin":"{}"}\n',
+  '{"event":"always_error","stdin":"{\\"id\\":1,\\"method\\":\\"tools/list\\"}"}\n',
+])('rejects MCP evidence without a fixture tool execution', async (receipt) => {
+  const { options, env } = await simulate(
+    'codex',
+    '{"type":"turn.completed"}',
+    '',
+    undefined,
+    async (runDir) => {
+      await writeFile(join(runDir, 'mcp-calls.jsonl'), receipt);
+    },
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
+  await expectFailure(options, /MCP.*never executed/i);
+});
+it('does not reuse a prior MCP fixture receipt', async () => {
+  const { options, env } = await simulate('codex', '{"type":"turn.completed"}');
+  const { respond } = await import('./mcp-error.js');
+  await respond(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'always_error' } },
+    join(options.consumer.runDir, 'mcp-calls.jsonl'),
+  );
+  await expect(run({ ...options, requireMcpFailure: true }, env)).rejects.toThrow();
+  await expectFailure(options, /MCP.*never executed/i);
+});
+
+it('preserves a Claude API error when recorder evidence is corrupt', async () => {
+  const { options, env } = await simulate(
+    'claude',
+    JSON.stringify({
+      type: 'result',
+      is_error: true,
+      terminal_reason: 'api_error',
+      api_error_status: 401,
+      api_error_type: 'authentication_error',
+      result: 'Failed to authenticate',
+    }),
+    '',
+    '{invalid-json',
+  );
+  await expect(run(options, env)).rejects.toThrow();
+  await expectFailure(options, /API.*401.*authentication_error/);
+});

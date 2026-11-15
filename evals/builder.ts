@@ -84,6 +84,12 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
     const recorder = join(consumer.runtime, 'recorder.js');
     const config = hookConfig(host, recorder, join(consumer.runDir, 'hooks.jsonl'));
     if (host === 'claude') {
+      // Project permission grants are ignored until this exact canonical workspace is trusted.
+      await writeFile(
+        join(consumer.hostHome, '.claude.json'),
+        JSON.stringify({ projects: { [consumer.project]: { hasTrustDialogAccepted: true } } }),
+        { mode: 0o600 },
+      );
       await mkdir(join(consumer.project, '.claude'));
       const policy = claudePolicy(consumer);
       await writeFile(
@@ -100,7 +106,12 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
         recursive: true,
       });
       await mkdir(join(consumer.project, '.codex'));
-      await writeFile(join(consumer.hostHome, 'config.toml'), codexProfile, { mode: 0o600 });
+      // Hook discovery reads persisted trust before applying invocation-level overrides.
+      await writeFile(
+        join(consumer.hostHome, 'config.toml'),
+        `${codexProfile}\n[features]\nhooks = true\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n`,
+        { mode: 0o600 },
+      );
       await writeFile(join(consumer.project, '.codex/hooks.json'), JSON.stringify(config));
       // A minimal repository is sufficient for discovery; no global Git configuration or hooks run.
       await mkdir(join(consumer.project, '.git/refs/heads'), { recursive: true });

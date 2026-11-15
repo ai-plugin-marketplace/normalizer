@@ -97,6 +97,7 @@ export async function trial(
         limits,
         dry,
         turn,
+        requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
         ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),
         ...(arm.autoCompactPercent !== undefined
           ? { autoCompactPercent: arm.autoCompactPercent }

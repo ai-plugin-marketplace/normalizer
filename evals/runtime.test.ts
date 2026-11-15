@@ -10,6 +10,7 @@ import { isRow, parseJsonl } from './assertions.js';
 import { buildConsumer } from './builder.js';
 import { readLimits } from './caps.js';
 import { launchPlan } from './runner.js';
+import { hookConfig, hostEvents } from './hooks.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -35,7 +36,8 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
     {},
   );
   // Hand-written JSON-RPC messages: https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle
-  const result = spawnSync(process.execPath, [join(consumer.runtime, 'mcp-error.js')], {
+  const receipt = join(consumer.runDir, 'mcp-calls.jsonl');
+  const result = spawnSync(process.execPath, [join(consumer.runtime, 'mcp-error.js'), receipt], {
     encoding: 'utf8',
     cwd: consumer.project,
     env: plan.env,
@@ -69,8 +71,9 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
       },
     },
   ]);
+  expect(parseJsonl(await readFile(receipt, 'utf8'))).toMatchObject([{ event: 'always_error' }]);
   expect(plan.argv).toContain(
-    `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js')])}`,
+    `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js'), receipt])}`,
   );
 });
 it('runs the nonce script with the fixed interpreter and records exactly the returned token', async () => {
@@ -124,4 +127,33 @@ it('runs the copied recorder with no repository runtime reads', async () => {
   expect(parseJsonl(await readFile(file, 'utf8'))).toMatchObject([
     { event: 'PostToolUse', stdin: '{"tool_name":"Bash"}' },
   ]);
+});
+
+/** Every configured command must retain its event identity without producing host decisions. */
+it('records every configured Codex event through the generated command', async () => {
+  const consumer = await buildConsumer(
+    'codex',
+    new URL('./fixtures/1/control', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const log = join(consumer.runDir, 'hooks.jsonl');
+  const config = hookConfig('codex', join(consumer.runtime, 'recorder.js'), log);
+  for (const event of hostEvents.codex) {
+    const command = config.hooks[event]?.[0]?.hooks[0]?.command;
+    if (!command) {
+      throw new Error('Missing recorder registration');
+    }
+    const result = spawnSync('/bin/sh', ['-c', command], {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: { HOME: consumer.home, PATH: '/usr/bin:/bin' },
+      input: JSON.stringify({ hook_event_name: event }),
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe('');
+  }
+  expect(parseJsonl(await readFile(log, 'utf8')).map((row) => row['event'])).toEqual(
+    hostEvents.codex,
+  );
 });

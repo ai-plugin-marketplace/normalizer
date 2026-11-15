@@ -45,10 +45,12 @@ Each independent trial creates a fresh project, home, host-state directory, temp
 run directory. Only the selected fixture is installed. Claude receives a temporary plugin directory,
 project-only settings and strict MCP configuration. A path-scoped Read grant and the
 outside-working-directory block constrain file tools to the trial. The same policy is supplied
-through `--settings` on every turn. Shell commands require a strict sandbox with root reads denied,
+through `--settings` on every turn. The isolated Claude configuration trusts only the trial project
+so project permission grants are loaded. Shell commands require a strict sandbox with root reads denied,
 trial reads allowed and fixed system runtime exceptions; unsandboxed fallback and automatic shell
 approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a repository discovery
-boundary and a trusted path scoped to the temporary project. Its `eval-trial` permission profile
+boundary and a trusted path persisted in the isolated home before project hook discovery. Hooks are
+explicitly enabled in that configuration. Its `eval-trial` permission profile
 denies root reads, permits workspace reads and the documented minimal system runtime, and denies
 unrelated temporary directories. No legacy `--sandbox` option is passed. Its credential store is
 file-only in the fresh `CODEX_HOME`; it cannot use a saved account. Only the selected credential and
@@ -103,7 +105,9 @@ extension, but the runner never extends trials automatically. Extensions beyond 
 planned trial count require revisiting the trial design.
 
 Evaluation 11 installs a minimal stdio MCP server whose `always_error` tool returns a deterministic
-tool error. Shell, patch, MCP, sandbox denial and a conditional hosted-tool failure each have fixed
+tool error. Only this fixture tool is enabled and preapproved. The server appends an execution
+receipt to `run/mcp-calls.jsonl` when it receives the call; discovery and approval denials produce no
+receipt. Shell, patch, MCP, sandbox denial and a conditional hosted-tool failure each have fixed
 prompts. A missing hosted tool or an unattempted call is unavailable/inconclusive, never evidence of
 a failure payload. No failure-response schema is assumed in advance.
 
@@ -117,6 +121,13 @@ events, provenance, completion and process status. Claude's init event supplies 
 identifier; Codex's recorder payload supplies its active identifier. Missing observed provenance is
 explicitly marked `requested`. Evidence remains in the temporary directory for inspection and must
 be retained before clearing temporary storage.
+
+A completed host turn is accepted only with new recorder observations from that invocation. Missing,
+empty, corrupt or stale recorder evidence fails the trial. Ignored Claude permission entries also
+fail the trial. The MCP failure scenario additionally requires a new fixture execution receipt.
+These failures set `failed` and `failureReason` in `result.json`, retain the reason in `failure.json`
+and exit non-zero. Claude API errors retain the reported status, error type and detail, including
+streams that end before a final result.
 
 `assertions.ts` provides skill loading, exact file reads, tool names/arguments, recorder events and
 output canaries. Prompt echoes and tool inputs do not satisfy output canaries. Claude reads and

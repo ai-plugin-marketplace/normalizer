@@ -118,9 +118,8 @@ it.each(['claude', 'codex'] as const)(
 it('uses only the workspace profile for Codex and keeps API-only authentication', async () => {
   const options = await setup('codex');
   const profile = await readFile(join(options.consumer.hostHome, 'config.toml'), 'utf8');
-  expect(profile).toBe(
-    'default_permissions = "eval-trial"\n\n[permissions.eval-trial]\nextends = ":read-only"\n\n[permissions.eval-trial.filesystem]\n":root" = "deny"\n":minimal" = "read"\n":tmpdir" = "deny"\n":slash_tmp" = "deny"\n\n[permissions.eval-trial.filesystem.":workspace_roots"]\n"." = "read"\n\n[permissions.eval-trial.network]\nenabled = false\n',
-  );
+  expect(profile).toContain('[permissions.eval-trial]\nextends = ":read-only"');
+  expect(profile).toContain('[permissions.eval-trial.network]\nenabled = false');
   const plan = launchPlan(options, {
     CODEX_API_KEY: 'synthetic-test-credential',
     OPENAI_API_KEY: 'unwanted',
@@ -184,4 +183,33 @@ it('keeps recorder and MCP runtime code inside the generated project', async () 
   const hooks = await readFile(join(options.consumer.project, '.codex/hooks.json'), 'utf8');
   expect(hooks).toContain(runtime);
   expect(hooks).not.toContain('/evals/dist/');
+});
+
+it('seeds Claude project trust in the isolated configuration directory', async () => {
+  const { consumer } = await setup('claude');
+  const trust: unknown = JSON.parse(
+    await readFile(join(consumer.hostHome, '.claude.json'), 'utf8'),
+  );
+  expect(trust).toEqual({ projects: { [consumer.project]: { hasTrustDialogAccepted: true } } });
+});
+it('persists Codex project trust before hook discovery and explicitly enables hooks', async () => {
+  const { consumer } = await setup('codex');
+  const profile = await readFile(join(consumer.hostHome, 'config.toml'), 'utf8');
+  expect(profile).toContain(
+    `[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"`,
+  );
+  expect(profile).toContain('[features]\nhooks = true');
+});
+it('preapproves only the deterministic MCP tool without changing file or network policy', async () => {
+  const options = await setup('codex', '11/failures');
+  const plan = launchPlan(
+    { ...options, mcpServer: join(options.consumer.runtime, 'mcp-error.js') },
+    {},
+  );
+  expect(plan.argv).toContain('mcp_servers.failure.tools.always_error.approval_mode="approve"');
+  expect(plan.argv).toContain('mcp_servers.failure.enabled_tools=["always_error"]');
+  expect(plan.argv).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+  const profile = await readFile(join(options.consumer.hostHome, 'config.toml'), 'utf8');
+  expect(profile).toContain('[permissions.eval-trial.network]\nenabled = false');
+  expect(profile).toContain('\n":tmpdir" = "deny"\n');
 });
