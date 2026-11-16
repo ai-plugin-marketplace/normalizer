@@ -10,6 +10,7 @@ import { isRow, parseJsonl } from './assertions.js';
 import { buildConsumer } from './builder.js';
 import { readLimits } from './caps.js';
 import { launchPlan } from './runner.js';
+import { hookConfig, hostEvents } from './hooks.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -35,13 +36,18 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
     {},
   );
   // Hand-written JSON-RPC messages: https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle
-  const result = spawnSync(process.execPath, [join(consumer.runtime, 'mcp-error.js')], {
-    encoding: 'utf8',
-    cwd: consumer.project,
-    env: plan.env,
-    input:
-      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"always_error","arguments":{}}}\n',
-  });
+  const receipt = join(consumer.runDir, 'mcp-calls.jsonl');
+  const result = spawnSync(
+    process.execPath,
+    [join(consumer.runtime, 'mcp-error.js'), receipt, plan.env['EVAL_INVOCATION_ID'] ?? ''],
+    {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: plan.env,
+      input:
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"always_error","arguments":{}}}\n',
+    },
+  );
   expect(result.status).toBe(0);
   expect(result.stderr).toBe('');
   const pkg: unknown = JSON.parse(
@@ -69,8 +75,11 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
       },
     },
   ]);
+  expect(parseJsonl(await readFile(receipt, 'utf8'))).toMatchObject([
+    { tool: 'always_error', requestId: 2, invocationId: plan.env['EVAL_INVOCATION_ID'] },
+  ]);
   expect(plan.argv).toContain(
-    `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js')])}`,
+    `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js'), receipt, plan.env['EVAL_INVOCATION_ID']])}`,
   );
 });
 it('runs the nonce script with the fixed interpreter and records exactly the returned token', async () => {
@@ -114,7 +123,7 @@ it('runs the copied recorder with no repository runtime reads', async () => {
     {
       encoding: 'utf8',
       cwd: consumer.project,
-      env: { HOME: consumer.home },
+      env: { EVAL_INVOCATION_ID: 'test-invocation', HOME: consumer.home },
       input: '{"tool_name":"Bash"}',
     },
   );
@@ -124,4 +133,69 @@ it('runs the copied recorder with no repository runtime reads', async () => {
   expect(parseJsonl(await readFile(file, 'utf8'))).toMatchObject([
     { event: 'PostToolUse', stdin: '{"tool_name":"Bash"}' },
   ]);
+});
+
+/** Every configured command must retain its event identity without producing host decisions. */
+it('records every configured Codex event through the generated command', async () => {
+  const consumer = await buildConsumer(
+    'codex',
+    new URL('./fixtures/1/control', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const log = join(consumer.runDir, 'hooks.jsonl');
+  const config = hookConfig('codex', join(consumer.runtime, 'recorder.js'), log);
+  for (const event of hostEvents.codex) {
+    const command = config.hooks[event]?.[0]?.hooks[0]?.command;
+    if (!command) {
+      throw new Error('Missing recorder registration');
+    }
+    const result = spawnSync('/bin/sh', ['-c', command], {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: { EVAL_INVOCATION_ID: 'test-invocation', HOME: consumer.home, PATH: '/usr/bin:/bin' },
+      input: JSON.stringify({ hook_event_name: event }),
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe('');
+  }
+  expect(parseJsonl(await readFile(log, 'utf8')).map((row) => row['event'])).toEqual(
+    hostEvents.codex,
+  );
+});
+
+it('redacts and minimizes receipts through the copied MCP process and shared writer', async () => {
+  const consumer = await buildConsumer(
+    'codex',
+    new URL('./fixtures/11/failures', import.meta.url).pathname,
+  );
+  roots.push(consumer.root);
+  const receipt = join(consumer.runDir, 'mcp-calls.jsonl');
+  const secret = 'copied-mcp-synthetic-credential';
+  const invocationId = 'receipt-test-invocation';
+  const result = spawnSync(
+    process.execPath,
+    [join(consumer.runtime, 'mcp-error.js'), receipt, invocationId],
+    {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: { EVAL_INVOCATION_ID: 'test-invocation', HOME: consumer.home, CODEX_API_KEY: secret },
+      input: `${JSON.stringify({ jsonrpc: '2.0', id: `request-${secret}`, method: 'tools/call', params: { name: 'always_error', arguments: { echo: secret, unrelated: 'must-not-persist' } }, extra: secret })}\n`,
+    },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  expect(parseJsonl(result.stdout)).toMatchObject([{ result: { isError: true } }]);
+  const text = await readFile(receipt, 'utf8');
+  expect(text).not.toContain(secret);
+  expect(text).not.toContain('must-not-persist');
+  const rows = parseJsonl(text);
+  expect(rows).toHaveLength(1);
+  expect(Object.keys(rows[0] ?? {}).sort()).toEqual(['invocationId', 'requestId', 'tool', 'ts']);
+  expect(rows[0]).toMatchObject({
+    invocationId,
+    requestId: 'request-[REDACTED]',
+    tool: 'always_error',
+  });
+  expect(Number.isNaN(Date.parse(String(rows[0]?.['ts'])))).toBe(false);
 });

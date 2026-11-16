@@ -1,9 +1,13 @@
 /** Host launch contracts, credential refusals, reservations and per-invocation evidence. */
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseJsonl } from './assertions.js';
+import type { Row } from './assertions.js';
 import { reserveRun } from './caps.js';
 import { claudePolicy } from './permissions.js';
+import { hookEvidence, mcpFailureReason } from './evidence.js';
+import type { IInvocationIdentity } from './evidence.js';
 import { transcriptMetadata } from './results.js';
 import { executeProcess, redact } from './transport.js';
 import type { Host, IConsumer, ILimits } from './types.js';
@@ -20,10 +24,14 @@ export interface IRunOptions {
   readonly resume?: string;
   readonly autoCompactPercent?: number;
   readonly mcpServer?: string;
+  /** Only the MCP failure scenario requires proof that the fixture received a tool call. */
+  readonly requireMcpFailure?: boolean;
   readonly turn?: number;
 }
 /** Secret values stay in memory; dry-run serialization exposes only environment names. @internal */
 export interface ILaunchPlan {
+  /** Fresh ownership marker shared by the host hooks and the fixture process. */
+  readonly invocationId: string;
   readonly binary: Host;
   readonly argv: readonly string[];
   readonly env: NodeJS.ProcessEnv;
@@ -42,6 +50,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     throw new Error('Model and prompt are required');
   }
   const { consumer, host } = options;
+  const invocationId = randomUUID();
   const env: NodeJS.ProcessEnv = {
     PATH: source['PATH'] ?? '/usr/bin:/bin',
     HOME: consumer.home,
@@ -50,6 +59,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     XDG_DATA_HOME: join(consumer.home, '.local/share'),
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
+    EVAL_INVOCATION_ID: invocationId,
     EVAL_NONCE_SCRIPT: join(consumer.runtime, 'nonce.js'),
     EVAL_NODE_BINARY: process.execPath,
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
@@ -98,8 +108,6 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
       '-C',
       consumer.project,
       '-c',
-      `projects.${JSON.stringify(consumer.project)}.trust_level="trusted"`,
-      '-c',
       'cli_auth_credentials_store="file"',
       '-m',
       options.model,
@@ -109,12 +117,17 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
         '-c',
         `mcp_servers.failure.command=${JSON.stringify(process.execPath)}`,
         '-c',
-        `mcp_servers.failure.args=${JSON.stringify([options.mcpServer])}`,
+        `mcp_servers.failure.args=${JSON.stringify([options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl'), invocationId])}`,
+        '-c',
+        'mcp_servers.failure.enabled_tools=["always_error"]',
+        '-c',
+        'mcp_servers.failure.tools.always_error.approval_mode="approve"',
       );
     }
     argv.push(options.prompt);
   }
   return {
+    invocationId,
     binary: host,
     argv,
     env,
@@ -122,6 +135,19 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     timeoutMs: options.limits[host].timeoutMs,
   };
 }
+
+/** An absent observer file carries no evidence; other filesystem failures remain errors. */
+async function observerText(file: string): Promise<string> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return '';
+    }
+    throw error;
+  }
+}
+
 /** Serialize argv and environment names only; never serialize a launch plan directly. @internal */
 export function dryRun(plan: ILaunchPlan): string {
   return JSON.stringify(
@@ -180,36 +206,107 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       throw new Error('Host version probe failed');
     }
     hostVersion = redact(version.stdout.trim(), secrets);
+    const hookFile = join(options.consumer.runDir, 'hooks.jsonl');
+    const mcpFile = join(options.consumer.runDir, 'mcp-calls.jsonl');
+    // A resumed turn must produce its own evidence rather than inheriting an earlier observation.
+    const priorHooks = await observerText(hookFile);
+    const priorMcp = options.requireMcpFailure ? await observerText(mcpFile) : '';
+    const startedAt = Date.now();
     const outcome = await executeProcess(plan.binary, plan.argv, plan);
+    const endedAt = Date.now();
     const transcript = redact(outcome.stdout, secrets);
     await writeFile(join(dir, 'transcript.jsonl'), transcript, { mode: 0o600 });
     await writeFile(join(dir, 'stderr.txt'), redact(outcome.stderr, secrets), { mode: 0o600 });
     let metadata = transcriptMetadata(options.host, options.model, [], []);
     let parseError = false;
+    let rows: Row[] = [];
+    // Preserve host failure details independently of corrupt observer evidence.
     try {
-      let hookText = '';
-      try {
-        hookText = await readFile(join(options.consumer.runDir, 'hooks.jsonl'), 'utf8');
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-          throw error;
-        }
-      }
-      metadata = transcriptMetadata(
-        options.host,
-        options.model,
-        parseJsonl(transcript),
-        parseJsonl(hookText),
-      );
+      rows = parseJsonl(transcript);
+      metadata = transcriptMetadata(options.host, options.model, rows, []);
     } catch {
       parseError = true;
     }
+    const identity: IInvocationIdentity = {
+      invocationId: plan.invocationId,
+      startedAt,
+      endedAt,
+      project: options.consumer.project,
+      ...(metadata.sessionId ? { sessionId: metadata.sessionId } : {}),
+    };
+    let recorderFailure: string | undefined = 'Recorder log missing or empty for this invocation';
+    let mcpFailure: string | undefined;
+    try {
+      const hookText = await observerText(hookFile);
+      const evidence = await hookEvidence(
+        parseJsonl(hookText.startsWith(priorHooks) ? hookText.slice(priorHooks.length) : ''),
+        options.host,
+        identity,
+        rows,
+      );
+      recorderFailure = evidence.failureReason;
+      metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
+    } catch {
+      parseError = true;
+    }
+    if (options.requireMcpFailure) {
+      mcpFailure = 'MCP failure tool was never executed; no fixture execution receipt';
+      try {
+        const mcpText = await observerText(mcpFile);
+        mcpFailure = mcpFailureReason(
+          parseJsonl(mcpText.startsWith(priorMcp) ? mcpText.slice(priorMcp.length) : ''),
+          identity,
+          rows,
+        );
+      } catch {
+        parseError = true;
+      }
+    }
+    const reasons: string[] = [];
+    if (metadata.failureReason) {
+      reasons.push(metadata.failureReason);
+    } else if (metadata.failed) {
+      reasons.push('Host reported an unsuccessful invocation');
+    }
+    if (
+      options.host === 'claude' &&
+      /Ignoring\s+\d+\s+permissions\.[^\r\n]+entr(?:y|ies)/i.test(outcome.stderr)
+    ) {
+      reasons.push(
+        'Claude ignored project permission entries; workspace trust or permission policy was not applied',
+      );
+    }
+    if (recorderFailure) {
+      reasons.push(recorderFailure);
+    }
+    if (mcpFailure) {
+      reasons.push(mcpFailure);
+    }
+    if (outcome.timedOut) {
+      reasons.push('Host invocation timed out');
+    }
+    if (outcome.outputLimit) {
+      reasons.push('Host invocation exceeded the output limit');
+    }
+    if (outcome.exitCode !== 0) {
+      reasons.push(`Host exited with status ${String(outcome.exitCode)}`);
+    }
+    if (parseError) {
+      reasons.push('Invalid transcript or observer evidence');
+    }
+    if (!metadata.completed) {
+      reasons.push('Host stream ended without a completion event');
+    }
+    const failureReason = redact(reasons.join('; '), secrets);
     await writeFile(
       join(dir, 'result.json'),
       JSON.stringify({
         host: options.host,
         hostVersion,
+        invocationId: plan.invocationId,
         ...metadata,
+        failed: reasons.length > 0,
+        ...(failureReason ? { failureReason } : {}),
         requestedModel: options.model,
         exitCode: outcome.exitCode,
         timedOut: outcome.timedOut,
@@ -219,15 +316,8 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       { mode: 0o600 },
     );
     resultWritten = true;
-    if (
-      outcome.exitCode !== 0 ||
-      outcome.timedOut ||
-      outcome.outputLimit ||
-      parseError ||
-      !metadata.completed ||
-      metadata.failed
-    ) {
-      throw new Error('Host invocation failed; inspect run evidence');
+    if (failureReason) {
+      throw new Error(failureReason);
     }
     return metadata.sessionId ?? '';
   } catch (error) {
@@ -237,6 +327,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         JSON.stringify({
           host: options.host,
           hostVersion,
+          invocationId: plan.invocationId,
           modelId: options.model,
           modelIdSource: 'requested',
           requestedModel: options.model,
@@ -251,12 +342,15 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       JSON.stringify({
         host: options.host,
         hostVersion,
+        invocationId: plan.invocationId,
         modelId: options.model,
         modelIdSource: 'requested',
         error: redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets),
       }),
       { mode: 0o600 },
     );
-    throw new Error('Invocation failed; retained evidence in run directory');
+    throw new Error(
+      `Invocation failed: ${redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets)}; retained evidence in ${dir}`,
+    );
   }
 }

@@ -1,13 +1,32 @@
 /** Consumer isolation requirements. @see https://developers.openai.com/codex/skills.md
  * @see https://code.claude.com/docs/en/env-vars.md */
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { buildConsumer } from './builder.js';
 
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  // Model account home placement entirely in owned temporary directories.
+  const home = vi.fn(actual.homedir);
+  return { ...actual, homedir: home, userInfo: () => ({ ...actual.userInfo(), homedir: home() }) };
+});
+
+const systemHome = homedir();
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.mocked(homedir).mockReturnValue(systemHome);
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 async function fixture(): Promise<string> {
@@ -63,4 +82,89 @@ it('installs trial workspace data in the consumer project', async () => {
   const consumer = await buildConsumer('claude', source);
   roots.push(consumer.root);
   expect(await readFile(join(consumer.project, 'filler.txt'), 'utf8')).toBe('fixed pressure');
+});
+
+/** Placement fixtures stay outside copied content, so rejection tests cannot fail on fixture shape. */
+async function temporaryPlacement(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'eval-temp-placement-'));
+  roots.push(root);
+  return root;
+}
+
+/** TMPDIR is untrusted placement input: ancestor discovery must never reach another checkout. */
+it.each(['claude', 'codex'] as const)(
+  'refuses %s consumers under an ancestor git directory',
+  async (host) => {
+    const source = await fixture();
+    const checkout = join(await temporaryPlacement(), 'checkout');
+    const temp = join(checkout, 'nested/tmp');
+    await mkdir(temp, { recursive: true });
+    await mkdir(join(checkout, '.git/objects'), { recursive: true });
+    await mkdir(join(checkout, '.git/refs/heads'), { recursive: true });
+    await writeFile(join(checkout, '.git/HEAD'), 'ref: refs/heads/evaluation\n');
+    await writeFile(
+      join(checkout, '.git/config'),
+      '[core]\nrepositoryformatversion = 0\nbare = false\n',
+    );
+    vi.stubEnv('TMPDIR', temp);
+    const outcome = buildConsumer(host, source).then((consumer) => {
+      roots.push(consumer.root);
+      return consumer;
+    });
+    await expect(outcome).rejects.toThrow(/TMPDIR.*git checkout/i);
+    expect(await readdir(temp)).toEqual([]);
+  },
+);
+
+it('refuses a TMPDIR alias into a checkout with a worktree git marker', async () => {
+  const source = await fixture();
+  const checkout = join(await temporaryPlacement(), 'checkout');
+  const temp = join(checkout, 'tmp');
+  await mkdir(temp, { recursive: true });
+  await writeFile(join(checkout, '.git'), `gitdir: ${join(checkout, '../git-admin')}\n`);
+  const alias = join(checkout, '../checkout-alias');
+  await symlink(checkout, alias);
+  vi.stubEnv('TMPDIR', join(alias, 'tmp'));
+  const outcome = buildConsumer('claude', source).then((consumer) => {
+    roots.push(consumer.root);
+    return consumer;
+  });
+  await expect(outcome).rejects.toThrow(/TMPDIR.*git checkout/i);
+  expect(await readdir(temp)).toEqual([]);
+});
+
+it.each(['home', 'descendant', 'symlink alias'])(
+  'refuses TMPDIR at the user home %s without touching home configuration',
+  async (placement) => {
+    const source = await fixture();
+    const home = join(await temporaryPlacement(), 'user-home');
+    const child = join(home, 'tmp');
+    await mkdir(child, { recursive: true });
+    const alias = join(home, '../home-alias');
+    await symlink(home, alias);
+    vi.mocked(homedir).mockReturnValue(home);
+    vi.stubEnv(
+      'TMPDIR',
+      placement === 'home' ? home : placement === 'descendant' ? child : join(alias, 'tmp'),
+    );
+    const outcome = buildConsumer('claude', source).then((consumer) => {
+      roots.push(consumer.root);
+      return consumer;
+    });
+    await expect(outcome).rejects.toThrow(/TMPDIR.*home directory/i);
+    expect(await readdir(child)).toEqual([]);
+    expect(await readdir(home)).toEqual(['tmp']);
+  },
+);
+
+it('accepts a TMPDIR alias outside checkout and home ancestry', async () => {
+  const source = await fixture();
+  const temp = join(await temporaryPlacement(), 'safe-tmp');
+  await mkdir(temp);
+  const alias = join(temp, '../safe-tmp-alias');
+  await symlink(temp, alias);
+  vi.stubEnv('TMPDIR', alias);
+  const consumer = await buildConsumer('claude', source);
+  roots.push(consumer.root);
+  expect(consumer.root.startsWith(`${await realpath(temp)}/normalizer-eval-`)).toBe(true);
 });

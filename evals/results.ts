@@ -10,6 +10,32 @@ export interface ITranscriptMetadata {
   readonly sessionId?: string;
   readonly completed: boolean;
   readonly failed: boolean;
+  /** Host-reported failure details, preserved even if the process exits successfully. */
+  readonly failureReason?: string;
+}
+
+/** Displayed API diagnostics live in assistant text; top-level error values can be codes only. */
+function errorDetail(row: Row): string {
+  if (typeof row['result'] === 'string' && row['result'].trim()) {
+    return row['result'];
+  }
+  if (
+    row['type'] === 'assistant' &&
+    isRow(row['message']) &&
+    Array.isArray(row['message']['content'])
+  ) {
+    const text = row['message']['content']
+      .filter(
+        (part: unknown): part is Row =>
+          isRow(part) && part['type'] === 'text' && typeof part['text'] === 'string',
+      )
+      .map((part) => part['text'])
+      .join('\n');
+    if (text.trim()) {
+      return text;
+    }
+  }
+  return typeof row['error'] === 'string' ? row['error'] : 'Host reported an error';
 }
 /** Successful process exit alone is insufficient: a documented successful end event is required. @internal */
 export function transcriptMetadata(
@@ -23,6 +49,7 @@ export function transcriptMetadata(
   let sessionId: string | undefined;
   let completed = false;
   let failed = false;
+  let failureReason: string | undefined;
   for (const row of rows) {
     if (host === 'claude') {
       if (
@@ -39,6 +66,28 @@ export function transcriptMetadata(
       if (row['type'] === 'result') {
         completed = true;
         failed ||= row['is_error'] !== false;
+      }
+      // API errors can end the stream before a result, or accompany a nominal success subtype.
+      if (
+        row['is_api_error_message'] === true ||
+        row['terminal_reason'] === 'api_error' ||
+        (row['type'] === 'result' && row['is_error'] === true)
+      ) {
+        failed = true;
+        const detail = errorDetail(row);
+        const api =
+          row['is_api_error_message'] === true ||
+          row['terminal_reason'] === 'api_error' ||
+          row['api_error_status'] !== undefined;
+        const status =
+          typeof row['api_error_status'] === 'number' || typeof row['api_error_status'] === 'string'
+            ? row['api_error_status']
+            : 'unknown';
+        const errorType =
+          typeof row['api_error_type'] === 'string' ? row['api_error_type'] : 'unknown';
+        failureReason = api
+          ? `Claude API error ${String(status)} (${errorType}): ${detail}`
+          : detail;
       }
     } else {
       if (row['type'] === 'thread.started' && typeof row['thread_id'] === 'string') {
@@ -68,5 +117,12 @@ export function transcriptMetadata(
       }
     }
   }
-  return { modelId, modelIdSource, ...(sessionId ? { sessionId } : {}), completed, failed };
+  return {
+    modelId,
+    modelIdSource,
+    ...(sessionId ? { sessionId } : {}),
+    completed,
+    failed,
+    ...(failureReason ? { failureReason } : {}),
+  };
 }
