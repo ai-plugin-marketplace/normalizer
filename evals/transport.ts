@@ -15,6 +15,8 @@ export interface IProcessOptions {
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly timeoutMs: number;
+  /** One UTF-8 input message, closed after delivery; absence retains an ignored stdin. */
+  readonly stdin?: string;
 }
 /** Redact before writing any child-derived content to disk, including split stream chunks. @internal */
 export function redact(value: string, secrets: readonly string[]): string {
@@ -36,12 +38,15 @@ export async function executeProcess(
   options: IProcessOptions,
 ): Promise<IProcessResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, [...argv], {
+    const childOptions = {
       cwd: options.cwd,
       env: options.env,
       detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    };
+    const child =
+      options.stdin === undefined
+        ? spawn(binary, [...argv], { ...childOptions, stdio: ['ignore', 'pipe', 'pipe'] })
+        : spawn(binary, [...argv], { ...childOptions, stdio: ['pipe', 'pipe', 'pipe'] });
     const stdoutDecoder = new StringDecoder('utf8');
     const stderrDecoder = new StringDecoder('utf8');
     let stdout = '';
@@ -49,6 +54,7 @@ export async function executeProcess(
     let bytes = 0;
     let timedOut = false;
     let outputLimit = false;
+    let inputError: Error | undefined;
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const kill = (signal: NodeJS.Signals): void => {
       if (child.pid) {
@@ -92,6 +98,14 @@ export async function executeProcess(
     child.stderr.on('data', (chunk: Buffer) => {
       capture(chunk, true);
     });
+    if (child.stdin) {
+      // Writable.end queues the complete message with stream backpressure and then sends EOF.
+      // Early exits may close the pipe; handle its error without losing a failing host's diagnostics.
+      child.stdin.on('error', (error: Error) => {
+        inputError = error;
+      });
+      child.stdin.end(options.stdin, 'utf8');
+    }
     child.on('error', () => {
       clearTimeout(timer);
       if (escalation) {
@@ -107,6 +121,10 @@ export async function executeProcess(
       }
       if (escalation) {
         clearTimeout(escalation);
+      }
+      if (inputError && exitCode === 0 && !timedOut && !outputLimit) {
+        reject(new Error('Unable to deliver subprocess input'));
+        return;
       }
       resolve({
         stdout: stdout + stdoutDecoder.end(),

@@ -827,3 +827,67 @@ it('rejects extra transcript compact boundaries even with one hook pair', async 
     /compaction/i,
   );
 });
+
+it('uses documented print-mode stdin for a pressure prompt with bounded launch arguments', async () => {
+  const options = await setup('claude');
+  const payload = await readFile(
+    new URL('./fixtures/2/dynamic/workspace/filler.txt', import.meta.url),
+    'utf8',
+  );
+  const plan = launchPlan({ ...options, prompt: payload, contextOnly: true }, {});
+  expect(plan.argv).not.toContain(payload);
+  expect(plan.argv[0]).toBe('-p');
+  expect(plan).toMatchObject({ stdin: payload });
+  expect(plan.argv.every((arg) => Buffer.byteLength(arg) < 131072)).toBe(true);
+});
+
+it('keeps pressure input out of version probes and reserves one slot for its conversation', async () => {
+  const payload = await readFile(
+    new URL('./fixtures/2/dynamic/workspace/filler.txt', import.meta.url),
+    'utf8',
+  );
+  const { options, env } = await simulate('claude', '{"type":"result","is_error":false}');
+  await run({ ...options, prompt: payload, contextOnly: true }, env);
+  const calls = vi.mocked(transport.executeProcess).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[0]?.[1]).toEqual(['--version']);
+  expect(calls[0]?.[2]).not.toHaveProperty('stdin');
+  expect(calls[1]?.[2]).toMatchObject({ stdin: payload });
+  expect(JSON.parse(await readFile(join(options.state, 'counts.json'), 'utf8'))).toEqual({
+    claude: 1,
+    codex: 0,
+  });
+});
+it('redacts stdin in dry plans before any launch metadata is persisted', async () => {
+  const options = await setup('claude');
+  const plan = launchPlan(
+    { ...options, prompt: 'test-stdin-secret', contextOnly: true },
+    { CLAUDE_CODE_OAUTH_TOKEN: 'test-stdin-secret' },
+  );
+  const output = dryRun(plan);
+  expect(output).not.toContain('test-stdin-secret');
+  expect(JSON.parse(output)).toMatchObject({ stdin: '[REDACTED]' });
+});
+it('places host temporary files under the writable evidence tree without inheriting a caller override', async () => {
+  const options = await setup('claude');
+  const plan = launchPlan(options, { CLAUDE_CODE_TMPDIR: '/outside' });
+  expect(plan.env['CLAUDE_CODE_TMPDIR']).toBe(options.consumer.runDir);
+});
+
+it('refuses credentials embedded in stdin before reserving or starting a host', async () => {
+  const options = await setup('claude');
+  const spy = vi
+    .spyOn(transport, 'executeProcess')
+    .mockRejectedValue(new Error('Transport forbidden in guard test'));
+  await expect(
+    run(
+      { ...options, dry: false, contextOnly: true, prompt: 'stdin-test-secret' },
+      {
+        CLAUDE_CODE_OAUTH_TOKEN: 'stdin-test-secret',
+        EVALS_LIVE: '1',
+      },
+    ),
+  ).rejects.toThrow(/Credential found/);
+  expect(spy).not.toHaveBeenCalled();
+  await expect(readFile(join(options.state, 'counts.json'))).rejects.toThrow();
+});

@@ -1,4 +1,5 @@
 /** Host-native policy keeps file tools and local commands inside the trial's owned paths. */
+import { join } from 'node:path';
 import type { IConsumer } from './types.js';
 
 /** File-tool policy and shell policy are separate because neither controls the other's reads. @internal */
@@ -20,14 +21,17 @@ export interface IClaudePolicy {
       readonly denyRead: readonly string[];
       readonly allowRead: readonly string[];
       readonly allowWrite: readonly string[];
+      readonly denyWrite: readonly string[];
     };
   };
 }
 
 /**
- * The outside-working-directory block covers file tools and recognized file commands.
+ * The outside-working-directory block covers file tools, not arbitrary shell writes.
  * A strict shell sandbox also blocks indirect reads by a subprocess. Only fixed runtime
  * dependencies are readable outside the trial; the nonce script is the sole shell preapproval.
+ * Additional directories also grant shell writes, so only the plugin and evidence trees are added;
+ * explicit write denials subtract the working directory, plugin and all isolated state/temp trees.
  * @see https://code.claude.com/docs/en/permissions.md
  * @see https://code.claude.com/docs/en/sandboxing.md
  * @internal
@@ -40,7 +44,7 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      additionalDirectories: [consumer.root],
+      additionalDirectories: [consumer.plugin, consumer.runDir],
       allow: [
         `Read(/${literalRoot}/**)`,
         'Skill',
@@ -69,6 +73,23 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           process.execPath,
         ],
         allowWrite: [consumer.runDir],
+        denyWrite: [
+          consumer.project,
+          consumer.plugin,
+          consumer.home,
+          consumer.hostHome,
+          join(consumer.root, 'tmp'),
+          // The sandbox runtime includes these fallback temp grants even with isolated HOME/TMPDIR.
+          '/tmp/claude',
+          '/private/tmp/claude',
+          // Deny the Unix per-user fallback in both spellings; internal temp files use run/ instead.
+          ...(process.getuid
+            ? [
+                `/tmp/claude-${String(process.getuid())}`,
+                `/private/tmp/claude-${String(process.getuid())}`,
+              ]
+            : []),
+        ],
       },
     },
   };

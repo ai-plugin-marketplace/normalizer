@@ -40,6 +40,11 @@ export async function trial(
       'Usage: trial <1|2|4|5|11> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
     );
   }
+  // The dynamic-context fixture requires POSIX sh and an enforced native shell sandbox.
+  // Refuse before creating a trial or reserving an activation on unsupported platforms.
+  if (id === '2' && process.platform !== 'darwin' && process.platform !== 'linux') {
+    throw new Error('Evaluation 2 requires macOS or Linux');
+  }
   const manifest = await loadManifest(join(assetRoot, 'manifests', `${id}.json`));
   const arm = manifest.arms.find((value) => value.id === armId && value.host === host);
   if (!arm) {

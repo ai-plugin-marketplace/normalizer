@@ -45,6 +45,8 @@ export interface ILaunchPlan {
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly timeoutMs: number;
+  /** Print-mode context travels as one input message instead of a platform-limited argument. */
+  readonly stdin?: string;
 }
 /** Each host receives exactly one supported credential source. */
 const credentials: Readonly<Record<Host, string>> = {
@@ -75,9 +77,11 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
   };
   let argv: string[];
   if (host === 'claude') {
+    // Keep internal shell bookkeeping in evidence too; long-path temp fallbacks remain write-denied.
+    env['CLAUDE_CODE_TMPDIR'] = consumer.runDir;
     argv = [
       '-p',
-      options.prompt,
+      ...(options.contextOnly ? [] : [options.prompt]),
       '--plugin-dir',
       consumer.plugin,
       '--setting-sources',
@@ -147,6 +151,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     env,
     cwd: consumer.project,
     timeoutMs: options.limits[host].timeoutMs,
+    ...(host === 'claude' && options.contextOnly ? { stdin: options.prompt } : {}),
   };
 }
 
@@ -162,22 +167,18 @@ async function observerText(file: string): Promise<string> {
   }
 }
 
-/** Serialize argv and environment names only; never serialize a launch plan directly. @internal */
+/** Serialize redacted launch input and environment names; never serialize a launch plan directly. @internal */
 export function dryRun(plan: ILaunchPlan): string {
+  const secrets = Object.values(plan.env).filter(
+    (value): value is string =>
+      typeof value === 'string' &&
+      (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
+  );
   return JSON.stringify(
     {
       binary: plan.binary,
-      argv: plan.argv.map((arg) =>
-        redact(
-          arg,
-          Object.values(plan.env).filter(
-            (value): value is string =>
-              typeof value === 'string' &&
-              (value === plan.env['CODEX_API_KEY'] ||
-                value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
-          ),
-        ),
-      ),
+      argv: plan.argv.map((arg) => redact(arg, secrets)),
+      ...(plan.stdin !== undefined ? { stdin: redact(plan.stdin, secrets) } : {}),
       envNames: Object.keys(plan.env).sort(),
       timeoutMs: plan.timeoutMs,
     },
@@ -205,8 +206,8 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   }
   const secrets = [credential];
   // Prompts, paths and model selectors must not smuggle credentials into persisted launch metadata.
-  if (plan.argv.some((arg) => arg.includes(credential))) {
-    throw new Error('Credential found in argv');
+  if (plan.argv.some((arg) => arg.includes(credential)) || plan.stdin?.includes(credential)) {
+    throw new Error('Credential found in launch input');
   }
   await reserveRun(options.state, options.host, options.limits[options.host].cap);
   const dir = join(options.consumer.runDir, `turn-${String(options.turn ?? 0)}`);
@@ -215,7 +216,12 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   let hostVersion = 'unavailable';
   let resultWritten = false;
   try {
-    const version = await executeProcess(plan.binary, ['--version'], { ...plan, timeoutMs: 10000 });
+    // A version probe never consumes the conversation's stdin message or reserves another slot.
+    const version = await executeProcess(plan.binary, ['--version'], {
+      cwd: plan.cwd,
+      env: plan.env,
+      timeoutMs: 10000,
+    });
     if (version.exitCode !== 0 || version.timedOut) {
       throw new Error('Host version probe failed');
     }

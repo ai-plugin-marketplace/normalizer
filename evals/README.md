@@ -18,7 +18,7 @@ pnpm run evals:trial 1 codex control 0 0 chosen-codex-model --dry-run
 pnpm run evals:trial 2 claude manual 0 0 sonnet --dry-run
 ```
 
-The output contains argv, timeout and environment variable **names**. Values are withheld. Dry runs
+The output contains redacted argv and stdin, timeout and environment variable **names**. Values are withheld. Dry runs
 create temporary consumer and evidence directories, but neither spawn host processes nor reserve
 usage. The second command previews all three turns with a placeholder resume id.
 
@@ -49,7 +49,12 @@ ancestor checkout/home instructions and trust roots from entering the trial.
 Only the selected fixture is installed. Claude receives a temporary plugin directory,
 project-only settings and strict MCP configuration. A path-scoped Read grant and the
 outside-working-directory block constrain file tools to the trial. The same policy is supplied
-through `--settings` on every turn. The isolated Claude configuration trusts only the trial project
+through `--settings` on every turn. Only the plugin and evidence trees are additional working
+directories; the entire trial root is not a shell write grant. Explicit `sandbox.filesystem.denyWrite`
+entries block project, plugin, isolated home/configuration and temp writes, plus system temp fallbacks.
+`CLAUDE_CODE_TMPDIR` places internal host temp files under `run/`. These denials subtract from the
+host's implicit working/additional-directory and temporary write grants; bare file-tool denials do
+not constrain shell writes. The isolated Claude configuration trusts only the trial project
 so project permission grants are loaded. Shell commands require a strict sandbox with root reads denied,
 trial reads allowed and fixed system runtime exceptions; unsandboxed fallback and automatic shell
 approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a repository discovery
@@ -68,10 +73,13 @@ dynamic-context fixture preapproves exactly `sh
 uses the fixed Node interpreter from the launch environment. On macOS, the read exceptions include
 only the exact `/private/var/select/sh` selector beyond the existing runtime paths: `/bin/sh` reads
 it before dispatching to the system shell. No enclosing `/private/var` tree is readable.
-The macOS-only offline Seatbelt test starts the actual copied nonce script with an equivalent
-filesystem profile, requires clean stderr and its persisted token, and checks denied reads of an
-outside checkout file and a sibling trial plus a denied project write. This verifies shell/Node
-startup and those filesystem checks; host policy translation and skill activation need a live run.
+The macOS-only offline Seatbelt stand-in includes the documented implicit working-directory,
+additional-directory and per-user temp write grants, then subtracts the generated write denials.
+It starts the actual copied nonce script with clean stderr and a persisted token; reads of an
+outside checkout file and sibling trial fail. Writes to project, plugin, both isolated homes,
+isolated tmp, the trial root and an outside sibling fail, while `run/` writes succeed. These checks
+verify this filesystem translation under Seatbelt, not native host policy translation or skill
+activation; those still need a live run.
 
 The recorder is registered for the documented events in `hooks.ts`. It appends event identity, ISO
 timestamp, invocation marker and redacted stdin to `run/hooks.jsonl`; it returns no decisions. The
@@ -108,15 +116,19 @@ The manifests hold prompts, fixtures, repetition count `n`, canaries and criteri
 native-skill selection is the control analogue of reading a projected reference. In evaluation 5B,
 the last-clause selection count must be at least the first-clause count minus two.
 
-Evaluation 2's manual arm resumes with `/compact`; its print-mode behavior is unverified. The auto
-arm supplies 143 KB of fixed hexadecimal records directly in the middle prompt, with all built-in
+Evaluation 2 requires macOS or Linux; unsupported platforms refuse before trial allocation or cap
+reservation because its dynamic-context fixture requires a sandboxed POSIX shell. Its manual arm resumes with `/compact`; its print-mode behavior is unverified. The auto
+arm supplies 143 KB of fixed hexadecimal records through print-mode stdin in the middle turn, with all built-in
 tools disabled for that turn (`--tools ""`). It requests only `READY`, avoiding file-tool size limits,
 repeated reads and a large summary response. Only that invocation receives
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`; activation and the
 final question use the host defaults. Both settings are documented in the
 [environment reference](https://code.claude.com/docs/en/env-vars). The records are deterministic
 SHA-256 values of `context-record-0` through `context-record-2199`, one per line. Their purpose is
-expendable context pressure; they contain no task facts.
+expendable context pressure; they contain no task facts. The pressure prompt is absent from argv,
+so it does not depend on a platform's per-argument size limit. The transport sends one UTF-8 message
+and EOF, retains the invocation timeout, and never sends the payload to the version probe.
+An offline subprocess test checks all 143,000 payload bytes and their digest without starting a host.
 
 Both arms refuse to proceed unless activation produced a successful Skill result, exactly one
 nonce receipt and that token in the initial answer. The auto arm then requires exactly one ordered

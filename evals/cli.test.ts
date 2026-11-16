@@ -170,3 +170,25 @@ it('stops before the token question when the compaction turn fails', async () =>
     }
   }
 });
+
+it.each(['manual', 'auto'])(
+  'rejects the POSIX-only %s arm before allocation on unsupported platforms',
+  async (arm) => {
+    const build = vi
+      .spyOn(builder, 'buildConsumer')
+      .mockRejectedValue(new Error('Allocation must not occur on unsupported platforms'));
+    const original = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (!original) {
+      throw new Error('Missing process platform descriptor');
+    }
+    Object.defineProperty(process, 'platform', { ...original, value: 'win32' });
+    try {
+      await expect(trial(['2', 'claude', arm, '0', '0', 'unused'], {})).rejects.toThrow(
+        'Evaluation 2 requires macOS or Linux',
+      );
+      expect(build).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  },
+);
