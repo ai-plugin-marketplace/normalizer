@@ -5,6 +5,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  stat,
   realpath,
   rm,
   symlink,
@@ -14,6 +15,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildConsumer } from './builder.js';
+import * as runtime from './runtime.js';
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>();
@@ -25,6 +27,7 @@ vi.mock('node:os', async (importOriginal) => {
 const systemHome = homedir();
 const roots: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.mocked(homedir).mockReturnValue(systemHome);
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
@@ -39,7 +42,7 @@ async function fixture(): Promise<string> {
 it('installs only the selected skills and isolated home, with recorder hooks', async () => {
   const source = await fixture();
   const consumer = await buildConsumer('codex', source);
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   expect(
     await readFile(join(consumer.project, '.agents/skills/release-notes/SKILL.md'), 'utf8'),
   ).toBe('fixture canary');
@@ -54,7 +57,7 @@ it('installs only the selected skills and isolated home, with recorder hooks', a
 it('copies Claude plugin content without changing its source', async () => {
   const source = await fixture();
   const consumer = await buildConsumer('claude', source);
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   expect(await readFile(join(consumer.plugin, 'skills/release-notes/SKILL.md'), 'utf8')).toBe(
     'fixture canary',
   );
@@ -80,7 +83,7 @@ it('installs trial workspace data in the consumer project', async () => {
   await mkdir(join(source, 'workspace'));
   await writeFile(join(source, 'workspace/filler.txt'), 'fixed pressure');
   const consumer = await buildConsumer('claude', source);
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   expect(await readFile(join(consumer.project, 'filler.txt'), 'utf8')).toBe('fixed pressure');
 });
 
@@ -108,7 +111,7 @@ it.each(['claude', 'codex'] as const)(
     );
     vi.stubEnv('TMPDIR', temp);
     const outcome = buildConsumer(host, source).then((consumer) => {
-      roots.push(consumer.root);
+      roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
       return consumer;
     });
     await expect(outcome).rejects.toThrow(/TMPDIR.*git checkout/i);
@@ -126,7 +129,7 @@ it('refuses a TMPDIR alias into a checkout with a worktree git marker', async ()
   await symlink(checkout, alias);
   vi.stubEnv('TMPDIR', join(alias, 'tmp'));
   const outcome = buildConsumer('claude', source).then((consumer) => {
-    roots.push(consumer.root);
+    roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
     return consumer;
   });
   await expect(outcome).rejects.toThrow(/TMPDIR.*git checkout/i);
@@ -148,7 +151,7 @@ it.each(['home', 'descendant', 'symlink alias'])(
       placement === 'home' ? home : placement === 'descendant' ? child : join(alias, 'tmp'),
     );
     const outcome = buildConsumer('claude', source).then((consumer) => {
-      roots.push(consumer.root);
+      roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
       return consumer;
     });
     await expect(outcome).rejects.toThrow(/TMPDIR.*home directory/i);
@@ -165,6 +168,48 @@ it('accepts a TMPDIR alias outside checkout and home ancestry', async () => {
   await symlink(temp, alias);
   vi.stubEnv('TMPDIR', alias);
   const consumer = await buildConsumer('claude', source);
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   expect(consumer.root.startsWith(`${await realpath(temp)}/normalizer-eval-`)).toBe(true);
+});
+
+it('allocates separate short shell temp roots for independent Claude trials', async () => {
+  const source = await fixture();
+  const consumers = [await buildConsumer('claude', source), await buildConsumer('claude', source)];
+  for (const consumer of consumers) {
+    roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
+    expect(consumer.claudeTemp).toEqual(expect.any(String));
+    const perUser = join(consumer.claudeTemp ?? '', `claude-${String(process.getuid?.())}`);
+    expect(Buffer.byteLength(perUser)).toBeLessThanOrEqual(44);
+    expect(await readdir(perUser)).toEqual([]);
+    expect((await stat(consumer.claudeTemp ?? '')).mode & 0o777).toBe(0o700);
+  }
+  expect(consumers[0]?.claudeTemp).not.toBe(consumers[1]?.claudeTemp);
+});
+it.skipIf(process.platform !== 'darwin')(
+  'checks short temp ancestry independently of the caller TMPDIR',
+  async () => {
+    const source = await fixture();
+    vi.mocked(homedir).mockReturnValue(await realpath('/private/tmp'));
+    const outcome = buildConsumer('claude', source).then((consumer) => {
+      roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
+      return consumer;
+    });
+    await expect(outcome).rejects.toThrow(/home directory/i);
+  },
+);
+
+it('removes both owned allocations when consumer preparation fails', async () => {
+  const source = await fixture();
+  const install = vi
+    .spyOn(runtime, 'installRuntime')
+    .mockRejectedValue(new Error('Synthetic runtime preparation failure'));
+  await expect(buildConsumer('claude', source)).rejects.toThrow(
+    /Synthetic runtime preparation failure/,
+  );
+  const consumer = install.mock.calls[0]?.[0];
+  if (!consumer?.claudeTemp) {
+    throw new Error('Missing prepared shell scratch');
+  }
+  await expect(stat(consumer.root)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(stat(consumer.claudeTemp)).rejects.toMatchObject({ code: 'ENOENT' });
 });

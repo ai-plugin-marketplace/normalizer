@@ -1,5 +1,6 @@
 /** Host-native policy keeps file tools and local commands inside the trial's owned paths. */
 import { join } from 'node:path';
+import { claudeTempPaths } from './claude-temp.js';
 import type { IConsumer } from './types.js';
 
 /** File-tool policy and shell policy are separate because neither controls the other's reads. @internal */
@@ -72,7 +73,7 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
           process.execPath,
         ],
-        allowWrite: [consumer.runDir],
+        allowWrite: [consumer.runDir, claudeTempPaths(consumer.claudeTemp).root],
         denyWrite: [
           consumer.project,
           consumer.plugin,
@@ -82,7 +83,7 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           // The sandbox runtime includes these fallback temp grants even with isolated HOME/TMPDIR.
           '/tmp/claude',
           '/private/tmp/claude',
-          // Deny the Unix per-user fallback in both spellings; internal temp files use run/ instead.
+          // Deny the Unix per-user fallback in both spellings; internal temp files use isolated short scratch instead.
           ...(process.getuid
             ? [
                 `/tmp/claude-${String(process.getuid())}`,

@@ -21,7 +21,7 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
     'codex',
     new URL('./fixtures/11/failures', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const plan = launchPlan(
     {
       host: 'codex',
@@ -87,7 +87,7 @@ it('runs the nonce script with the fixed interpreter and records exactly the ret
     'claude',
     new URL('./fixtures/2/dynamic', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const plan = launchPlan(
     {
       host: 'claude',
@@ -115,7 +115,7 @@ it('runs the copied recorder with no repository runtime reads', async () => {
     'codex',
     new URL('./fixtures/1/control', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const file = join(consumer.runDir, 'hooks.jsonl');
   const result = spawnSync(
     process.execPath,
@@ -141,7 +141,7 @@ it('records every configured Codex event through the generated command', async (
     'codex',
     new URL('./fixtures/1/control', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const log = join(consumer.runDir, 'hooks.jsonl');
   const config = hookConfig('codex', join(consumer.runtime, 'recorder.js'), log);
   for (const event of hostEvents.codex) {
@@ -169,7 +169,7 @@ it('redacts and minimizes receipts through the copied MCP process and shared wri
     'codex',
     new URL('./fixtures/11/failures', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const receipt = join(consumer.runDir, 'mcp-calls.jsonl');
   const secret = 'copied-mcp-synthetic-credential';
   const invocationId = 'receipt-test-invocation';

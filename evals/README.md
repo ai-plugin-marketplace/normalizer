@@ -52,7 +52,12 @@ outside-working-directory block constrain file tools to the trial. The same poli
 through `--settings` on every turn. Only the plugin and evidence trees are additional working
 directories; the entire trial root is not a shell write grant. Explicit `sandbox.filesystem.denyWrite`
 entries block project, plugin, isolated home/configuration and temp writes, plus system temp fallbacks.
-`CLAUDE_CODE_TMPDIR` places internal host temp files under `run/`. These denials subtract from the
+`CLAUDE_CODE_TMPDIR` points to a fresh, private short scratch root under the system temp directory.
+Its ancestry is checked independently of the consumer placement. The appended `claude-<uid>` path
+must fit within the installed host's 44-byte limit; overlong placement refuses before reservation
+rather than selecting the denied shared-session fallback. Only that owned scratch directory and
+`run/` are explicitly write-allowed. The CLI removes scratch after success or failure while retaining
+trial evidence under `run/`. These denials subtract from the
 host's implicit working/additional-directory and temporary write grants; bare file-tool denials do
 not constrain shell writes. The isolated Claude configuration trusts only the trial project
 so project permission grants are loaded. Shell commands require a strict sandbox with root reads denied,
@@ -75,9 +80,11 @@ only the exact `/private/var/select/sh` selector beyond the existing runtime pat
 it before dispatching to the system shell. No enclosing `/private/var` tree is readable.
 The macOS-only offline Seatbelt stand-in includes the documented implicit working-directory,
 additional-directory and per-user temp write grants, then subtracts the generated write denials.
-It starts the actual copied nonce script with clean stderr and a persisted token; reads of an
+It runs the copied nonce through a native-shaped wrapper that also writes a trailing `pwd -P`
+receipt under the short per-user temp path, requiring a successful exit, clean stderr and a persisted
+token. The overlong-path case refuses before reservation; reads of an
 outside checkout file and sibling trial fail. Writes to project, plugin, both isolated homes,
-isolated tmp, the trial root and an outside sibling fail, while `run/` writes succeed. These checks
+isolated tmp, the trial root and an outside sibling fail, while `run/` writes and isolated short-temp bookkeeping succeed. These checks
 verify this filesystem translation under Seatbelt, not native host policy translation or skill
 activation; those still need a live run.
 

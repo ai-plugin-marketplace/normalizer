@@ -22,7 +22,7 @@ async function setup(host: 'claude' | 'codex') {
     host,
     new URL('./fixtures/1/control', import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   const state = await mkdtemp(join(tmpdir(), 'eval-caps-'));
   roots.push(state);
   return {
@@ -868,10 +868,10 @@ it('redacts stdin in dry plans before any launch metadata is persisted', async (
   expect(output).not.toContain('test-stdin-secret');
   expect(JSON.parse(output)).toMatchObject({ stdin: '[REDACTED]' });
 });
-it('places host temporary files under the writable evidence tree without inheriting a caller override', async () => {
+it('uses isolated short shell scratch without inheriting a caller override', async () => {
   const options = await setup('claude');
   const plan = launchPlan(options, { CLAUDE_CODE_TMPDIR: '/outside' });
-  expect(plan.env['CLAUDE_CODE_TMPDIR']).toBe(options.consumer.runDir);
+  expect(plan.env['CLAUDE_CODE_TMPDIR']).toBe(options.consumer.claudeTemp);
 });
 
 it('refuses credentials embedded in stdin before reserving or starting a host', async () => {
@@ -888,6 +888,31 @@ it('refuses credentials embedded in stdin before reserving or starting a host', 
       },
     ),
   ).rejects.toThrow(/Credential found/);
+  expect(spy).not.toHaveBeenCalled();
+  await expect(readFile(join(options.state, 'counts.json'))).rejects.toThrow();
+});
+
+it('refuses a long per-user shell temp path before any reservation or process start', async () => {
+  const options = await setup('claude');
+  const spy = vi
+    .spyOn(transport, 'executeProcess')
+    .mockRejectedValue(new Error('Transport forbidden in temp-path guard test'));
+  await expect(
+    run(
+      {
+        ...options,
+        dry: false,
+        consumer: {
+          ...options.consumer,
+          claudeTemp: join(options.consumer.root, 'long-temp-root-'.repeat(8)),
+        },
+      },
+      {
+        CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-test-credential',
+        EVALS_LIVE: '1',
+      },
+    ),
+  ).rejects.toThrow(/44.byte.*temp|temp.*44.byte/i);
   expect(spy).not.toHaveBeenCalled();
   await expect(readFile(join(options.state, 'counts.json'))).rejects.toThrow();
 });

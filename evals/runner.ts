@@ -7,6 +7,7 @@ import type { Row } from './assertions.js';
 import { compactionFailure } from './compaction.js';
 import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
+import { claudeTempPaths } from './claude-temp.js';
 import { claudePolicy } from './permissions.js';
 import { hookEvidence, mcpFailureReason } from './evidence.js';
 import type { IInvocationIdentity } from './evidence.js';
@@ -77,8 +78,8 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
   };
   let argv: string[];
   if (host === 'claude') {
-    // Keep internal shell bookkeeping in evidence too; long-path temp fallbacks remain write-denied.
-    env['CLAUDE_CODE_TMPDIR'] = consumer.runDir;
+    // Validate before reservation: long paths would silently select a denied shared-session fallback.
+    env['CLAUDE_CODE_TMPDIR'] = claudeTempPaths(consumer.claudeTemp).root;
     argv = [
       '-p',
       ...(options.contextOnly ? [] : [options.prompt]),

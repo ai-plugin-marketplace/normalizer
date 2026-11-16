@@ -1,6 +1,6 @@
 /** Trial preparation must finish before a launch and default to dry-run.
  * @see https://github.com/ai-plugin-marketplace/normalizer/blob/spec-unified-model/docs/specs/unified-model.md#8-evaluations-required-before-defaults-are-set */
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -189,6 +189,46 @@ it.each(['manual', 'auto'])(
       expect(build).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(process, 'platform', original);
+    }
+  },
+);
+
+it.each([false, true])(
+  'removes shell scratch after a trial (failure: %s) while retaining evidence',
+  async (failed) => {
+    const runner = await import('./runner.js');
+    const build = vi.spyOn(builder, 'buildConsumer');
+    const host = vi.spyOn(runner, 'run');
+    if (failed) {
+      host.mockRejectedValue(new Error('Synthetic trial failure'));
+    } else {
+      host.mockResolvedValue('dry-plan');
+    }
+    try {
+      const outcome = trial(['2', 'claude', 'manual', '0', '0', 'unused'], {});
+      if (failed) {
+        await expect(outcome).rejects.toThrow(/Synthetic trial failure/);
+      } else {
+        await outcome;
+      }
+      const created = build.mock.results[0];
+      if (created?.type !== 'return') {
+        throw new Error('Trial did not allocate a consumer');
+      }
+      const consumer = await created.value;
+      if (!consumer.claudeTemp) {
+        throw new Error('Claude trial has no isolated shell scratch');
+      }
+      await expect(access(consumer.claudeTemp)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(join(consumer.runDir, 'trial.json'), 'utf8')).toContain(
+        'manifestSha256',
+      );
+    } finally {
+      const created = build.mock.results[0];
+      if (created?.type === 'return') {
+        const consumer = await created.value;
+        await rm(consumer.root, { recursive: true, force: true });
+      }
     }
   },
 );

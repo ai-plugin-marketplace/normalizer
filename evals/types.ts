@@ -13,6 +13,8 @@ export interface IConsumer {
   readonly runDir: string;
   /** Owned runtime code is readable without exposing the repository or caller's dependencies. */
   readonly runtime: string;
+  /** Short, separately owned shell scratch for Claude; never a shared system-session directory. */
+  readonly claudeTemp?: string;
   /** Only this exact dynamic-context command may be preapproved for Claude. */
   readonly nonceScript?: string;
 }

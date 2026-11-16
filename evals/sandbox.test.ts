@@ -36,16 +36,26 @@ it.skipIf(process.platform !== 'darwin')(
         {},
       );
       // The real host adds these write roots before applying explicit sandbox denials.
+      const requestedPerUser = join(
+        plan.env['CLAUDE_CODE_TMPDIR'] ?? '/tmp',
+        `claude-${String(userInfo().uid)}`,
+      );
+      // Model the installed host's short-path fallback before adding its implicit write grant.
+      const perUser =
+        Buffer.byteLength(requestedPerUser) <= 44
+          ? requestedPerUser
+          : `/tmp/claude-${String(userInfo().uid)}`;
+      const receipt = join(perUser, 'cwd-regression');
       const implicitWrites = [
         consumer.project,
         ...settings.permissions.additionalDirectories,
-        join(plan.env['CLAUDE_CODE_TMPDIR'] ?? '/tmp', `claude-${String(userInfo().uid)}`),
+        perUser,
         '/tmp/claude',
         '/private/tmp/claude',
       ];
       const denyWrites = policy.denyWrite;
       expect(policy.denyRead).toEqual(['/']);
-      expect(policy.allowWrite).toEqual([consumer.runDir]);
+      expect(policy.allowWrite).toEqual([consumer.runDir, consumer.claudeTemp]);
       // Like the host's Seatbelt policy, directory metadata permits path traversal without file access.
       // Literal / is a runtime requirement; it does not grant reads below the filesystem root.
       const profile = `(version 1)
@@ -69,7 +79,13 @@ ${denyWrites.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))
       };
       const nonce = spawnSync(
         '/usr/bin/sandbox-exec',
-        ['-p', profile, '/bin/sh', consumer.nonceScript ?? ''],
+        [
+          '-p',
+          profile,
+          '/bin/sh',
+          '-c',
+          `sh ${JSON.stringify(consumer.nonceScript)} && pwd -P >| ${JSON.stringify(receipt)}`,
+        ],
         {
           cwd: consumer.project,
           env,
@@ -82,6 +98,7 @@ ${denyWrites.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))
       expect(nonce.stderr).toBe('');
       expect(nonce.stdout).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}\n$/);
       expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(nonce.stdout);
+      expect(await readFile(receipt, 'utf8')).toBe(`${consumer.project}\n`);
       // A known harmless checkout file tests home denial; no credential file is ever probed.
       const outside = new URL('../package.json', import.meta.url).pathname;
       const checks = `const fs = require('node:fs');
@@ -109,7 +126,12 @@ console.log('confined');`;
       expect(await readFile(join(consumer.runDir, 'allowed'), 'utf8')).toBe('allowed');
     } finally {
       await Promise.all(
-        [consumer.root, sibling.root].map((root) => rm(root, { recursive: true, force: true })),
+        [
+          consumer.root,
+          sibling.root,
+          ...(consumer.claudeTemp ? [consumer.claudeTemp] : []),
+          ...(sibling.claudeTemp ? [sibling.claudeTemp] : []),
+        ].map((root) => rm(root, { recursive: true, force: true })),
       );
     }
   },

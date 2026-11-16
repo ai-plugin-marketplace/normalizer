@@ -22,7 +22,7 @@ async function setup(host: 'claude' | 'codex', fixture = '1/control') {
     host,
     new URL(`./fixtures/${fixture}`, import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   return {
     host,
     consumer,
@@ -52,7 +52,7 @@ it('scopes Claude reads to the trial, with strict shell confinement and no blank
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       excludedCommands: [],
-      filesystem: { denyRead: ['/'], allowWrite: [consumer.runDir] },
+      filesystem: { denyRead: ['/'], allowWrite: [consumer.runDir, consumer.claudeTemp] },
     },
   });
   const plan = launchPlan(options, {});
@@ -242,7 +242,7 @@ it('subtracts every non-evidence trial tree from implicit shell write grants on 
       sandbox: {
         filesystem: {
           denyWrite: requiredDenials,
-          allowWrite: [consumer.runDir],
+          allowWrite: [consumer.runDir, consumer.claudeTemp],
         },
       },
     });

@@ -1,6 +1,6 @@
 /** One explicitly selected trial per invocation; the default path only describes launches. */
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isEntrypoint } from './entrypoint.js';
 import { buildConsumer } from './builder.js';
@@ -70,69 +70,76 @@ export async function trial(
     throw new Error('Execution requires EVALS_LIVE=1');
   }
   const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture));
-  const frozen = JSON.stringify(manifest);
-  await writeFile(
-    join(consumer.runDir, 'trial.json'),
-    JSON.stringify({
-      evaluation: manifest.id,
-      host: arm.host,
-      arm: arm.id,
-      prompt: prompt.id,
-      repetition: repeat,
-      manifestSha256: createHash('sha256').update(frozen).digest('hex'),
-      manifest,
-    }),
-    { mode: 0o600 },
-  );
-  const limits = await readLimits();
-  const output: string[] = [];
-  let session: string | undefined;
-  const steps = [{ prompt: prompt.text, resume: false }, ...(arm.steps ?? [])];
-  const autoExperiment = manifest.id === 2 && arm.id === 'auto';
-  for (const [turn, step] of steps.entries()) {
-    if (step.resume && !dry && !session) {
-      throw new Error(`Missing session id; inspect ${consumer.runDir}`);
-    }
-    const result = await run(
-      {
+  try {
+    const frozen = JSON.stringify(manifest);
+    await writeFile(
+      join(consumer.runDir, 'trial.json'),
+      JSON.stringify({
+        evaluation: manifest.id,
         host: arm.host,
-        consumer,
-        state,
-        model,
-        // Supply expendable context once as input, so no refused Read or repeated tool output can refill it.
-        prompt:
-          'contextFile' in step && step.contextFile
-            ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
-            : step.prompt,
-        limits,
-        dry,
-        turn,
-        requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
-        requireDynamicActivation: manifest.id === 2 && turn === 0,
-        ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),
-        ...(autoExperiment
-          ? {
-              compaction: { trigger: 'auto', count: turn === 1 ? 1 : 0 },
-            }
-          : {}),
-        ...('autoCompactPercent' in step && step.autoCompactPercent !== undefined
-          ? { autoCompactPercent: step.autoCompactPercent }
-          : {}),
-        ...('autoCompactWindow' in step && step.autoCompactWindow !== undefined
-          ? { autoCompactWindow: step.autoCompactWindow }
-          : {}),
-        ...('contextOnly' in step && step.contextOnly ? { contextOnly: true } : {}),
-        ...(arm.mcp ? { mcpServer: join(consumer.runtime, 'mcp-error.js') } : {}),
-      },
-      env,
+        arm: arm.id,
+        prompt: prompt.id,
+        repetition: repeat,
+        manifestSha256: createHash('sha256').update(frozen).digest('hex'),
+        manifest,
+      }),
+      { mode: 0o600 },
     );
-    if (dry) {
-      output.push(result);
-    } else if (result) {
-      session = result;
+    const limits = await readLimits();
+    const output: string[] = [];
+    let session: string | undefined;
+    const steps = [{ prompt: prompt.text, resume: false }, ...(arm.steps ?? [])];
+    const autoExperiment = manifest.id === 2 && arm.id === 'auto';
+    for (const [turn, step] of steps.entries()) {
+      if (step.resume && !dry && !session) {
+        throw new Error(`Missing session id; inspect ${consumer.runDir}`);
+      }
+      const result = await run(
+        {
+          host: arm.host,
+          consumer,
+          state,
+          model,
+          // Supply expendable context once as input, so no refused Read or repeated tool output can refill it.
+          prompt:
+            'contextFile' in step && step.contextFile
+              ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
+              : step.prompt,
+          limits,
+          dry,
+          turn,
+          requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
+          requireDynamicActivation: manifest.id === 2 && turn === 0,
+          ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),
+          ...(autoExperiment
+            ? {
+                compaction: { trigger: 'auto', count: turn === 1 ? 1 : 0 },
+              }
+            : {}),
+          ...('autoCompactPercent' in step && step.autoCompactPercent !== undefined
+            ? { autoCompactPercent: step.autoCompactPercent }
+            : {}),
+          ...('autoCompactWindow' in step && step.autoCompactWindow !== undefined
+            ? { autoCompactWindow: step.autoCompactWindow }
+            : {}),
+          ...('contextOnly' in step && step.contextOnly ? { contextOnly: true } : {}),
+          ...(arm.mcp ? { mcpServer: join(consumer.runtime, 'mcp-error.js') } : {}),
+        },
+        env,
+      );
+      if (dry) {
+        output.push(result);
+      } else if (result) {
+        session = result;
+      }
+    }
+    return { root: consumer.root, output };
+  } finally {
+    // Scratch is needed only while the trial runs; transcripts, nonce receipts and results stay in run/.
+    if (consumer.claudeTemp) {
+      await rm(consumer.claudeTemp, { recursive: true, force: true });
     }
   }
-  return { root: consumer.root, output };
 }
 
 if (isEntrypoint(import.meta.url, process.argv[1])) {
