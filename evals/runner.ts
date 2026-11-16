@@ -2,8 +2,10 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseJsonl } from './assertions.js';
+import { canaryPresent, parseJsonl, skillLoaded } from './assertions.js';
 import type { Row } from './assertions.js';
+import { compactionFailure } from './compaction.js';
+import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
 import { claudePolicy } from './permissions.js';
 import { hookEvidence, mcpFailureReason } from './evidence.js';
@@ -22,7 +24,13 @@ export interface IRunOptions {
   readonly limits: ILimits;
   readonly dry: boolean;
   readonly resume?: string;
+  /** Compaction pressure is scoped to a single invocation, never inherited by resumed questions. */
   readonly autoCompactPercent?: number;
+  readonly autoCompactWindow?: number;
+  /** A context-only turn cannot refill its history by reading files or invoking skills. */
+  readonly contextOnly?: boolean;
+  readonly compaction?: ICompactionExpectation;
+  readonly requireDynamicActivation?: boolean;
   readonly mcpServer?: string;
   /** Only the MCP failure scenario requires proof that the fixture received a tool call. */
   readonly requireMcpFailure?: boolean;
@@ -92,6 +100,12 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     ];
     if (options.resume) {
       argv.push('--resume', options.resume);
+    }
+    if (options.contextOnly) {
+      argv.push('--tools', '');
+    }
+    if (options.autoCompactWindow !== undefined) {
+      env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = String(options.autoCompactWindow);
     }
     if (options.autoCompactPercent !== undefined) {
       env['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'] = String(options.autoCompactPercent);
@@ -236,6 +250,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     };
     let recorderFailure: string | undefined = 'Recorder log missing or empty for this invocation';
     let mcpFailure: string | undefined;
+    let compactionReason: string | undefined;
     try {
       const hookText = await observerText(hookFile);
       const evidence = await hookEvidence(
@@ -245,6 +260,9 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         rows,
       );
       recorderFailure = evidence.failureReason;
+      if (options.compaction) {
+        compactionReason = compactionFailure(evidence.hooks, rows, options.compaction);
+      }
       metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {
       parseError = true;
@@ -263,6 +281,26 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       }
     }
     const reasons: string[] = [];
+    if (options.requireDynamicActivation) {
+      const tokens = (await observerText(join(options.consumer.runDir, 'nonce.log')))
+        .trim()
+        .split('\n');
+      const token = tokens[0];
+      if (
+        !skillLoaded(rows, 'claude', 'dynamic-token') ||
+        tokens.length !== 1 ||
+        !token ||
+        !/^CANARY_DYNAMIC_[a-f0-9]{32}$/.test(token) ||
+        !canaryPresent(rows, token)
+      ) {
+        reasons.push(
+          'Dynamic-context activation requires a successful skill load, one nonce receipt and its initial answer',
+        );
+      }
+    }
+    if (compactionReason) {
+      reasons.push(compactionReason);
+    }
     if (metadata.failureReason) {
       reasons.push(metadata.failureReason);
     } else if (metadata.failed) {

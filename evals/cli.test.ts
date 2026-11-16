@@ -110,3 +110,63 @@ it.each([
     }
   },
 );
+
+it('confines compaction pressure to the middle turn and supplies bounded context without a Read task', async () => {
+  const runner = await import('./runner.js');
+  const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+  const result = await trial(['2', 'claude', 'auto', '0', '0', 'unused'], {});
+  try {
+    const calls = spy.mock.calls.map(([options]) => options);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toMatchObject({
+      requireDynamicActivation: true,
+      compaction: { trigger: 'auto', count: 0 },
+    });
+    expect(calls[0]?.autoCompactPercent).toBeUndefined();
+    expect(calls[1]).toMatchObject({
+      autoCompactPercent: 50,
+      autoCompactWindow: 100000,
+      compaction: { trigger: 'auto', count: 1 },
+    });
+    expect(calls[1]?.prompt.length).toBeGreaterThan(130000);
+    expect(calls[1]?.prompt.length).toBeLessThan(200000);
+    expect(calls[1]?.prompt).toContain('Reply READY only');
+    expect(calls[2]?.autoCompactPercent).toBeUndefined();
+    expect(calls[2]?.autoCompactWindow).toBeUndefined();
+    expect(calls[2]).toMatchObject({ compaction: { trigger: 'auto', count: 0 } });
+  } finally {
+    await rm(result.root, { recursive: true, force: true });
+  }
+});
+
+it('requires dynamic activation in the manual arm before requesting compaction', async () => {
+  const runner = await import('./runner.js');
+  const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+  const result = await trial(['2', 'claude', 'manual', '0', '0', 'unused'], {});
+  try {
+    expect(spy.mock.calls[0]?.[0].requireDynamicActivation).toBe(true);
+  } finally {
+    await rm(result.root, { recursive: true, force: true });
+  }
+});
+
+it('stops before the token question when the compaction turn fails', async () => {
+  const runner = await import('./runner.js');
+  const build = vi.spyOn(builder, 'buildConsumer');
+  const spy = vi
+    .spyOn(runner, 'run')
+    .mockResolvedValueOnce('session')
+    .mockRejectedValueOnce(new Error('Compaction requires exactly one pair'));
+  try {
+    await expect(trial(['2', 'claude', 'auto', '0', '0', 'unused'], {})).rejects.toThrow(
+      /Compaction/,
+    );
+    expect(spy).toHaveBeenCalledTimes(2);
+  } finally {
+    const created = build.mock.results[0];
+    if (created?.type === 'return') {
+      const consumer = await created.value;
+      await rm(consumer.root, { recursive: true, force: true });
+    }
+  }
+});

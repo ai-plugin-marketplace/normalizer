@@ -1,6 +1,6 @@
 /** One explicitly selected trial per invocation; the default path only describes launches. */
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isEntrypoint } from './entrypoint.js';
 import { buildConsumer } from './builder.js';
@@ -83,6 +83,7 @@ export async function trial(
   const output: string[] = [];
   let session: string | undefined;
   const steps = [{ prompt: prompt.text, resume: false }, ...(arm.steps ?? [])];
+  const autoExperiment = manifest.id === 2 && arm.id === 'auto';
   for (const [turn, step] of steps.entries()) {
     if (step.resume && !dry && !session) {
       throw new Error(`Missing session id; inspect ${consumer.runDir}`);
@@ -93,15 +94,29 @@ export async function trial(
         consumer,
         state,
         model,
-        prompt: step.prompt,
+        // Supply expendable context once as input, so no refused Read or repeated tool output can refill it.
+        prompt:
+          'contextFile' in step && step.contextFile
+            ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
+            : step.prompt,
         limits,
         dry,
         turn,
         requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
+        requireDynamicActivation: manifest.id === 2 && turn === 0,
         ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),
-        ...(arm.autoCompactPercent !== undefined
-          ? { autoCompactPercent: arm.autoCompactPercent }
+        ...(autoExperiment
+          ? {
+              compaction: { trigger: 'auto', count: turn === 1 ? 1 : 0 },
+            }
           : {}),
+        ...('autoCompactPercent' in step && step.autoCompactPercent !== undefined
+          ? { autoCompactPercent: step.autoCompactPercent }
+          : {}),
+        ...('autoCompactWindow' in step && step.autoCompactWindow !== undefined
+          ? { autoCompactWindow: step.autoCompactWindow }
+          : {}),
+        ...('contextOnly' in step && step.contextOnly ? { contextOnly: true } : {}),
         ...(arm.mcp ? { mcpServer: join(consumer.runtime, 'mcp-error.js') } : {}),
       },
       env,

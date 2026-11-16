@@ -64,6 +64,8 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           '/lib',
           '/lib64',
           '/System/Library',
+          // macOS /bin/sh reads this selector before dispatching to the selected system shell.
+          ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
           process.execPath,
         ],
         allowWrite: [consumer.runDir],

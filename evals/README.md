@@ -65,7 +65,13 @@ The recorder, nonce and MCP scripts, their Node-only dependencies and package me
 into `.eval-runtime/` in the consumer project. They need no general repository read grant. The
 dynamic-context fixture preapproves exactly `sh
 "<trial-plugin>/skills/dynamic-token/scripts/nonce.sh"`; it grants no other Bash command. The script
-uses the fixed Node interpreter from the launch environment.
+uses the fixed Node interpreter from the launch environment. On macOS, the read exceptions include
+only the exact `/private/var/select/sh` selector beyond the existing runtime paths: `/bin/sh` reads
+it before dispatching to the system shell. No enclosing `/private/var` tree is readable.
+The macOS-only offline Seatbelt test starts the actual copied nonce script with an equivalent
+filesystem profile, requires clean stderr and its persisted token, and checks denied reads of an
+outside checkout file and a sibling trial plus a denied project write. This verifies shell/Node
+startup and those filesystem checks; host policy translation and skill activation need a live run.
 
 The recorder is registered for the documented events in `hooks.ts`. It appends event identity, ISO
 timestamp, invocation marker and redacted stdin to `run/hooks.jsonl`; it returns no decisions. The
@@ -103,8 +109,22 @@ native-skill selection is the control analogue of reading a projected reference.
 the last-clause selection count must be at least the first-clause count minus two.
 
 Evaluation 2's manual arm resumes with `/compact`; its print-mode behavior is unverified. The auto
-arm sets a low compaction percentage and reads fixed filler. Neither arm is interpretable without
-`compact_boundary` or `PostCompact` evidence. Compare `nonce.log`, the initial answer and final
+arm supplies 143 KB of fixed hexadecimal records directly in the middle prompt, with all built-in
+tools disabled for that turn (`--tools ""`). It requests only `READY`, avoiding file-tool size limits,
+repeated reads and a large summary response. Only that invocation receives
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`; activation and the
+final question use the host defaults. Both settings are documented in the
+[environment reference](https://code.claude.com/docs/en/env-vars). The records are deterministic
+SHA-256 values of `context-record-0` through `context-record-2199`, one per line. Their purpose is
+expendable context pressure; they contain no task facts.
+
+Both arms refuse to proceed unless activation produced a successful Skill result, exactly one
+nonce receipt and that token in the initial answer. The auto arm then requires exactly one ordered
+`PreCompact`/`PostCompact` pair with `trigger: auto` during the middle invocation and none during
+activation or the question. Extra transcript compaction boundaries also fail. A missing or repeated
+compaction fails with retained invocation evidence before the next step; there are no retries.
+The context payload, threshold and resulting single compaction still need a live check for each
+selected host configuration. Neither arm is interpretable without compaction evidence. Compare `nonce.log`, the initial answer and final
 answer to classify kept, re-run or lost. Preserve disagreements; the manifest records the proposed
 extension, but the runner never extends trials automatically. Extensions beyond 1.5 times the
 planned trial count require revisiting the trial design.

@@ -37,3 +37,16 @@ it('rejects unknown hosts, absent criteria, deferred evaluations, and N/prompt m
     validateManifest({ ...manifest, arms: [{ ...manifest.arms[0], fixture: '../escape' }] }),
   ).toThrow();
 });
+
+it('refuses context payload paths outside the copied workspace', async () => {
+  const manifest = await loadManifest(new URL('./manifests/2.json', import.meta.url).pathname);
+  const auto = manifest.arms.find((arm) => arm.id === 'auto');
+  expect(() =>
+    validateManifest({
+      ...manifest,
+      arms: [
+        { ...auto, steps: [{ prompt: 'READY', resume: true, contextFile: '../outside.txt' }] },
+      ],
+    }),
+  ).toThrow();
+});

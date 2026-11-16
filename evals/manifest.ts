@@ -53,9 +53,23 @@ const armSchema = z.discriminatedUnion('status', [
         .min(1),
       canaries: z.array(z.string().min(1)).min(1),
       steps: z
-        .array(z.object({ prompt: z.string().min(1), resume: z.boolean() }).strict())
+        .array(
+          z
+            .object({
+              prompt: z.string().min(1),
+              resume: z.boolean(),
+              // Context pressure belongs to one turn; filenames cannot escape the copied workspace.
+              contextFile: z
+                .string()
+                .regex(/^[a-zA-Z0-9_-]+\.txt$/)
+                .optional(),
+              autoCompactPercent: z.number().int().min(1).max(100).optional(),
+              autoCompactWindow: z.number().int().min(100000).max(1000000).optional(),
+              contextOnly: z.boolean().optional(),
+            })
+            .strict(),
+        )
         .optional(),
-      autoCompactPercent: z.number().int().min(1).max(100).optional(),
       mcp: z.boolean().optional(),
       unverified: z.array(z.string()).optional(),
     })

@@ -74,6 +74,7 @@ it('scopes Claude reads to the trial, with strict shell confinement and no blank
     '/lib',
     '/lib64',
     '/System/Library',
+    ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
     process.execPath,
   ]);
 });
