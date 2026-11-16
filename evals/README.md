@@ -18,7 +18,7 @@ pnpm run evals:trial 1 codex control 0 0 chosen-codex-model --dry-run
 pnpm run evals:trial 2 claude manual 0 0 sonnet --dry-run
 ```
 
-The output contains argv, timeout and environment variable **names**. Values are withheld. Dry runs
+The output contains redacted argv and stdin, timeout and environment variable **names**. Values are withheld. Dry runs
 create temporary consumer and evidence directories, but neither spawn host processes nor reserve
 usage. The second command previews all three turns with a placeholder resume id.
 
@@ -49,7 +49,17 @@ ancestor checkout/home instructions and trust roots from entering the trial.
 Only the selected fixture is installed. Claude receives a temporary plugin directory,
 project-only settings and strict MCP configuration. A path-scoped Read grant and the
 outside-working-directory block constrain file tools to the trial. The same policy is supplied
-through `--settings` on every turn. The isolated Claude configuration trusts only the trial project
+through `--settings` on every turn. Only the plugin and evidence trees are additional working
+directories; the entire trial root is not a shell write grant. Explicit `sandbox.filesystem.denyWrite`
+entries block project, plugin, isolated home/configuration and temp writes, plus system temp fallbacks.
+`CLAUDE_CODE_TMPDIR` points to a fresh, private short scratch root under the system temp directory.
+Its ancestry is checked independently of the consumer placement. The appended `claude-<uid>` path
+must fit within the installed host's 44-byte limit; overlong placement refuses before reservation
+rather than selecting the denied shared-session fallback. Only that owned scratch directory and
+`run/` are explicitly write-allowed. The CLI removes scratch after success or failure while retaining
+trial evidence under `run/`. These denials subtract from the
+host's implicit working/additional-directory and temporary write grants; bare file-tool denials do
+not constrain shell writes. The isolated Claude configuration trusts only the trial project
 so project permission grants are loaded. Shell commands require a strict sandbox with root reads denied,
 trial reads allowed and fixed system runtime exceptions; unsandboxed fallback and automatic shell
 approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a repository discovery
@@ -65,7 +75,18 @@ The recorder, nonce and MCP scripts, their Node-only dependencies and package me
 into `.eval-runtime/` in the consumer project. They need no general repository read grant. The
 dynamic-context fixture preapproves exactly `sh
 "<trial-plugin>/skills/dynamic-token/scripts/nonce.sh"`; it grants no other Bash command. The script
-uses the fixed Node interpreter from the launch environment.
+uses the fixed Node interpreter from the launch environment. On macOS, the read exceptions include
+only the exact `/private/var/select/sh` selector beyond the existing runtime paths: `/bin/sh` reads
+it before dispatching to the system shell. No enclosing `/private/var` tree is readable.
+The macOS-only offline Seatbelt stand-in includes the documented implicit working-directory,
+additional-directory and per-user temp write grants, then subtracts the generated write denials.
+It runs the copied nonce through a native-shaped wrapper that also writes a trailing `pwd -P`
+receipt under the short per-user temp path, requiring a successful exit, clean stderr and a persisted
+token. The overlong-path case refuses before reservation; reads of an
+outside checkout file and sibling trial fail. Writes to project, plugin, both isolated homes,
+isolated tmp, the trial root and an outside sibling fail, while `run/` writes and isolated short-temp bookkeeping succeed. These checks
+verify this filesystem translation under Seatbelt, not native host policy translation or skill
+activation; those still need a live run.
 
 The recorder is registered for the documented events in `hooks.ts`. It appends event identity, ISO
 timestamp, invocation marker and redacted stdin to `run/hooks.jsonl`; it returns no decisions. The
@@ -102,9 +123,27 @@ The manifests hold prompts, fixtures, repetition count `n`, canaries and criteri
 native-skill selection is the control analogue of reading a projected reference. In evaluation 5B,
 the last-clause selection count must be at least the first-clause count minus two.
 
-Evaluation 2's manual arm resumes with `/compact`; its print-mode behavior is unverified. The auto
-arm sets a low compaction percentage and reads fixed filler. Neither arm is interpretable without
-`compact_boundary` or `PostCompact` evidence. Compare `nonce.log`, the initial answer and final
+Evaluation 2 requires macOS or Linux; unsupported platforms refuse before trial allocation or cap
+reservation because its dynamic-context fixture requires a sandboxed POSIX shell. Its manual arm resumes with `/compact`; its print-mode behavior is unverified. The auto
+arm supplies 143 KB of fixed hexadecimal records through print-mode stdin in the middle turn, with all built-in
+tools disabled for that turn (`--tools ""`). It requests only `READY`, avoiding file-tool size limits,
+repeated reads and a large summary response. Only that invocation receives
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`; activation and the
+final question use the host defaults. Both settings are documented in the
+[environment reference](https://code.claude.com/docs/en/env-vars). The records are deterministic
+SHA-256 values of `context-record-0` through `context-record-2199`, one per line. Their purpose is
+expendable context pressure; they contain no task facts. The pressure prompt is absent from argv,
+so it does not depend on a platform's per-argument size limit. The transport sends one UTF-8 message
+and EOF, retains the invocation timeout, and never sends the payload to the version probe.
+An offline subprocess test checks all 143,000 payload bytes and their digest without starting a host.
+
+Both arms refuse to proceed unless activation produced a successful Skill result, exactly one
+nonce receipt and that token in the initial answer. The auto arm then requires exactly one ordered
+`PreCompact`/`PostCompact` pair with `trigger: auto` during the middle invocation and none during
+activation or the question. Extra transcript compaction boundaries also fail. A missing or repeated
+compaction fails with retained invocation evidence before the next step; there are no retries.
+The context payload, threshold and resulting single compaction still need a live check for each
+selected host configuration. Neither arm is interpretable without compaction evidence. Compare `nonce.log`, the initial answer and final
 answer to classify kept, re-run or lost. Preserve disagreements; the manifest records the proposed
 extension, but the runner never extends trials automatically. Extensions beyond 1.5 times the
 planned trial count require revisiting the trial design.

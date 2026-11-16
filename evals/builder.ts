@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { claudePolicy, codexProfile } from './permissions.js';
 import { installRuntime } from './runtime.js';
 import { hookConfig } from './hooks.js';
+import { claudeTempPaths } from './claude-temp.js';
 import type { Host, IConsumer } from './types.js';
 
 /** Reject links and special files before copying, so fixtures cannot borrow machine state. */
@@ -38,11 +39,11 @@ async function checkTree(path: string): Promise<void> {
  * temp placement inside an existing checkout or the user's home before creating any consumer files.
  * Canonical paths prevent symlink aliases from bypassing the ancestry boundary.
  */
-async function isolatedTempDirectory(): Promise<string> {
+async function isolatedTempDirectory(path = tmpdir()): Promise<string> {
   let directory: string;
   let home: string;
   try {
-    directory = await realpath(tmpdir());
+    directory = await realpath(path);
     // Account metadata identifies the real home even when the caller overrides HOME.
     home = await realpath(userInfo().homedir);
   } catch {
@@ -81,20 +82,31 @@ async function isolatedTempDirectory(): Promise<string> {
 export async function buildConsumer(host: Host, fixture: string): Promise<IConsumer> {
   await checkTree(fixture);
   const directory = await isolatedTempDirectory();
+  // Validate both ancestries before allocating; the short root must not inherit another checkout or home.
+  const shellDirectory =
+    host === 'claude'
+      ? await isolatedTempDirectory(process.platform === 'darwin' ? '/private/tmp' : '/tmp')
+      : undefined;
   const root = await realpath(await mkdtemp(join(directory, 'normalizer-eval-')));
-  const consumer: IConsumer = {
-    root,
-    project: join(root, 'project'),
-    plugin: join(root, 'plugin'),
-    home: join(root, 'home'),
-    hostHome: join(root, 'host-home'),
-    runDir: join(root, 'run'),
-    runtime: join(root, 'project/.eval-runtime'),
-    ...(existsSync(join(fixture, 'skills/dynamic-token/scripts/nonce.sh'))
-      ? { nonceScript: join(root, 'plugin/skills/dynamic-token/scripts/nonce.sh') }
-      : {}),
-  };
+  let claudeTemp: string | undefined;
   try {
+    if (shellDirectory) {
+      claudeTemp = await realpath(await mkdtemp(join(shellDirectory, 'ne-')));
+      await mkdir(claudeTempPaths(claudeTemp).perUser, { mode: 0o700 });
+    }
+    const consumer: IConsumer = {
+      root,
+      project: join(root, 'project'),
+      plugin: join(root, 'plugin'),
+      home: join(root, 'home'),
+      hostHome: join(root, 'host-home'),
+      runDir: join(root, 'run'),
+      runtime: join(root, 'project/.eval-runtime'),
+      ...(claudeTemp ? { claudeTemp } : {}),
+      ...(existsSync(join(fixture, 'skills/dynamic-token/scripts/nonce.sh'))
+        ? { nonceScript: join(root, 'plugin/skills/dynamic-token/scripts/nonce.sh') }
+        : {}),
+    };
     for (const dir of [
       consumer.project,
       consumer.home,
@@ -164,7 +176,11 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
     }
     return consumer;
   } catch (error) {
-    await rm(root, { recursive: true, force: true });
+    await Promise.all(
+      [root, ...(claudeTemp ? [claudeTemp] : [])].map((path) =>
+        rm(path, { recursive: true, force: true }),
+      ),
+    );
     throw error;
   }
 }

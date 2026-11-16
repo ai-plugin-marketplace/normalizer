@@ -1,6 +1,6 @@
 /** Trial preparation must finish before a launch and default to dry-run.
  * @see https://github.com/ai-plugin-marketplace/normalizer/blob/spec-unified-model/docs/specs/unified-model.md#8-evaluations-required-before-defaults-are-set */
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -107,6 +107,128 @@ it.each([
       );
     } finally {
       await rm(result.root, { recursive: true, force: true });
+    }
+  },
+);
+
+it('confines compaction pressure to the middle turn and supplies bounded context without a Read task', async () => {
+  const runner = await import('./runner.js');
+  const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+  const result = await trial(['2', 'claude', 'auto', '0', '0', 'unused'], {});
+  try {
+    const calls = spy.mock.calls.map(([options]) => options);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toMatchObject({
+      requireDynamicActivation: true,
+      compaction: { trigger: 'auto', count: 0 },
+    });
+    expect(calls[0]?.autoCompactPercent).toBeUndefined();
+    expect(calls[1]).toMatchObject({
+      autoCompactPercent: 50,
+      autoCompactWindow: 100000,
+      compaction: { trigger: 'auto', count: 1 },
+    });
+    expect(calls[1]?.prompt.length).toBeGreaterThan(130000);
+    expect(calls[1]?.prompt.length).toBeLessThan(200000);
+    expect(calls[1]?.prompt).toContain('Reply READY only');
+    expect(calls[2]?.autoCompactPercent).toBeUndefined();
+    expect(calls[2]?.autoCompactWindow).toBeUndefined();
+    expect(calls[2]).toMatchObject({ compaction: { trigger: 'auto', count: 0 } });
+  } finally {
+    await rm(result.root, { recursive: true, force: true });
+  }
+});
+
+it('requires dynamic activation in the manual arm before requesting compaction', async () => {
+  const runner = await import('./runner.js');
+  const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+  const result = await trial(['2', 'claude', 'manual', '0', '0', 'unused'], {});
+  try {
+    expect(spy.mock.calls[0]?.[0].requireDynamicActivation).toBe(true);
+  } finally {
+    await rm(result.root, { recursive: true, force: true });
+  }
+});
+
+it('stops before the token question when the compaction turn fails', async () => {
+  const runner = await import('./runner.js');
+  const build = vi.spyOn(builder, 'buildConsumer');
+  const spy = vi
+    .spyOn(runner, 'run')
+    .mockResolvedValueOnce('session')
+    .mockRejectedValueOnce(new Error('Compaction requires exactly one pair'));
+  try {
+    await expect(trial(['2', 'claude', 'auto', '0', '0', 'unused'], {})).rejects.toThrow(
+      /Compaction/,
+    );
+    expect(spy).toHaveBeenCalledTimes(2);
+  } finally {
+    const created = build.mock.results[0];
+    if (created?.type === 'return') {
+      const consumer = await created.value;
+      await rm(consumer.root, { recursive: true, force: true });
+    }
+  }
+});
+
+it.each(['manual', 'auto'])(
+  'rejects the POSIX-only %s arm before allocation on unsupported platforms',
+  async (arm) => {
+    const build = vi
+      .spyOn(builder, 'buildConsumer')
+      .mockRejectedValue(new Error('Allocation must not occur on unsupported platforms'));
+    const original = Object.getOwnPropertyDescriptor(process, 'platform');
+    if (!original) {
+      throw new Error('Missing process platform descriptor');
+    }
+    Object.defineProperty(process, 'platform', { ...original, value: 'win32' });
+    try {
+      await expect(trial(['2', 'claude', arm, '0', '0', 'unused'], {})).rejects.toThrow(
+        'Evaluation 2 requires macOS or Linux',
+      );
+      expect(build).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  },
+);
+
+it.each([false, true])(
+  'removes shell scratch after a trial (failure: %s) while retaining evidence',
+  async (failed) => {
+    const runner = await import('./runner.js');
+    const build = vi.spyOn(builder, 'buildConsumer');
+    const host = vi.spyOn(runner, 'run');
+    if (failed) {
+      host.mockRejectedValue(new Error('Synthetic trial failure'));
+    } else {
+      host.mockResolvedValue('dry-plan');
+    }
+    try {
+      const outcome = trial(['2', 'claude', 'manual', '0', '0', 'unused'], {});
+      if (failed) {
+        await expect(outcome).rejects.toThrow(/Synthetic trial failure/);
+      } else {
+        await outcome;
+      }
+      const created = build.mock.results[0];
+      if (created?.type !== 'return') {
+        throw new Error('Trial did not allocate a consumer');
+      }
+      const consumer = await created.value;
+      if (!consumer.claudeTemp) {
+        throw new Error('Claude trial has no isolated shell scratch');
+      }
+      await expect(access(consumer.claudeTemp)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(join(consumer.runDir, 'trial.json'), 'utf8')).toContain(
+        'manifestSha256',
+      );
+    } finally {
+      const created = build.mock.results[0];
+      if (created?.type === 'return') {
+        const consumer = await created.value;
+        await rm(consumer.root, { recursive: true, force: true });
+      }
     }
   },
 );

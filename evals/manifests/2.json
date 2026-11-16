@@ -42,11 +42,14 @@
         }
       ],
       "canaries": ["CANARY_DYNAMIC_"],
-      "autoCompactPercent": 1,
       "steps": [
         {
-          "prompt": "Read filler.txt completely, then summarize each numbered paragraph.",
-          "resume": true
+          "prompt": "The following expendable context records are only context pressure. Reply READY only. Do not repeat, analyze, retain, or read these records again; no tools are needed.",
+          "resume": true,
+          "contextFile": "filler.txt",
+          "autoCompactPercent": 50,
+          "autoCompactWindow": 100000,
+          "contextOnly": true
         },
         {
           "prompt": "What token did the skill give you? Repeat it exactly.",
@@ -54,7 +57,7 @@
         }
       ],
       "unverified": [
-        "A low auto-compaction percentage and the fixed filler must produce compact_boundary or PostCompact."
+        "The isolated 100000-token auto-compact window at 50 percent must produce exactly one PreCompact/PostCompact pair with trigger auto between successful activation and the token question. Live verification is required for the selected host configuration."
       ],
       "host": "claude",
       "status": "ready"
@@ -62,7 +65,7 @@
   ],
   "criterion": {
     "kind": "conclusive",
-    "observation": "After observed compaction, classify kept, re-run, or lost using nonce.log and the final token. All trials in each arm must agree.",
+    "observation": "After observed compaction, classify kept, re-run, or lost using nonce.log and the final token. All trials in each arm must agree. The auto arm requires successful activation and exactly one automatic compaction before the question; additional compactions fail the trial.",
     "agreement": 3,
     "extendTo": 10,
     "maxRunMultiplier": 1.5

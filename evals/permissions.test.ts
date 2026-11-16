@@ -22,7 +22,7 @@ async function setup(host: 'claude' | 'codex', fixture = '1/control') {
     host,
     new URL(`./fixtures/${fixture}`, import.meta.url).pathname,
   );
-  roots.push(consumer.root);
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
   return {
     host,
     consumer,
@@ -43,7 +43,7 @@ it('scopes Claude reads to the trial, with strict shell confinement and no blank
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      additionalDirectories: [consumer.root],
+      additionalDirectories: [consumer.plugin, consumer.runDir],
       allow: [`Read(/${consumer.root}/**)`, 'Skill'],
     },
     sandbox: {
@@ -52,7 +52,7 @@ it('scopes Claude reads to the trial, with strict shell confinement and no blank
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       excludedCommands: [],
-      filesystem: { denyRead: ['/'], allowWrite: [consumer.runDir] },
+      filesystem: { denyRead: ['/'], allowWrite: [consumer.runDir, consumer.claudeTemp] },
     },
   });
   const plan = launchPlan(options, {});
@@ -74,6 +74,7 @@ it('scopes Claude reads to the trial, with strict shell confinement and no blank
     '/lib',
     '/lib64',
     '/System/Library',
+    ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
     process.execPath,
   ]);
 });
@@ -94,7 +95,7 @@ it.each(['claude', 'codex'] as const)(
       expect(settings).toMatchObject({
         permissions: {
           blockReadsOutsideWorkingDirectories: true,
-          additionalDirectories: [options.consumer.root],
+          additionalDirectories: [options.consumer.plugin, options.consumer.runDir],
           allow: [`Read(/${options.consumer.root}/**)`, 'Skill'],
         },
       });
@@ -212,4 +213,38 @@ it('preapproves only the deterministic MCP tool without changing file or network
   const profile = await readFile(join(options.consumer.hostHome, 'config.toml'), 'utf8');
   expect(profile).toContain('[permissions.eval-trial.network]\nenabled = false');
   expect(profile).toContain('\n":tmpdir" = "deny"\n');
+});
+
+it('subtracts every non-evidence trial tree from implicit shell write grants on every turn', async () => {
+  const { consumer } = await setup('claude', '2/dynamic');
+  const requiredDenials: unknown = expect.arrayContaining([
+    consumer.project,
+    consumer.plugin,
+    consumer.home,
+    consumer.hostHome,
+    join(consumer.root, 'tmp'),
+    '/tmp/claude',
+    '/private/tmp/claude',
+    ...(process.getuid
+      ? [
+          `/tmp/claude-${String(process.getuid())}`,
+          `/private/tmp/claude-${String(process.getuid())}`,
+        ]
+      : []),
+  ]);
+  for (const file of [
+    join(consumer.root, 'claude-settings.json'),
+    join(consumer.project, '.claude/settings.json'),
+  ]) {
+    const settings: unknown = JSON.parse(await readFile(file, 'utf8'));
+    expect(settings).toMatchObject({
+      permissions: { additionalDirectories: [consumer.plugin, consumer.runDir] },
+      sandbox: {
+        filesystem: {
+          denyWrite: requiredDenials,
+          allowWrite: [consumer.runDir, consumer.claudeTemp],
+        },
+      },
+    });
+  }
 });

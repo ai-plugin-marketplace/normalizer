@@ -2,9 +2,12 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseJsonl } from './assertions.js';
+import { canaryPresent, parseJsonl, skillLoaded } from './assertions.js';
 import type { Row } from './assertions.js';
+import { compactionFailure } from './compaction.js';
+import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
+import { claudeTempPaths } from './claude-temp.js';
 import { claudePolicy } from './permissions.js';
 import { hookEvidence, mcpFailureReason } from './evidence.js';
 import type { IInvocationIdentity } from './evidence.js';
@@ -22,7 +25,13 @@ export interface IRunOptions {
   readonly limits: ILimits;
   readonly dry: boolean;
   readonly resume?: string;
+  /** Compaction pressure is scoped to a single invocation, never inherited by resumed questions. */
   readonly autoCompactPercent?: number;
+  readonly autoCompactWindow?: number;
+  /** A context-only turn cannot refill its history by reading files or invoking skills. */
+  readonly contextOnly?: boolean;
+  readonly compaction?: ICompactionExpectation;
+  readonly requireDynamicActivation?: boolean;
   readonly mcpServer?: string;
   /** Only the MCP failure scenario requires proof that the fixture received a tool call. */
   readonly requireMcpFailure?: boolean;
@@ -37,6 +46,8 @@ export interface ILaunchPlan {
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly timeoutMs: number;
+  /** Print-mode context travels as one input message instead of a platform-limited argument. */
+  readonly stdin?: string;
 }
 /** Each host receives exactly one supported credential source. */
 const credentials: Readonly<Record<Host, string>> = {
@@ -67,9 +78,11 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
   };
   let argv: string[];
   if (host === 'claude') {
+    // Validate before reservation: long paths would silently select a denied shared-session fallback.
+    env['CLAUDE_CODE_TMPDIR'] = claudeTempPaths(consumer.claudeTemp).root;
     argv = [
       '-p',
-      options.prompt,
+      ...(options.contextOnly ? [] : [options.prompt]),
       '--plugin-dir',
       consumer.plugin,
       '--setting-sources',
@@ -92,6 +105,12 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     ];
     if (options.resume) {
       argv.push('--resume', options.resume);
+    }
+    if (options.contextOnly) {
+      argv.push('--tools', '');
+    }
+    if (options.autoCompactWindow !== undefined) {
+      env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = String(options.autoCompactWindow);
     }
     if (options.autoCompactPercent !== undefined) {
       env['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'] = String(options.autoCompactPercent);
@@ -133,6 +152,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     env,
     cwd: consumer.project,
     timeoutMs: options.limits[host].timeoutMs,
+    ...(host === 'claude' && options.contextOnly ? { stdin: options.prompt } : {}),
   };
 }
 
@@ -148,22 +168,18 @@ async function observerText(file: string): Promise<string> {
   }
 }
 
-/** Serialize argv and environment names only; never serialize a launch plan directly. @internal */
+/** Serialize redacted launch input and environment names; never serialize a launch plan directly. @internal */
 export function dryRun(plan: ILaunchPlan): string {
+  const secrets = Object.values(plan.env).filter(
+    (value): value is string =>
+      typeof value === 'string' &&
+      (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
+  );
   return JSON.stringify(
     {
       binary: plan.binary,
-      argv: plan.argv.map((arg) =>
-        redact(
-          arg,
-          Object.values(plan.env).filter(
-            (value): value is string =>
-              typeof value === 'string' &&
-              (value === plan.env['CODEX_API_KEY'] ||
-                value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
-          ),
-        ),
-      ),
+      argv: plan.argv.map((arg) => redact(arg, secrets)),
+      ...(plan.stdin !== undefined ? { stdin: redact(plan.stdin, secrets) } : {}),
       envNames: Object.keys(plan.env).sort(),
       timeoutMs: plan.timeoutMs,
     },
@@ -191,8 +207,8 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   }
   const secrets = [credential];
   // Prompts, paths and model selectors must not smuggle credentials into persisted launch metadata.
-  if (plan.argv.some((arg) => arg.includes(credential))) {
-    throw new Error('Credential found in argv');
+  if (plan.argv.some((arg) => arg.includes(credential)) || plan.stdin?.includes(credential)) {
+    throw new Error('Credential found in launch input');
   }
   await reserveRun(options.state, options.host, options.limits[options.host].cap);
   const dir = join(options.consumer.runDir, `turn-${String(options.turn ?? 0)}`);
@@ -201,7 +217,12 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   let hostVersion = 'unavailable';
   let resultWritten = false;
   try {
-    const version = await executeProcess(plan.binary, ['--version'], { ...plan, timeoutMs: 10000 });
+    // A version probe never consumes the conversation's stdin message or reserves another slot.
+    const version = await executeProcess(plan.binary, ['--version'], {
+      cwd: plan.cwd,
+      env: plan.env,
+      timeoutMs: 10000,
+    });
     if (version.exitCode !== 0 || version.timedOut) {
       throw new Error('Host version probe failed');
     }
@@ -236,6 +257,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     };
     let recorderFailure: string | undefined = 'Recorder log missing or empty for this invocation';
     let mcpFailure: string | undefined;
+    let compactionReason: string | undefined;
     try {
       const hookText = await observerText(hookFile);
       const evidence = await hookEvidence(
@@ -245,6 +267,9 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         rows,
       );
       recorderFailure = evidence.failureReason;
+      if (options.compaction) {
+        compactionReason = compactionFailure(evidence.hooks, rows, options.compaction);
+      }
       metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {
       parseError = true;
@@ -263,6 +288,26 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       }
     }
     const reasons: string[] = [];
+    if (options.requireDynamicActivation) {
+      const tokens = (await observerText(join(options.consumer.runDir, 'nonce.log')))
+        .trim()
+        .split('\n');
+      const token = tokens[0];
+      if (
+        !skillLoaded(rows, 'claude', 'dynamic-token') ||
+        tokens.length !== 1 ||
+        !token ||
+        !/^CANARY_DYNAMIC_[a-f0-9]{32}$/.test(token) ||
+        !canaryPresent(rows, token)
+      ) {
+        reasons.push(
+          'Dynamic-context activation requires a successful skill load, one nonce receipt and its initial answer',
+        );
+      }
+    }
+    if (compactionReason) {
+      reasons.push(compactionReason);
+    }
     if (metadata.failureReason) {
       reasons.push(metadata.failureReason);
     } else if (metadata.failed) {
