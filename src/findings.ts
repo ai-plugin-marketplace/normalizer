@@ -8,7 +8,9 @@
  * package and is reported by its consumers with their own codes.
  *
  * Some findings concern the authored source itself rather than one host's view of it, such as a
- * skill's audience declaration that states an unrecognised value. These use their own codes.
+ * skill's audience declaration that states an unrecognised value. Others report how an authored
+ * feature was carried to one host, such as a skill left out of a host that cannot enforce its
+ * audience. These use their own codes.
  */
 
 /**
@@ -28,6 +30,17 @@
  *   intended audience is unknown; an `audience-fallback` stated for an audience other than `agent` is
  *   `soft`, since it is ignored. Treating the second case as an ignored key is provisional: the
  *   unified model leaves open whether it is an error, a warning or silently ignored.
+ * - `skill-audience-omitted` — a skill is left out of one host's output because that host cannot
+ *   enforce the skill's declared audience. Always `soft`: leaving a skill out is the safe direction,
+ *   and the finding lets the author confirm the plugin still works there without it.
+ * - `skill-audience-widened` — an agent-only skill is kept on one host under the `agent-only-`
+ *   prefix because its author chose that fallback. Always `soft`: users can still invoke the skill
+ *   there.
+ * - `skill-audience-reduced` — a host's own audience control is emitted, but the capability grid
+ *   records that it honours the declared audience only in part on that host. Always `soft`.
+ * - `skill-audience-prefix-invalid` — the `agent-only-` prefix fallback cannot be built for one
+ *   host: the prefixed name is not a valid skill name, is longer than 64 characters, or is already
+ *   the name of another skill in that host's output. Always `hard`: the build fails for that host.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -39,7 +52,11 @@ export type FindingCode =
   | 'name-consistency'
   | 'metadata-dir-isolation'
   | 'open-plugins-conformance'
-  | 'skill-audience-invalid';
+  | 'skill-audience-invalid'
+  | 'skill-audience-omitted'
+  | 'skill-audience-widened'
+  | 'skill-audience-reduced'
+  | 'skill-audience-prefix-invalid';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author

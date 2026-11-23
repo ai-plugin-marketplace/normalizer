@@ -104,7 +104,32 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-prefix-invalid';
+
+// @beta
+export type HostFileChange = {
+    readonly kind: 'write';
+    readonly path: string;
+    readonly content: string;
+} | {
+    readonly kind: 'remove';
+    readonly path: string;
+} | {
+    readonly kind: 'move';
+    readonly from: string;
+    readonly to: string;
+};
+
+// @beta
+export interface HostProjection {
+    readonly changes: readonly HostFileChange[];
+    readonly findings: readonly Finding[];
+    readonly outcomes: readonly FeatureOutcome[];
+    readonly target: HostTarget;
+}
+
+// @beta
+export type HostTarget = 'claude' | 'codex' | 'cursor' | 'gemini' | 'kiro' | 'open-plugins' | 'vercel';
 
 // @public
 export type Implementation = 'native' | 'projection' | 'unavailable';
@@ -123,6 +148,22 @@ export const PAYLOAD_ADAPTER_FILENAME = "payload-adapter";
 
 // @public
 export const PAYLOAD_ADAPTER_SOURCE: string;
+
+// @beta
+export interface PluginProjection {
+    readonly findings: readonly Finding[];
+    readonly hosts: readonly HostProjection[];
+}
+
+// @beta
+export interface PluginProjectionInput {
+    readonly plugin?: string;
+    readonly pluginDir: string;
+    readonly targets: readonly HostTarget[];
+}
+
+// @beta
+export function projectPluginForHosts(input: PluginProjectionInput): PluginProjection;
 
 // @public
 export function scaffoldClaudeFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];

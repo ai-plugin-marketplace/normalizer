@@ -44,6 +44,25 @@ const cursorHooksJson = convertClaudeHooksYamlToCursorJson(hooksYamlSource);
 const findings: Finding[] = validateClaudePlugin('/path/to/plugin');
 ```
 
+To carry a plugin's skill audience declarations (`audience` and `audience-fallback` in `SKILL.md`
+frontmatter) to each host it targets, call `projectPluginForHosts`. It writes nothing: it returns the
+file changes that produce each host's form, one outcome per skill and host, and the findings.
+
+```ts
+import { projectPluginForHosts } from '@ai-plugin-marketplace/normalizer';
+
+const { hosts, findings } = projectPluginForHosts({
+  pluginDir: '/path/to/plugin',
+  targets: ['claude', 'codex'],
+});
+
+for (const host of hosts) {
+  // host.changes: ordered `write`, `remove` and `move` changes, relative to the plugin's root.
+  // host.outcomes: how each skill's audience is delivered on this host.
+  // host.findings: a `hard` finding fails the build for this host; `soft` findings are warnings.
+}
+```
+
 The full public surface is recorded in [`api-report/normalizer.api.md`](api-report/normalizer.api.md).
 
 ## Specifications
