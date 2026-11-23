@@ -17,9 +17,8 @@
  * Stable codes for the classes of problem a finding can report, about a plugin's content on one host
  * or about the authored source.
  *
- * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file, a skill's
- *   `agents/openai.yaml`) does not satisfy that host's schema, or a file a build has to read or
- *   rewrite (a `SKILL.md`, a skill directory) cannot be read as what it must be. Ignored manifest fields and isolated component failures use soft
+ * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
+ *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
  *   severity when the host can continue loading the rest of the plugin.
  * - `name-consistency` — two places a host reads the plugin's name from disagree.
  * - `metadata-dir-isolation` — reserved legacy code for metadata-directory isolation. Agent Plugins 1.0.0
@@ -44,12 +43,21 @@
  *   yet, where nothing can enforce an audience. Always `soft`.
  * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
  *   `user-invocable`) restricts a skill differently from its declared audience. Authored host keys
- *   are passed through unchanged, so hosts would disagree about who may invoke the skill. Always
- *   `soft`; it concerns the source.
+ *   are passed through unchanged. Reported on the targeted host where it has an effect: where the
+ *   key and the declaration together leave nobody able to invoke the skill, or where a restriction
+ *   another targeted host applies is absent. Always `soft`.
  * - `skill-name-duplicate` — two or more skills of one plugin state the same name. Always `hard`:
  *   hosts load one of them, and reports about them could not be told apart.
  * - `skill-location-unsupported` — a `SKILL.md` outside `skills/<name>/` states an audience. Only
- *   that layout is projected, so the audience would be neither enforced nor removed. Always `hard`.
+ *   that layout is projected, so the audience would be neither enforced nor removed. `hard` where
+ *   a host loads the file as a skill (the plugin's root, deeper under `skills/`, a directory a host
+ *   manifest's `skills` field names); `soft` elsewhere, where no host could relax the restriction.
+ * - `source-unreadable` — a file or directory of the authored source cannot be read or rewritten
+ *   safely by a build: it is unreadable, is a link out of the plugin or a dangling link, is not a
+ *   regular file where one is required, cannot be rewritten without losing meaning, or is one of
+ *   two skill entries that are the same directory. It says nothing about whether a host would
+ *   accept the content. `hard` when a skill is affected; `soft` for a directory that could only
+ *   not be searched.
  * - `skill-audience-prefix-invalid` — the `agent-only-` prefix fallback cannot be built for one
  *   host: the prefixed name is not a valid skill name, is longer than 64 characters, or is already
  *   the name of something else under that host's `skills/`. Always `hard`: the build fails for that host.
@@ -72,6 +80,7 @@ export type FindingCode =
   | 'skill-audience-conflict'
   | 'skill-name-duplicate'
   | 'skill-location-unsupported'
+  | 'source-unreadable'
   | 'skill-audience-prefix-invalid';
 
 /**

@@ -24,7 +24,7 @@ import { loadCapabilityGrid } from './capability-grid/lookup.js';
 import type { Finding } from './findings.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
-import { projectAudienceForHost } from './skills/audience-transform.js';
+import { AUTHORED_RESTRICTIONS_HOST, projectAudienceForHost } from './skills/audience-transform.js';
 import type { AudienceHost } from './skills/audience-transform.js';
 import { readSourceSkills } from './skills/source-skills.js';
 
@@ -138,10 +138,12 @@ export interface PluginProjection {
  * findings. Nothing is written.
  *
  * **Layout.** A skill is `skills/<name>/SKILL.md` under `pluginDir`; `<name>` may be a link that
- * resolves inside the plugin. A `SKILL.md` anywhere else (nested deeper, at the plugin's root, or
- * in a directory a host manifest names) is not projected, and is a `hard` finding when it states an
- * audience. A skill that cannot be read safely (unreadable or malformed frontmatter, a link out of
- * the plugin) is a `hard` finding and is left untouched.
+ * resolves inside the plugin. A `SKILL.md` anywhere else is not projected. When such a file states
+ * an audience, that is a `hard` finding where a host loads it as a skill (at the plugin's root,
+ * nested deeper under `skills/`, or in a directory a host manifest's `skills` field names) and a
+ * warning elsewhere. A skill that cannot be read safely (unreadable or malformed frontmatter, a
+ * link out of the plugin, two entries that are one directory) is a `hard` finding and is left
+ * untouched.
  *
  * **Skill audience** (unified model, section 5.1):
  *
@@ -159,8 +161,10 @@ export interface PluginProjection {
  * **Limitations.**
  *
  * - Only the declared audience is projected. Host keys an author writes by hand, such as
- *   `disable-model-invocation` or `user-invocable`, are passed through to every target unchanged;
- *   one that disagrees with the declared audience is reported as a warning.
+ *   `disable-model-invocation` or `user-invocable`, are passed through to every target unchanged.
+ *   One that disagrees with the declared audience is a warning on the targeted host where that
+ *   matters: on Claude Code when the two together leave nobody able to invoke the skill, and on
+ *   another target when Claude Code is targeted too and restricts a skill that target does not.
  * - A skill that is renamed or left out on a host may still be referred to there: by name in other
  *   skills' text or its own, and in relative paths such as `../review/scripts/check.sh`. Those
  *   references are not rewritten or reported.
@@ -190,9 +194,21 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
   const grid = loadCapabilityGrid();
   const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
 
+  const restrictingHostTargeted = targets.some((target) => {
+    const audienceHost = AUDIENCE_HOSTS[target];
+    return audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
+  });
+
   const hosts = targets.map((target): HostProjection => {
     const audienceHost = AUDIENCE_HOSTS[target];
-    const audience = projectAudienceForHost(grid, audienceHost, skills, entries, plugin);
+    const audience = projectAudienceForHost(
+      grid,
+      audienceHost,
+      skills,
+      entries,
+      plugin,
+      restrictingHostTargeted,
+    );
     return {
       target,
       ...(audienceHost.kind === 'grid' ? { host: audienceHost.id } : {}),

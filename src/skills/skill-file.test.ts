@@ -67,6 +67,15 @@ describe('parseSkillFile', () => {
     expect(!result.ok && result.problem).toContain(problem);
   });
 
+  it.each(['\n---\n\ntext\n', '---\n\nA thematic break opens this file.\n', '\n\n---\n'])(
+    'reads a thematic break at the top of a file without frontmatter as body (%j)',
+    (content) => {
+      const file = parsed(content);
+      expect(file.frontmatter).toBeUndefined();
+      expect(renderSkillFile(file)).toBe(content);
+    },
+  );
+
   it('reports malformed YAML instead of a partial reading', () => {
     const result = parseSkillFile('---\nname: [unclosed\n---\nBody.\n');
     expect(result).toMatchObject({ ok: false });

@@ -46,7 +46,7 @@ import type { HostFileChange } from '../host-file-change.js';
 import type { FeatureOutcome } from '../outcome-report.js';
 import type { FidelityOutcome } from '../outcome.js';
 import type { SkillAudienceDeclaration, SkillAudienceFallback } from './audience.js';
-import { removeFrontmatterKey, renderSkillFile } from './skill-file.js';
+import { frontmatterValues, removeFrontmatterKey, renderSkillFile } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
 /** The feature identifier under which audience outcomes are reported. */
@@ -323,6 +323,21 @@ interface SkillPlan {
   outcome?: FeatureOutcome;
 }
 
+/**
+ * A path segment as a case-insensitive, normalisation-insensitive file system sees it. The default
+ * file systems on macOS and Windows treat names that differ only in letter case as one entry, and
+ * APFS also ignores differences in Unicode normalisation, so two names are compared through this
+ * fold wherever one must not land on the other.
+ */
+function foldPath(segment: string): string {
+  return segment.normalize('NFC').toLowerCase();
+}
+
+/** Whether two path segments name the same entry on some supported file system. */
+function samePath(left: string, right: string): boolean {
+  return foldPath(left) === foldPath(right);
+}
+
 function baseName(dir: string): string {
   return dir.slice(dir.lastIndexOf('/') + 1);
 }
@@ -391,8 +406,18 @@ function codexPolicyFileContent(
 }
 
 /**
+ * The host whose own frontmatter keys {@link AUTHORED_RESTRICTIONS} lists. A hand-written key takes
+ * effect there and, being passed through unchanged, nowhere else.
+ */
+export const AUTHORED_RESTRICTIONS_HOST: HostId = 'claude-code';
+
+/**
  * The Claude Code frontmatter keys an author may have written by hand, and the audience each one
  * restricts a skill to when it holds the given value.
+ *
+ * Only YAML booleans are compared. Claude Code's documentation gives these keys as booleans and
+ * does not say whether it accepts the strings `"true"` and `"false"`, so a quoted value is not
+ * treated as a restriction here.
  */
 const AUTHORED_RESTRICTIONS = [
   { key: 'disable-model-invocation', value: true, restrictsTo: 'user' },
@@ -400,45 +425,63 @@ const AUTHORED_RESTRICTIONS = [
 ] as const;
 
 /**
- * Reports authored Claude Code invocation keys that disagree with the skill's declared audience.
+ * Reports, for one targeted host, hand-written Claude Code invocation keys that disagree with the
+ * skill's declared audience.
  *
- * Host keys an author writes by hand are passed through to every host unchanged; only the declared
- * audience is projected. Where a hand-written key restricts the skill differently from the
- * declaration, the hosts end up disagreeing and the outcome report, which describes the declared
- * audience, would overstate what was delivered. The cases are:
+ * Host keys an author writes by hand are passed through unchanged; only the declared audience is
+ * projected. Where a hand-written key restricts the skill differently from the declaration, the
+ * outcome report, which describes the declared audience, would overstate what a host delivers.
+ * Reports are scoped to targeted hosts (spec section 4.1), so each case belongs to the host where
+ * it has an effect:
  *
- * - a key that restricts the skill to the other audience than the declared one: on Claude Code
- *   both keys are then set, and nobody can invoke the skill;
- * - a restricting key on a skill whose audience is `both`, stated or by default: Claude Code
- *   restricts the skill, and no other host does.
+ * - On Claude Code: a key that restricts the skill to the other audience than the declared one.
+ *   Both keys are then set there, and nobody can invoke the skill.
+ * - On any other host, and only when Claude Code is targeted too: a restricting key on a skill
+ *   whose audience is `both`, stated or by default. Claude Code restricts the skill and this host
+ *   does not, so a restriction the author wrote is not carried here (spec section 3). A plugin
+ *   built for Claude Code alone uses the key as documented and gets no finding.
  *
- * Findings are `soft` and concern the source, not one host. A skill whose declaration cannot be
- * used is reported by the declaration's reader instead.
+ * Findings are `soft`. A skill whose declaration cannot be used is reported by the declaration's
+ * reader instead.
  */
-export function authoredRestrictionConflicts(
+// TODO: the grid records `disable-model-invocation` on Codex as relocated to `agents/openai.yaml`.
+// Once non-floor frontmatter is handled per host (unified model section 5.3), Codex should honour
+// the hand-written key instead of being warned about here.
+function authoredRestrictionFindings(
   skill: SourceSkill,
-  values: Readonly<Record<string, unknown>>,
+  audienceHost: AudienceHost,
+  restrictingHostTargeted: boolean,
   plugin: string,
 ): Finding[] {
   const { declaration } = skill;
   if (declaration === undefined) return [];
+  const values = frontmatterValues(skill.file);
+  const restrictingLabel = HOST_LABELS[AUTHORED_RESTRICTIONS_HOST];
+  const onRestrictingHost =
+    audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
+  const label = audienceHost.kind === 'grid' ? HOST_LABELS[audienceHost.id] : audienceHost.label;
+
   const findings: Finding[] = [];
   for (const { key, value, restrictsTo } of AUTHORED_RESTRICTIONS) {
     if (values[key] !== value || declaration.audience === restrictsTo) continue;
     const stated = `${key}: ${String(value)}`;
-    findings.push({
-      severity: 'soft',
-      code: 'skill-audience-conflict',
-      plugin,
-      message:
-        declaration.audience === 'both'
-          ? `skill "${skill.name}": ${stated} restricts the skill to the ${restrictsTo} on Claude Code only; its declared audience is both, so other hosts do not restrict it`
-          : `skill "${skill.name}": ${stated} restricts the skill to the ${restrictsTo}, but its declared audience is ${declaration.audience}; on Claude Code neither the user nor the agent can then invoke it`,
-      hint:
-        declaration.audience === 'both'
-          ? `replace ${stated} with audience: ${restrictsTo} to restrict the skill on every host that can`
-          : `remove ${stated}, or change audience to match it`,
-    });
+    if (onRestrictingHost && declaration.audience !== 'both') {
+      findings.push({
+        severity: 'soft',
+        code: 'skill-audience-conflict',
+        plugin,
+        message: `skill "${skill.name}" on ${label}: ${stated} restricts the skill to the ${restrictsTo}, but its declared audience is ${declaration.audience}; neither the user nor the agent can then invoke it there`,
+        hint: `remove ${stated}, or change audience to match it`,
+      });
+    } else if (!onRestrictingHost && restrictingHostTargeted && declaration.audience === 'both') {
+      findings.push({
+        severity: 'soft',
+        code: 'skill-audience-conflict',
+        plugin,
+        message: `skill "${skill.name}" on ${label}: ${stated} restricts the skill to the ${restrictsTo} on ${restrictingLabel}, but not on ${label}, where it is emitted for both the user and the agent`,
+        hint: `replace ${stated} with audience: ${restrictsTo} to restrict the skill on every host that can`,
+      });
+    }
   }
   return findings;
 }
@@ -499,6 +542,10 @@ function projectOntoUncoveredHost(
  * A `hard` finding means the build fails for this host (spec section 5.1); the skill it concerns
  * is then reported as left out.
  *
+ * `restrictingHostTargeted` says whether Claude Code is among the plugin's targets, which decides
+ * whether a hand-written Claude Code key is worth a warning on another host; see
+ * {@link authoredRestrictionFindings}.
+ *
  * Changes are ordered so that they can be applied one after another: removals, then moves (a
  * directory is moved away before another is moved onto its path), then writes.
  */
@@ -508,7 +555,11 @@ export function projectAudienceForHost(
   skills: readonly SourceSkill[],
   skillsEntries: readonly string[],
   plugin: string,
+  restrictingHostTargeted: boolean,
 ): HostAudienceResult {
+  const conflicts = skills.flatMap((skill) =>
+    authoredRestrictionFindings(skill, audienceHost, restrictingHostTargeted, plugin),
+  );
   if (audienceHost.kind === 'uncovered') {
     const projected = skills.map((skill) =>
       projectOntoUncoveredHost(skill, audienceHost.label, plugin),
@@ -516,7 +567,7 @@ export function projectAudienceForHost(
     return {
       changes: projected.flatMap((item) => item.changes),
       outcomes: [],
-      findings: projected.flatMap((item) => item.findings),
+      findings: [...projected.flatMap((item) => item.findings), ...conflicts],
     };
   }
 
@@ -631,7 +682,8 @@ export function projectAudienceForHost(
           skill,
           makeFinding(
             'hard',
-            'schema-invalid',
+            // Content the host's format rejects, as opposed to a file that cannot be used at all.
+            source.kind === 'unusable' ? 'source-unreadable' : 'schema-invalid',
             skill,
             `${skill.dir}/${CODEX_POLICY_FILE} ${policy.problem}, so implicit invocation cannot be turned off in it`,
             `fix ${skill.dir}/${CODEX_POLICY_FILE}, or remove it to have one generated`,
@@ -652,7 +704,7 @@ export function projectAudienceForHost(
   return {
     changes: orderedChanges(plans),
     outcomes,
-    findings: outcomes.flatMap((outcome) => outcome.findings),
+    findings: [...outcomes.flatMap((outcome) => outcome.findings), ...conflicts],
   };
 }
 
@@ -663,7 +715,8 @@ export function projectAudienceForHost(
  * - fit in 64 characters;
  * - not be the name of another skill in the same host's output;
  * - not be the name of anything that stays under `skills/` on that host, since the skill's
- *   directory takes the prefixed name too. An entry stays unless it is a skill this host leaves
+ *   directory takes the prefixed name too. Names are compared as a case-insensitive file system
+ *   compares them, so that the rename can be applied on any of them. An entry stays unless it is a skill this host leaves
  *   out or itself moves under the prefix; a directory without a readable skill, a file and a skill
  *   emitted in place all stay;
  * - not be one of a set of renames that land on each other's directories in a cycle, which no
@@ -688,7 +741,7 @@ function checkPrefixedNames(
   const renameHint = `rename one of the two, or ${leaveOutHint}`;
 
   const planByDirName = new Map(plans.map((plan) => [baseName(plan.skill.dir), plan]));
-  /** Entries under `skills/` that this host removes or moves away before anything lands there. */
+  /** An entry under `skills/` that this host removes or moves away before anything lands there. */
   const vacated = (entry: string): boolean => {
     const owner = planByDirName.get(entry);
     return owner !== undefined && (!owner.emitted || owner.prefixed);
@@ -696,6 +749,7 @@ function checkPrefixedNames(
 
   for (const plan of prefixed) {
     const { outputName } = plan;
+    const ownDirName = baseName(plan.skill.dir);
     if (!SKILL_NAME_RE.test(outputName)) {
       fail(
         plan,
@@ -719,17 +773,22 @@ function checkPrefixedNames(
         );
       }
     }
-    const occupant = planByDirName.get(outputName);
-    if (
-      skillsEntries.includes(outputName) &&
-      !vacated(outputName) &&
-      // A skill emitted in place under its own matching name is already reported above.
-      occupant?.outputName !== outputName
-    ) {
+    if (ownDirName !== outputName && samePath(ownDirName, outputName)) {
+      fail(
+        plan,
+        `the prefixed name "${outputName}" differs from the skill's directory "${ownDirName}" only in letter case or Unicode form, so the directory cannot be renamed to it on every file system`,
+        `rename the directory to "${outputName}", or ${leaveOutHint}`,
+      );
+    }
+    for (const entry of skillsEntries) {
+      if (entry === ownDirName || !samePath(entry, outputName) || vacated(entry)) continue;
+      const occupant = planByDirName.get(entry);
+      // A skill emitted in place under that very name is already reported above.
+      if (occupant?.outputName === outputName) continue;
       fail(
         plan,
         occupant === undefined
-          ? `the prefixed name "${outputName}" conflicts with skills/${outputName}, which is already in the plugin`
+          ? `the prefixed name "${outputName}" conflicts with skills/${entry}, which is already in the plugin`
           : `the prefixed name "${outputName}" conflicts with skill "${occupant.skill.name}" (${occupant.skill.dir}), whose directory has that name on ${label}`,
         renameHint,
       );
@@ -743,16 +802,16 @@ function checkPrefixedNames(
     (plan) => !failures.has(plan) && baseName(plan.skill.dir) !== plan.outputName,
   );
   for (;;) {
-    const blockedPaths = new Set(pending.map((plan) => baseName(plan.skill.dir)));
-    const free = pending.filter((plan) => !blockedPaths.has(plan.outputName));
+    const blockedPaths = new Set(pending.map((plan) => foldPath(baseName(plan.skill.dir))));
+    const free = pending.filter((plan) => !blockedPaths.has(foldPath(plan.outputName)));
     if (free.length === 0) break;
     pending = pending.filter((plan) => !free.includes(plan));
   }
   for (const plan of pending) {
-    const occupant = planByDirName.get(plan.outputName);
+    const occupant = pending.find((other) => samePath(baseName(other.skill.dir), plan.outputName));
     fail(
       plan,
-      `the prefixed name "${plan.outputName}" conflicts with skill "${occupant?.skill.name ?? plan.outputName}" (skills/${plan.outputName}), and the two renames cannot both be applied`,
+      `the prefixed name "${plan.outputName}" conflicts with skill "${occupant?.skill.name ?? plan.outputName}" (${occupant?.skill.dir ?? `skills/${plan.outputName}`}), and the two renames cannot both be applied`,
       renameHint,
     );
   }
@@ -805,9 +864,9 @@ function orderedChanges(plans: readonly SkillPlan[]): HostFileChange[] {
 
   const moves: HostFileChange[] = [];
   while (pendingMoves.length > 0) {
-    const sources = new Set(pendingMoves.map((move) => move.from));
+    const sources = new Set(pendingMoves.map((move) => foldPath(move.from)));
     // The name checks leave no cycle, so some move always has a free destination.
-    const ready = pendingMoves.filter((move) => !sources.has(move.to));
+    const ready = pendingMoves.filter((move) => !sources.has(foldPath(move.to)));
     if (ready.length === 0) {
       throw new Error('skill renames form a cycle that the name checks should have rejected');
     }

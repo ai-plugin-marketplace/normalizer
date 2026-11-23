@@ -29,8 +29,14 @@ const BOM = '﻿';
  */
 const FRONTMATTER_RE = /^---[ \t]*(\r?\n)(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
-/** A first non-blank line that opens a fence, wherever it sits and whether or not it is closed. */
-const OPENING_FENCE_RE = /^\s*---[ \t]*(?:\r?\n|$)/;
+/**
+ * An opening fence that hosts will not read as one: `---` after blank lines, or `---` with no
+ * closing line, in either case followed by a line that looks like a YAML key. The key is what tells
+ * intended frontmatter from a Markdown thematic break at the top of a file that has none. The
+ * first group holds the blank lines before the fence.
+ */
+const UNREADABLE_FENCE_RE =
+  /^((?:[ \t]*\r?\n)*)---[ \t]*\r?\n[ \t]*["']?[A-Za-z_][\w-]*["']?[ \t]*:/;
 
 /** A line break as the file writes it. */
 type LineEnding = '\n' | '\r\n';
@@ -74,12 +80,14 @@ export function parseSkillFile(content: string): SkillFileParseResult {
   const text = bom ? content.slice(BOM.length) : content;
   const match = FRONTMATTER_RE.exec(text);
   if (match === null) {
-    if (OPENING_FENCE_RE.test(text)) {
+    const unreadable = UNREADABLE_FENCE_RE.exec(text);
+    if (unreadable !== null) {
       return {
         ok: false,
-        problem: text.startsWith('---')
-          ? 'the frontmatter opened by the first `---` line has no closing `---` line'
-          : 'the opening `---` of the frontmatter is not on the first line',
+        problem:
+          unreadable[1] === ''
+            ? 'the frontmatter opened by the first `---` line has no closing `---` line'
+            : 'the opening `---` of the frontmatter is not on the first line',
       };
     }
     return { ok: true, file: { frontmatter: undefined, body: content, bom: false, eol: '\n' } };

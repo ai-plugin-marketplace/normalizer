@@ -30,7 +30,6 @@ import { describe, expect, it } from 'vitest';
 import { frontmatterHandling, loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import {
-  authoredRestrictionConflicts,
   decideAudience,
   projectAudienceForHost,
   resolveAgentOnlyFallback,
@@ -72,6 +71,7 @@ function projectAudience(
   skills: readonly SourceSkill[],
   plugin: string,
   otherEntries: readonly string[] = [],
+  claudeCodeTargeted = true,
 ) {
   return projectAudienceForHost(
     grid,
@@ -79,6 +79,7 @@ function projectAudience(
     skills,
     [...skills.map((item) => item.dir.slice('skills/'.length)), ...otherEntries],
     plugin,
+    claudeCodeTargeted,
   );
 }
 
@@ -804,7 +805,7 @@ describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () =>
     };
     const result = projectAudience(GRID, 'codex', [blocked], PLUGIN);
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
-    expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'source-unreadable' });
     expect(result.findings[0]?.message).toContain(
       'skills/deploy/agents/openai.yaml is not a regular file',
     );
@@ -910,28 +911,57 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
   });
 });
 
-describe('authoredRestrictionConflicts: hand-written Claude Code keys beside a declaration', () => {
-  function conflicts(extra: string) {
-    const authored = named('deploy', extra);
-    return authoredRestrictionConflicts(authored, frontmatterValues(authored.file), PLUGIN);
+describe('hand-written Claude Code keys beside a declaration (§3, §4.1)', () => {
+  const HOSTS = ['claude-code', 'codex', undefined] as const;
+
+  /** The conflict findings per host, as [host label in the message, finding] pairs. */
+  function conflicts(extra: string, claudeCodeTargeted = true) {
+    return HOSTS.map((host) =>
+      projectAudience(
+        GRID,
+        host,
+        [named('deploy', extra)],
+        PLUGIN,
+        [],
+        claudeCodeTargeted,
+      ).findings.filter((f) => f.code === 'skill-audience-conflict'),
+    );
   }
 
   it.each([
     ['audience: user\nuser-invocable: false\n', 'user-invocable: false'],
     ['audience: agent\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
-    ['audience: both\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
+  ])('%j leaves nobody able to invoke the skill: a Claude Code finding only', (extra, key) => {
+    const [claude, codex, cursor] = conflicts(extra);
+    expect(claude).toHaveLength(1);
+    expect(claude?.[0]).toMatchObject({ severity: 'soft', plugin: 'ops' });
+    expect(claude?.[0]?.message).toContain('"deploy"');
+    expect(claude?.[0]?.message).toContain('Claude Code');
+    expect(claude?.[0]?.message).toContain(key);
+    expect(codex).toEqual([]);
+    expect(cursor).toEqual([]);
+  });
+
+  it.each([
     ['disable-model-invocation: true\n', 'disable-model-invocation: true'],
+    ['audience: both\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
     ['user-invocable: false\n', 'user-invocable: false'],
-  ])('reports %j', (extra, key) => {
-    const findings = conflicts(extra);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({
-      severity: 'soft',
-      code: 'skill-audience-conflict',
-      plugin: 'ops',
-    });
-    expect(findings[0]?.message).toContain('"deploy"');
-    expect(findings[0]?.message).toContain(key);
+  ])('%j restricts on Claude Code only: a finding on each other host, naming it', (extra, key) => {
+    const [claude, codex, cursor] = conflicts(extra);
+    expect(claude).toEqual([]);
+    for (const [findings, label] of [
+      [codex, 'Codex'],
+      [cursor, 'Cursor'],
+    ] as const) {
+      expect(findings).toHaveLength(1);
+      expect(findings?.[0]).toMatchObject({ severity: 'soft', plugin: 'ops' });
+      expect(findings?.[0]?.message).toContain(`"deploy" on ${label}`);
+      expect(findings?.[0]?.message).toContain(key);
+    }
+  });
+
+  it('reports nothing on other hosts when Claude Code is not targeted', () => {
+    expect(conflicts('disable-model-invocation: true\n', false)).toEqual([[], [], []]);
   });
 
   it.each([
@@ -939,8 +969,63 @@ describe('authoredRestrictionConflicts: hand-written Claude Code keys beside a d
     'audience: agent\nuser-invocable: false\n',
     'audience: user\ndisable-model-invocation: false\n',
     'user-invocable: true\n',
+    // Only YAML booleans are compared; whether Claude Code accepts a string is not documented.
+    'disable-model-invocation: "true"\n',
     '',
   ])('accepts %j: the key agrees with the declaration or restricts nothing', (extra) => {
-    expect(conflicts(extra)).toEqual([]);
+    expect(conflicts(extra)).toEqual([[], [], []]);
+  });
+});
+
+describe('a rename is checked as a case-insensitive file system sees names', () => {
+  const WIDEN = 'audience: agent\naudience-fallback: widen\n';
+
+  it.each(['Agent-Only-A', 'AGENT-ONLY-A', 'agent-only-A'])(
+    'may not land on skills/%s, which differs from the prefixed name only in case',
+    (entry) => {
+      const result = projectAudience(GRID, 'codex', [named('a', WIDEN)], PLUGIN, [entry]);
+      const hard = result.findings.filter((f) => f.severity === 'hard');
+      expect(hard).toHaveLength(1);
+      expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
+      expect(hard[0]?.message).toContain(`skills/${entry}`);
+      expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/a' }]);
+    },
+  );
+
+  it('may not land on an entry that differs only in Unicode normalisation', () => {
+    const composed = named('caf\u00e9', WIDEN);
+    const result = projectAudience(GRID, 'codex', [composed], PLUGIN, ['agent-only-cafe\u0301']);
+    expect(result.findings.filter((f) => f.severity === 'hard').length).toBeGreaterThan(0);
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/caf\u00e9' }]);
+  });
+
+  it('orders a chain of moves whose directories differ in case', () => {
+    const upper = skill(
+      'Agent-Only-A',
+      `---\nname: agent-only-a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
+    );
+    const { changes, findings } = projectAudience(
+      GRID,
+      'codex',
+      [upper, named('a', WIDEN)],
+      PLUGIN,
+    );
+    expect(findings.filter((f) => f.severity === 'hard')).toEqual([]);
+    expect(changes.filter((change) => change.kind === 'move')).toEqual([
+      { kind: 'move', from: 'skills/Agent-Only-A', to: 'skills/agent-only-agent-only-a' },
+      { kind: 'move', from: 'skills/a', to: 'skills/agent-only-a' },
+    ]);
+  });
+
+  it('does not rename a directory to a name that differs from it only in case', () => {
+    const upper = skill(
+      'Agent-Only-A',
+      `---\nname: a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
+    );
+    const result = projectAudience(GRID, 'codex', [upper], PLUGIN);
+    const hard = result.findings.filter((f) => f.severity === 'hard');
+    expect(hard).toHaveLength(1);
+    expect(hard[0]?.message).toContain('only in letter case');
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/Agent-Only-A' }]);
   });
 });
