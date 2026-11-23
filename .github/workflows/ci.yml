@@ -77,3 +77,25 @@ jobs:
       - run: pnpm run build
 
       - run: pnpm pack
+
+      # The capability grid's data ships inside the compiled code. Install the packed tarball
+      # into an empty project and load the grid from there, so a packaging change that drops
+      # the data fails here rather than for the first consumer.
+      - name: Load the capability grid from the packed tarball
+        run: |
+          tarball="$(ls "$GITHUB_WORKSPACE"/*.tgz)"
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          cd "$consumer"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$tarball"
+          lookup="$(node -p "require('path').join(require('path').dirname(require.resolve('@ai-plugin-marketplace/normalizer/package.json')), 'dist/capability-grid/lookup.js')")"
+          node --input-type=module -e "
+            const { loadCapabilityGrid } = await import('file://$lookup');
+            const hosts = Object.keys(loadCapabilityGrid().hosts).sort();
+            const expected = ['claude-ai-chat', 'claude-ai-cowork', 'claude-code', 'codex'];
+            if (JSON.stringify(hosts) !== JSON.stringify(expected)) {
+              throw new Error('capability grid hosts: ' + hosts.join(', '));
+            }
+            console.log('capability grid loads ' + hosts.length + ' hosts from the tarball');
+          "
