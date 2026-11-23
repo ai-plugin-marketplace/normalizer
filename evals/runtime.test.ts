@@ -3,7 +3,7 @@
  * @see https://code.claude.com/docs/en/skills.md#inject-dynamic-context
  * @see https://code.claude.com/docs/en/hooks.md */
 import { spawnSync } from 'node:child_process';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { isRow, parseJsonl } from './assertions.js';
@@ -104,6 +104,22 @@ it('returns a unique token and records each activation without invoking Node', a
   expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(
     results.map((result) => result.stdout).join(''),
   );
+});
+it('creates a private receipt even when the caller permits broader access', async () => {
+  const consumer = await buildConsumer(
+    'claude',
+    new URL('./fixtures/2/dynamic', import.meta.url).pathname,
+  );
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
+  const script = join(consumer.plugin, 'skills/dynamic-token/scripts/nonce.sh');
+  const result = spawnSync('/bin/sh', ['-c', 'umask 022; exec /bin/sh "$1"', 'sh', script], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', RUN: consumer.runDir },
+  });
+  const receipt = join(consumer.runDir, 'nonce.log');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe(await readFile(receipt, 'utf8'));
+  expect((await stat(receipt)).mode & 0o777).toBe(0o600);
 });
 it('refuses nonce generation without an evidence directory', () => {
   const script = new URL(
