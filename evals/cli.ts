@@ -14,6 +14,8 @@ import { run } from './runner.js';
 export interface ITrialResult {
   readonly root: string;
   readonly output: readonly string[];
+  /** Directory the host discovers the trial's skills from, inside or outside the project. */
+  readonly skills: string;
 }
 /**
  * Freeze manifest, selected prompt, arm and repetition before launch. Never auto-extend N or retry.
@@ -69,7 +71,12 @@ export async function trial(
   if (!dry && env['EVALS_LIVE'] !== '1') {
     throw new Error('Execution requires EVALS_LIVE=1');
   }
-  const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture));
+  const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture), {
+    ...(arm.installation ? { installation: arm.installation } : {}),
+    ...(arm.restoreAfterCompaction !== undefined
+      ? { restoreAfterCompaction: arm.restoreAfterCompaction }
+      : {}),
+  });
   try {
     const frozen = JSON.stringify(manifest);
     await writeFile(
@@ -90,6 +97,11 @@ export async function trial(
     let session: string | undefined;
     const steps = [{ prompt: prompt.text, resume: false }, ...(arm.steps ?? [])];
     const autoExperiment = manifest.id === 2 && arm.id === 'auto';
+    // Evaluation 13 compaction sessions (with or without post-compaction restoration) share one
+    // persisted session and the same activation, pressure and question boundaries.
+    const compactionSession =
+      manifest.id === 13 &&
+      (arm.steps ?? []).some((step) => step.modelAutoCompactTokenLimit !== undefined);
     for (const [turn, step] of steps.entries()) {
       if (step.resume && !dry && !session) {
         throw new Error(`Missing session id; inspect ${consumer.runDir}`);
@@ -108,11 +120,11 @@ export async function trial(
           limits,
           dry,
           turn,
-          persistent: manifest.id === 13 && arm.id === 'compaction',
+          persistent: compactionSession,
           ...('modelAutoCompactTokenLimit' in step && step.modelAutoCompactTokenLimit !== undefined
             ? { modelAutoCompactTokenLimit: step.modelAutoCompactTokenLimit }
             : {}),
-          ...(manifest.id === 13 && arm.id === 'compaction'
+          ...(compactionSession
             ? {
                 codexCompactionPhase:
                   turn < 2
@@ -147,7 +159,7 @@ export async function trial(
         session = result;
       }
     }
-    return { root: consumer.root, output };
+    return { root: consumer.root, output, skills: consumer.skills };
   } finally {
     // Scratch is needed only while the trial runs; transcripts, nonce receipts and results stay in run/.
     if (consumer.claudeTemp) {
@@ -171,6 +183,7 @@ if (isEntrypoint(import.meta.url, process.argv[1])) {
       for (const output of result.output) {
         process.stdout.write(`${output}\n`);
       }
+      process.stdout.write(`Skills: ${result.skills}\n`);
       process.stdout.write(`Evidence: ${join(result.root, 'run')}\n`);
     }
   } catch (error) {

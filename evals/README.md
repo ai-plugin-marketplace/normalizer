@@ -105,14 +105,35 @@ stdout, stderr and recorder payloads before persistence.
 
 ## Trial inventory
 
-| Evaluation | Host        | Arms                           | Trials                           |
-| ---------- | ----------- | ------------------------------ | -------------------------------- |
-| 1          | Codex       | control, treatment, explicit   | 10 + 10 + 3                      |
-| 2          | Claude Code | manual, auto                   | 3 + 3, each with three CLI turns |
-| 4          | Claude Code | table, native                  | 40 + 40                          |
-| 5B         | Claude Code | first, last                    | 10 + 10                          |
-| 11         | Codex       | failures                       | 5 tool types × 2                 |
-| 13         | Codex       | implicit, explicit, compaction | 15 + 5 + 5 four-turn sessions    |
+| Evaluation | Host        | Arms                                                            | Trials                            |
+| ---------- | ----------- | --------------------------------------------------------------- | --------------------------------- |
+| 1          | Codex       | control, treatment, explicit, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 3              |
+| 2          | Claude Code | manual, auto                                                    | 3 + 3, each with three CLI turns  |
+| 4          | Claude Code | table, native                                                   | 40 + 40                           |
+| 5B         | Claude Code | first, last                                                     | 10 + 10                           |
+| 11         | Codex       | failures                                                        | 5 tool types × 2                  |
+| 13         | Codex       | implicit, explicit, compaction, compaction-nohook               | 15 + 5 + 5 + 4 four-turn sessions |
+
+Evaluation 1's `plugin-treatment` and `plugin-explicit` arms install the treatment fixture as a
+Codex plugin instead of project skills, so workspace search cannot reach the skill. The builder
+reproduces the layout Codex's own install step leaves for a local plugin: the fixture's `skills/`
+and a generated `.codex-plugin/plugin.json` naming the plugin `eval-fixture` are placed at
+`$CODEX_HOME/plugins/cache/eval-local/eval-fixture/local/`, and `[plugins."eval-fixture@eval-local"]`
+is enabled in the isolated configuration. The project has no `.agents/` directory. The permission
+profile adds a read grant for that installed root only, so a selected skill can still be read.
+Codex names plugin skills `<plugin>:<skill>`, so the explicit arm uses
+`$eval-fixture:release-notes`; it shows the installed skill is live, which a zero-selection
+treatment result needs before it can be read as the policy working. A completed plain `cat` of the
+installed `SKILL.md` counts as a load. Dry runs print the discovered skills directory on a
+`Skills:` line. The source references are Codex 0.171.0's `core-plugins/src/store.rs`,
+`core-plugin-common/src/installed.rs`, `config/src/plugin_edit.rs` and `core-plugins/src/loader.rs`.
+
+Evaluation 13's `compaction-nohook` arm is a control for the compaction arm. It runs the same four
+turns, pressure input and compaction boundary checks, and its activations still project fresh
+tokens, but no compact-source `SessionStart` hook re-injects the stored token. A post-compaction
+reply that still carries T2 therefore came from the host's compaction summary (or from a fresh
+activation recorded in `projection.log`), not from the hook. Comparing it with the compaction arm
+separates those two explanations. The recorder still observes compact-source `SessionStart`.
 
 Every arm names its host. Codex evaluation 4 (40 trials) and evaluation 5B (20 trials) are
 explicitly pending, with no fixture paths or executable trials. Selecting a pending arm refuses

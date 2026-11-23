@@ -11,7 +11,7 @@ it('declares the fixed trial corpus and all four-turn sessions', async () => {
   const manifest = await loadManifest(new URL('./manifests/13.json', import.meta.url).pathname);
   expect(
     manifest.arms.map((arm) => (arm.status === 'ready' ? arm.n * arm.prompts.length : 0)),
-  ).toEqual([15, 5, 5]);
+  ).toEqual([15, 5, 5, 4]);
   const implicit = manifest.arms[0];
   if (implicit?.status !== 'ready') throw new Error('Missing implicit arm');
   expect(implicit.prompts.filter((prompt) => prompt.group === 'implicit')).toHaveLength(10);

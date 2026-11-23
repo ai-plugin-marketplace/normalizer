@@ -221,6 +221,28 @@ export function fileRead(rows: readonly Row[], host: Host, file: string): boolea
         catPaths(call.input['command']).includes(file),
   );
 }
+/**
+ * Codex installs plugins at `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/`, and a
+ * plugin's skills live under its `skills/` directory. Only an absolute path of exactly that shape
+ * identifies an installed plugin skill; relative or deeper paths are other files.
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core-plugins/src/store.rs
+ */
+function installedPluginSkill(path: string, skill: string): boolean {
+  if (!path.startsWith('/')) return false;
+  const tail = path.split('/').slice(-8);
+  const [plugins, cache, marketplace, plugin, version, skills, name, file] = tail;
+  return (
+    tail.length === 8 &&
+    plugins === 'plugins' &&
+    cache === 'cache' &&
+    [marketplace, plugin, version].every(
+      (segment) => segment !== undefined && segment !== '' && segment !== '.' && segment !== '..',
+    ) &&
+    skills === 'skills' &&
+    name === skill &&
+    file === 'SKILL.md'
+  );
+}
 /** Completed native Skill loads or successful exact SKILL.md reads establish selection independently of canaries. @internal */
 export function skillLoaded(rows: readonly Row[], host: Host, skill: string): boolean {
   return toolCalls(rows, host).some((call) => {
@@ -240,7 +262,8 @@ export function skillLoaded(rows: readonly Row[], host: Host, skill: string): bo
       catPaths(call.input['command']).some(
         (path) =>
           path.endsWith(`/.agents/skills/${skill}/SKILL.md`) ||
-          path === `.agents/skills/${skill}/SKILL.md`,
+          path === `.agents/skills/${skill}/SKILL.md` ||
+          installedPluginSkill(path, skill),
       )
     );
   });

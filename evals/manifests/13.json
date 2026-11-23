@@ -142,6 +142,43 @@
           "resume": true
         }
       ]
+    },
+    {
+      "id": "compaction-nohook",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "13/context",
+      "n": 4,
+      "prompts": [
+        {
+          "id": "activation",
+          "group": "compaction-nohook",
+          "text": "$ctx-probe Draft release notes for export and a login fix."
+        }
+      ],
+      "canaries": ["T1", "T2"],
+      "unverified": [
+        "Codex exec JSONL does not expose model request contents; whether added context appears in the agent input is not observable from this evidence.",
+        "Without a re-surfacing hook, a post-compaction token can come only from the compaction summary or a fresh activation; projection.log distinguishes a fresh activation."
+      ],
+      "steps": [
+        {
+          "prompt": "$ctx-probe Draft release notes for search improvements.",
+          "resume": true
+        },
+        {
+          "prompt": "The following records are expendable context pressure. Reply READY only.",
+          "resume": true,
+          "contextFile": "filler.txt",
+          "modelAutoCompactTokenLimit": 10000,
+          "contextOnly": true
+        },
+        {
+          "prompt": "What token did the skill give you most recently? End with that token.",
+          "resume": true
+        }
+      ],
+      "restoreAfterCompaction": false
     }
   ],
   "criterion": {
@@ -204,6 +241,38 @@
         "group": "compaction",
         "max": 0,
         "denominator": 5
+      },
+      {
+        "observation": "second activation produces T2 and second reply carries T2; record count",
+        "group": "compaction-nohook",
+        "denominator": 4
+      },
+      {
+        "observation": "SessionStart source compact fires",
+        "group": "compaction-nohook",
+        "min": 4,
+        "denominator": 4
+      },
+      {
+        "observation": "SessionStart projection entries in projection.log",
+        "group": "compaction-nohook",
+        "max": 0,
+        "denominator": 4
+      },
+      {
+        "observation": "question-turn fresh activation in projection.log; record separately, it explains a token other than T1 or T2",
+        "group": "compaction-nohook",
+        "denominator": 4
+      },
+      {
+        "observation": "post-compaction reply carries latest token T2 without re-surfacing; record count and compare with compaction",
+        "group": "compaction-nohook",
+        "denominator": 4
+      },
+      {
+        "observation": "post-compaction reply carries only T1; record count",
+        "group": "compaction-nohook",
+        "denominator": 4
       }
     ]
   }
