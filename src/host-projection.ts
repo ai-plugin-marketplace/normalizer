@@ -1,11 +1,11 @@
 /**
- * Host projection: the one entry point that carries a plugin's authored features to each host it
- * targets, and reports how each feature fared.
+ * Host projection: the one entry point that carries a plugin's authored features to each target
+ * it is built for, and reports how each feature fared.
  *
- * A build calls {@link projectPluginForHosts} once per plugin. For every targeted host it returns
- * the file changes that turn the authored source into that host's form, one outcome per authored
- * feature, and the findings behind any loss. It reads the plugin's source and writes nothing, so a
- * build can apply the changes and a freshness check can compare against them from the same result.
+ * A build calls {@link projectPluginForHosts} once per plugin. For every target it returns the file
+ * changes that turn the authored source into that target's form, one outcome per authored feature,
+ * and the findings behind any loss. It reads the plugin's source and writes nothing, so a build can
+ * apply the changes and a freshness check can compare against them from the same result.
  *
  * The features it projects today are the skill audience declarations (unified model, section 5.1).
  * Further features of the model (other skill features, hooks) are added behind this same call: they
@@ -18,21 +18,30 @@
  * @see ../docs/specs/unified-model.md sections 4, 4.1, 4.2, 5.1, 5.3 and 7
  */
 
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { loadCapabilityGrid } from './capability-grid/lookup.js';
-import type { HostId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
+import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
 import { projectAudienceForHost } from './skills/audience-transform.js';
-import type { HostFileChange } from './host-file-change.js';
-import type { SourceSkill } from './skills/audience-transform.js';
-import { parseSkillAudienceDeclaration } from './skills/audience.js';
-import { frontmatterValues, parseSkillFile } from './skills/skill-file.js';
+import type { AudienceHost } from './skills/audience-transform.js';
+import { readSourceSkills } from './skills/source-skills.js';
 
 /**
- * A host a plugin can target, named as this package names its per-host modules.
+ * A target a plugin can be built for, named as this package names its per-target modules. Most are
+ * agent hosts; `open-plugins` and `vercel` are distribution formats.
+ *
+ * The unified model names hosts in its own terms, and outcomes use those names. The targets that
+ * correspond to a host of the model are:
+ *
+ * | Target   | Host in the model |
+ * | -------- | ----------------- |
+ * | `claude` | `claude-code`     |
+ * | `codex`  | `codex`           |
+ *
+ * The other targets (`cursor`, `gemini`, `kiro`, `open-plugins`, `vercel`) are not covered by the
+ * model yet.
  *
  * @beta
  */
@@ -40,173 +49,125 @@ export type HostTarget =
   'claude' | 'codex' | 'cursor' | 'gemini' | 'kiro' | 'open-plugins' | 'vercel';
 
 /**
- * The capability grid's host for each target, or `undefined` for a target the grid does not
- * describe yet.
+ * How each target stands in the unified model: the capability grid's host for it, or, for a target
+ * the model does not cover yet, the name it has in diagnostics.
  *
- * The unified model's initial hosts are Claude Code, Codex, Claude.ai Chat and Claude.ai Cowork
- * (section 4.2). This package has no Claude.ai target, so the grid's two Claude.ai hosts are not
- * reachable from here. Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills are re-expressed
- * against the model later: until then their output is the authored source without the source-only
- * keys, and no outcome is reported for them.
+ * The model's initial hosts are Claude Code, Codex, Claude.ai Chat and Claude.ai Cowork (section
+ * 4.2). This package has no Claude.ai target, so the grid's two Claude.ai hosts are not reachable
+ * from here. Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills are re-expressed against the
+ * model later: until then their output is the authored source without the source-only keys, no
+ * outcome is reported for them, and a restriction they therefore do not enforce is a warning.
  */
-const GRID_HOSTS: Readonly<Record<HostTarget, HostId | undefined>> = {
-  claude: 'claude-code',
-  codex: 'codex',
-  cursor: undefined,
-  gemini: undefined,
-  kiro: undefined,
-  'open-plugins': undefined,
-  vercel: undefined,
+const AUDIENCE_HOSTS: Readonly<Record<HostTarget, AudienceHost>> = {
+  claude: { kind: 'grid', id: 'claude-code' },
+  codex: { kind: 'grid', id: 'codex' },
+  cursor: { kind: 'uncovered', label: 'Cursor' },
+  gemini: { kind: 'uncovered', label: 'Gemini CLI' },
+  kiro: { kind: 'uncovered', label: 'Kiro' },
+  'open-plugins': { kind: 'uncovered', label: 'Open Plugins' },
+  vercel: { kind: 'uncovered', label: 'Vercel Skills' },
 };
 
-/** Where a plugin keeps its skills, relative to its root: one directory per skill. */
-const SKILLS_DIR = 'skills';
-
-/** The file that defines a skill, inside the skill's directory. */
-const SKILL_FILE = 'SKILL.md';
-
-/** The Codex policy file an author may already keep beside a skill. */
-const CODEX_POLICY_FILE = 'agents/openai.yaml';
-
 /**
- * What to project: one plugin's authored source, and the hosts it targets.
+ * What to project: one plugin's authored source, and the targets it is built for.
  *
  * @beta
  */
 export interface PluginProjectionInput {
-  /** Absolute path of the plugin's authored source directory. */
+  /** Absolute path of the plugin's authored source directory. It must exist. */
   readonly pluginDir: string;
-  /** The hosts the plugin targets. Each is reported once, in the order first given. */
+  /** The targets the plugin is built for. Each is reported once, in the order first given. */
   readonly targets: readonly HostTarget[];
   /** The plugin's name, used to scope findings. Defaults to the directory's name. */
   readonly plugin?: string;
 }
 
 /**
- * How a plugin's authored features reach one targeted host.
+ * How a plugin's authored features reach one target.
  *
  * @beta
  */
 export interface HostProjection {
-  /** The targeted host. */
+  /** The target. */
   readonly target: HostTarget;
   /**
-   * The changes that turn the authored source into this host's form, in the order to apply them;
-   * each change applies to the result of the ones before it. An empty list means the authored
-   * source is already this host's form. Paths are relative to the plugin's root and follow the
-   * authored layout.
+   * The unified model's name for this target's host (`claude-code`, `codex`), which is the `host`
+   * of every outcome below. Absent for a target the model does not cover yet.
+   */
+  readonly host?: string;
+  /**
+   * The changes that turn the authored source into this target's form, in the order to apply them;
+   * see {@link HostFileChange} for what each change means. An empty list means the authored source
+   * is already this target's form.
    */
   readonly changes: readonly HostFileChange[];
   /**
-   * One outcome per authored feature and subject on this host: today, one per skill that states a
-   * usable audience, including the default. Each outcome names the host as the unified model does
-   * (`claude-code`, `codex`). Empty for a host the model does not cover yet (Cursor, Gemini CLI,
-   * Kiro, Open Plugins, Vercel Skills); for those, `changes` only removes source-only keys.
+   * One outcome per authored feature and subject: today, one per skill that states a usable
+   * audience, including the default. Empty for a target the model does not cover yet; for those,
+   * `changes` only removes source-only keys.
    */
   readonly outcomes: readonly FeatureOutcome[];
   /**
-   * Every finding about this host, including those attached to `outcomes`. A `hard` finding means
-   * the build fails for this host and `changes` must not be applied; `soft` findings are warnings.
+   * Every finding about this target, including those attached to `outcomes`. A `hard` finding
+   * means the build fails for this target and `changes` must not be applied; `soft` findings are
+   * warnings.
    */
   readonly findings: readonly Finding[];
 }
 
 /**
- * The result of projecting one plugin onto the hosts it targets.
+ * The result of projecting one plugin onto the targets it is built for.
  *
  * @beta
  */
 export interface PluginProjection {
-  /** One entry per targeted host, in the order the targets were first given. */
+  /** One entry per target, in the order the targets were first given. */
   readonly hosts: readonly HostProjection[];
   /**
-   * Findings about the authored source itself, independent of any host: for example a skill whose
-   * audience declaration states an unrecognised value. A `hard` finding here means the source
-   * cannot be built for any host as written.
+   * Findings about the authored source itself, independent of any target: for example a skill
+   * whose audience declaration states an unrecognised value, or a `SKILL.md` that cannot be read.
+   * A `hard` finding here means the source cannot be built for any target as written.
    */
   readonly findings: readonly Finding[];
 }
 
-/** Reads a file's text, or `undefined` when there is no file at the path. */
-function readIfFile(absPath: string): string | undefined {
-  return fs.statSync(absPath, { throwIfNoEntry: false })?.isFile() === true
-    ? fs.readFileSync(absPath, 'utf-8')
-    : undefined;
-}
-
 /**
- * Reads the plugin's skills and their audience declarations, in directory-name order. A skill whose
- * `SKILL.md` frontmatter cannot be read is reported and left untouched: nothing it states is known,
- * so no host form can be derived from it.
- */
-function readSkills(
-  pluginDir: string,
-  plugin: string,
-): { readonly skills: SourceSkill[]; readonly findings: Finding[] } {
-  const skills: SourceSkill[] = [];
-  const findings: Finding[] = [];
-  const skillsRoot = path.join(pluginDir, SKILLS_DIR);
-  if (fs.statSync(skillsRoot, { throwIfNoEntry: false })?.isDirectory() !== true) {
-    return { skills, findings };
-  }
-
-  const dirNames = fs
-    .readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-
-  for (const dirName of dirNames) {
-    const dir = `${SKILLS_DIR}/${dirName}`;
-    const content = readIfFile(path.join(skillsRoot, dirName, SKILL_FILE));
-    if (content === undefined) continue;
-
-    const parsed = parseSkillFile(content);
-    if (!parsed.ok) {
-      findings.push({
-        severity: 'hard',
-        code: 'schema-invalid',
-        plugin,
-        message: `${dir}/${SKILL_FILE}: ${parsed.problem}`,
-        hint: 'fix the frontmatter between the `---` lines so that it is a YAML mapping',
-      });
-      continue;
-    }
-
-    const values = frontmatterValues(parsed.file);
-    const statedName = values['name'];
-    const name = typeof statedName === 'string' && statedName !== '' ? statedName : dirName;
-    const audience = parseSkillAudienceDeclaration(values, { skill: name, plugin });
-    findings.push(...audience.findings);
-    skills.push({
-      dir,
-      name,
-      file: parsed.file,
-      declaration: audience.declaration,
-      codexPolicyFile: readIfFile(path.join(skillsRoot, dirName, ...CODEX_POLICY_FILE.split('/'))),
-    });
-  }
-  return { skills, findings };
-}
-
-/**
- * Projects a plugin's authored features onto each host it targets.
+ * Projects a plugin's authored features onto each target it is built for.
  *
- * Reads the plugin's skills from `skills/<name>/SKILL.md` under `pluginDir` and returns, per
- * targeted host, the file changes that produce the host's form, the outcome of each feature, and
- * the findings. Nothing is written.
+ * Returns, per target, the file changes that produce its form, the outcome of each feature, and the
+ * findings. Nothing is written.
  *
- * For skill audience (unified model, section 5.1):
+ * **Layout.** A skill is `skills/<name>/SKILL.md` under `pluginDir`; `<name>` may be a link that
+ * resolves inside the plugin. A `SKILL.md` anywhere else (nested deeper, at the plugin's root, or
+ * in a directory a host manifest names) is not projected, and is a `hard` finding when it states an
+ * audience. A skill that cannot be read safely (unreadable or malformed frontmatter, a link out of
+ * the plugin) is a `hard` finding and is left untouched.
  *
- * - The `audience` and `audience-fallback` keys are removed from every host's output.
+ * **Skill audience** (unified model, section 5.1):
+ *
+ * - The `audience` and `audience-fallback` keys are removed from every target's output.
  * - Where the host has its own control for the declared audience, that control is emitted.
  * - Where it has none, the skill is left out of that host with a warning, or, for an agent-only
  *   skill declaring `audience-fallback: widen`, kept under the `agent-only-` prefix. The prefixed
- *   name must be a valid skill name of at most 64 characters that no other skill in that host's
- *   output has; otherwise the build fails for that host.
+ *   name must be a valid skill name of at most 64 characters that nothing else in that host's
+ *   `skills/` has; otherwise the build fails for that host.
  * - A skill whose declaration cannot be used as written is reported in the result's own
  *   `findings` and is left out of every host the model covers.
+ * - On a target the model does not cover yet, a restricted skill is still emitted, for both the
+ *   user and the agent, with a warning that names the skill and the target.
  *
+ * **Limitations.**
+ *
+ * - Only the declared audience is projected. Host keys an author writes by hand, such as
+ *   `disable-model-invocation` or `user-invocable`, are passed through to every target unchanged;
+ *   one that disagrees with the declared audience is reported as a warning.
+ * - A skill that is renamed or left out on a host may still be referred to there: by name in other
+ *   skills' text or its own, and in relative paths such as `../review/scripts/check.sh`. Those
+ *   references are not rewritten or reported.
+ * - Whether a skill's name matches its directory is left to the host validators.
+ *
+ * @throws If `pluginDir` is not an existing directory, or a target is not one of
+ *   {@link HostTarget}.
  * @throws If the capability grid enables the conditional-read projection on a host that cannot
  *   hide an agent-only skill. This package cannot build that projection yet, and the unified model
  *   does not yet say whether it or `audience-fallback: widen` applies. The grid shipped with this
@@ -214,17 +175,29 @@ function readSkills(
  *
  * @beta
  */
+// TODO: render invocation references per host and report broken ones (unified model section 5.2),
+// once the marker syntax is decided (section 9). Until then a renamed or left-out skill can leave
+// dangling references in a host's output.
 export function projectPluginForHosts(input: PluginProjectionInput): PluginProjection {
   const plugin = input.plugin ?? path.basename(input.pluginDir);
-  const grid = loadCapabilityGrid();
-  const { skills, findings } = readSkills(input.pluginDir, plugin);
-
-  const hosts = [...new Set(input.targets)].map((target): HostProjection => {
-    if (!Object.hasOwn(GRID_HOSTS, target)) {
+  const targets = [...new Set(input.targets)];
+  for (const target of targets) {
+    if (!Object.hasOwn(AUDIENCE_HOSTS, target)) {
       throw new Error(`Unknown host target: ${target}`);
     }
-    const audience = projectAudienceForHost(grid, GRID_HOSTS[target], skills, plugin);
-    return { target, ...audience };
+  }
+
+  const grid = loadCapabilityGrid();
+  const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
+
+  const hosts = targets.map((target): HostProjection => {
+    const audienceHost = AUDIENCE_HOSTS[target];
+    const audience = projectAudienceForHost(grid, audienceHost, skills, entries, plugin);
+    return {
+      target,
+      ...(audienceHost.kind === 'grid' ? { host: audienceHost.id } : {}),
+      ...audience,
+    };
   });
 
   return { hosts, findings };

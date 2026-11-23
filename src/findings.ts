@@ -17,8 +17,9 @@
  * Stable codes for the classes of problem a finding can report, about a plugin's content on one host
  * or about the authored source.
  *
- * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
- *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
+ * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file, a skill's
+ *   `agents/openai.yaml`) does not satisfy that host's schema, or a file a build has to read or
+ *   rewrite (a `SKILL.md`, a skill directory) cannot be read as what it must be. Ignored manifest fields and isolated component failures use soft
  *   severity when the host can continue loading the rest of the plugin.
  * - `name-consistency` — two places a host reads the plugin's name from disagree.
  * - `metadata-dir-isolation` — reserved legacy code for metadata-directory isolation. Agent Plugins 1.0.0
@@ -38,9 +39,20 @@
  *   there.
  * - `skill-audience-reduced` — a host's own audience control is emitted, but the capability grid
  *   records that it honours the declared audience only in part on that host. Always `soft`.
+ * - `skill-audience-unenforced` — a skill restricted to the user or to the agent, or whose
+ *   declaration cannot be used, is emitted for both on a target the unified model does not cover
+ *   yet, where nothing can enforce an audience. Always `soft`.
+ * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
+ *   `user-invocable`) restricts a skill differently from its declared audience. Authored host keys
+ *   are passed through unchanged, so hosts would disagree about who may invoke the skill. Always
+ *   `soft`; it concerns the source.
+ * - `skill-name-duplicate` — two or more skills of one plugin state the same name. Always `hard`:
+ *   hosts load one of them, and reports about them could not be told apart.
+ * - `skill-location-unsupported` — a `SKILL.md` outside `skills/<name>/` states an audience. Only
+ *   that layout is projected, so the audience would be neither enforced nor removed. Always `hard`.
  * - `skill-audience-prefix-invalid` — the `agent-only-` prefix fallback cannot be built for one
  *   host: the prefixed name is not a valid skill name, is longer than 64 characters, or is already
- *   the name of another skill in that host's output. Always `hard`: the build fails for that host.
+ *   the name of something else under that host's `skills/`. Always `hard`: the build fails for that host.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -56,6 +68,10 @@ export type FindingCode =
   | 'skill-audience-omitted'
   | 'skill-audience-widened'
   | 'skill-audience-reduced'
+  | 'skill-audience-unenforced'
+  | 'skill-audience-conflict'
+  | 'skill-name-duplicate'
+  | 'skill-location-unsupported'
   | 'skill-audience-prefix-invalid';
 
 /**

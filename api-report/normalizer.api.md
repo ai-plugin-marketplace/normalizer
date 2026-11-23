@@ -104,13 +104,14 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-prefix-invalid';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'skill-audience-prefix-invalid';
 
 // @beta
 export type HostFileChange = {
     readonly kind: 'write';
     readonly path: string;
     readonly content: string;
+    readonly mode?: number;
 } | {
     readonly kind: 'remove';
     readonly path: string;
@@ -124,6 +125,7 @@ export type HostFileChange = {
 export interface HostProjection {
     readonly changes: readonly HostFileChange[];
     readonly findings: readonly Finding[];
+    readonly host?: string;
     readonly outcomes: readonly FeatureOutcome[];
     readonly target: HostTarget;
 }

@@ -27,9 +27,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { loadCapabilityGrid } from '../capability-grid/lookup.js';
+import { frontmatterHandling, loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import {
+  authoredRestrictionConflicts,
   decideAudience,
   projectAudienceForHost,
   resolveAgentOnlyFallback,
@@ -43,7 +44,7 @@ const yaml = String.raw;
 const GRID = loadCapabilityGrid();
 const PLUGIN = 'ops';
 
-/** Builds a source skill from its directory name and `SKILL.md` text, as the entry point does. */
+/** Builds a source skill from its directory name and `SKILL.md` text, as the reader does. */
 function skill(dirName: string, content: string, codexPolicyFile?: string): SourceSkill {
   const parsed = parseSkillFile(content);
   if (!parsed.ok) throw new Error(parsed.problem);
@@ -54,8 +55,38 @@ function skill(dirName: string, content: string, codexPolicyFile?: string): Sour
     name,
     file: parsed.file,
     declaration: parseSkillAudienceDeclaration(values, { skill: name }).declaration,
-    codexPolicyFile,
+    codexPolicyFile:
+      codexPolicyFile === undefined
+        ? { kind: 'absent' }
+        : { kind: 'file', content: codexPolicyFile },
   };
+}
+
+/**
+ * Projects onto a grid host, or onto Cursor (a host the model does not cover) when `host` is
+ * `undefined`. The entries under `skills/` are the given skills' directories plus `otherEntries`.
+ */
+function projectAudience(
+  grid: Grid,
+  host: HostId | undefined,
+  skills: readonly SourceSkill[],
+  plugin: string,
+  otherEntries: readonly string[] = [],
+) {
+  return projectAudienceForHost(
+    grid,
+    host === undefined ? { kind: 'uncovered', label: 'Cursor' } : { kind: 'grid', id: host },
+    skills,
+    [...skills.map((item) => item.dir.slice('skills/'.length)), ...otherEntries],
+    plugin,
+  );
+}
+
+/** The frontmatter keys of an emitted `SKILL.md`. */
+function emittedKeys(content: string): string[] {
+  const parsed = parseSkillFile(content);
+  if (!parsed.ok) throw new Error(parsed.problem);
+  return Object.keys(frontmatterValues(parsed.file));
 }
 
 /** A minimal skill named `name` with the given extra frontmatter lines. */
@@ -175,8 +206,8 @@ describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1, §9)
     const grid = gridWithConditionalReadVerified('codex');
     const widen = named('review', 'audience: agent\naudience-fallback: widen\n');
     const omit = named('review', 'audience: agent\n');
-    expect(() => projectAudienceForHost(grid, 'codex', [widen], PLUGIN)).toThrow(/section 9/);
-    expect(() => projectAudienceForHost(grid, 'codex', [omit], PLUGIN)).toThrow(
+    expect(() => projectAudience(grid, 'codex', [widen], PLUGIN)).toThrow(/section 9/);
+    expect(() => projectAudience(grid, 'codex', [omit], PLUGIN)).toThrow(
       /cannot build that projection/,
     );
   });
@@ -184,7 +215,7 @@ describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1, §9)
   it('is not consulted where the host hides the skill natively (Claude Code, verified projection)', () => {
     // The shipped grid records a passing evaluation of the projection on Claude Code.
     const widen = named('review', 'audience: agent\naudience-fallback: widen\n');
-    const result = projectAudienceForHost(GRID, 'claude-code', [widen], PLUGIN);
+    const result = projectAudience(GRID, 'claude-code', [widen], PLUGIN);
     expect(result.outcomes[0]).toMatchObject({ implementation: 'native', fidelity: [] });
   });
 });
@@ -203,12 +234,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   };
 
   it('user only: emits disable-model-invocation: true and removes the source key', () => {
-    const result = projectAudienceForHost(
-      GRID,
-      'claude-code',
-      [source('audience: user\n')],
-      PLUGIN,
-    );
+    const result = projectAudience(GRID, 'claude-code', [source('audience: user\n')], PLUGIN);
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -221,7 +247,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('agent only: emits user-invocable: false and removes both source keys', () => {
-    const result = projectAudienceForHost(
+    const result = projectAudience(
       GRID,
       'claude-code',
       [source('audience: agent\naudience-fallback: widen\n')],
@@ -239,12 +265,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('both, stated: only the source key is removed', () => {
-    const result = projectAudienceForHost(
-      GRID,
-      'claude-code',
-      [source('audience: both\n')],
-      PLUGIN,
-    );
+    const result = projectAudience(GRID, 'claude-code', [source('audience: both\n')], PLUGIN);
     expect(result.changes).toEqual([
       { kind: 'write', path: 'skills/deploy/SKILL.md', content: `${HEAD}---\n${BODY}` },
     ]);
@@ -252,7 +273,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('both, by default: the file is unchanged and the outcome is still reported', () => {
-    const result = projectAudienceForHost(GRID, 'claude-code', [source('')], PLUGIN);
+    const result = projectAudience(GRID, 'claude-code', [source('')], PLUGIN);
     expect(result.changes).toEqual([]);
     expect(result.outcomes).toEqual([nativeOutcome]);
   });
@@ -275,7 +296,7 @@ describe('projectAudienceForHost: Claude Code', () => {
         '',
       ].join('\n'),
     );
-    const [change] = projectAudienceForHost(GRID, 'claude-code', [authored], PLUGIN).changes;
+    const [change] = projectAudience(GRID, 'claude-code', [authored], PLUGIN).changes;
     expect(change).toEqual({
       kind: 'write',
       path: 'skills/deploy/SKILL.md',
@@ -294,12 +315,7 @@ describe('projectAudienceForHost: Claude Code', () => {
 
 describe('projectAudienceForHost: Codex', () => {
   it('user only: generates agents/openai.yaml with implicit invocation off', () => {
-    const result = projectAudienceForHost(
-      GRID,
-      'codex',
-      [named('deploy', 'audience: user\n')],
-      PLUGIN,
-    );
+    const result = projectAudience(GRID, 'codex', [named('deploy', 'audience: user\n')], PLUGIN);
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -338,7 +354,7 @@ policy:
       '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
       existing,
     );
-    const result = projectAudienceForHost(GRID, 'codex', [authored], PLUGIN);
+    const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
     expect(result.changes[1]).toEqual({
       kind: 'write',
       path: 'skills/deploy/agents/openai.yaml',
@@ -356,7 +372,7 @@ policy:
       '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
       'policy:\n  allow_implicit_invocation: false\n',
     );
-    const result = projectAudienceForHost(GRID, 'codex', [authored], PLUGIN);
+    const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
     expect(result.changes.map((change) => change.kind === 'write' && change.path)).toEqual([
       'skills/deploy/SKILL.md',
     ]);
@@ -370,7 +386,7 @@ policy:
         '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
         broken,
       );
-      const result = projectAudienceForHost(GRID, 'codex', [authored], PLUGIN);
+      const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
       // The restriction cannot be written, so the skill must not be emitted unrestricted.
       expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
       expect(result.outcomes[0]).toMatchObject({
@@ -384,12 +400,7 @@ policy:
   });
 
   it('agent only, default fallback: omits the skill and warns, naming skill and host', () => {
-    const result = projectAudienceForHost(
-      GRID,
-      'codex',
-      [named('review', 'audience: agent\n')],
-      PLUGIN,
-    );
+    const result = projectAudience(GRID, 'codex', [named('review', 'audience: agent\n')], PLUGIN);
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/review' }]);
     expect(result.outcomes).toHaveLength(1);
     expect(result.outcomes[0]).toMatchObject({
@@ -412,7 +423,7 @@ policy:
   });
 
   it('agent only, explicit omit: behaves as the default', () => {
-    const result = projectAudienceForHost(
+    const result = projectAudience(
       GRID,
       'codex',
       [named('review', 'audience: agent\naudience-fallback: omit\n')],
@@ -426,7 +437,7 @@ policy:
   });
 
   it('agent only, widen: renames the skill and its directory, reported as widened', () => {
-    const result = projectAudienceForHost(
+    const result = projectAudience(
       GRID,
       'codex',
       [named('review', 'audience: agent\naudience-fallback: widen\n')],
@@ -458,12 +469,7 @@ policy:
   });
 
   it('both: only the source key is removed, and no policy file is generated', () => {
-    const result = projectAudienceForHost(
-      GRID,
-      'codex',
-      [named('deploy', 'audience: both\n')],
-      PLUGIN,
-    );
+    const result = projectAudience(GRID, 'codex', [named('deploy', 'audience: both\n')], PLUGIN);
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -480,7 +486,7 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
   const WIDEN = 'audience: agent\naudience-fallback: widen\n';
 
   function failures(skills: SourceSkill[]) {
-    const result = projectAudienceForHost(GRID, 'codex', skills, PLUGIN);
+    const result = projectAudience(GRID, 'codex', skills, PLUGIN);
     return { result, hard: result.findings.filter((finding) => finding.severity === 'hard') };
   }
 
@@ -560,7 +566,7 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
 
   it('the failures apply only where the prefix is used: Claude Code builds the same skills', () => {
     const skills = [named('agent-only-foo'), named('foo', WIDEN), named('a'.repeat(54), WIDEN)];
-    const result = projectAudienceForHost(GRID, 'claude-code', skills, PLUGIN);
+    const result = projectAudience(GRID, 'claude-code', skills, PLUGIN);
     expect(result.findings).toEqual([]);
     expect(result.outcomes.map((outcome) => outcome.implementation)).toEqual([
       'native',
@@ -571,33 +577,50 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
 });
 
 describe('projectAudienceForHost: a host the grid does not describe (§4.2)', () => {
-  it('removes the two source keys, changes nothing else, and reports nothing', () => {
+  it('removes the two source keys, changes nothing else, and reports no outcome', () => {
     const skills = [
       named('deploy', 'audience: user\n'),
       named('review', 'audience: agent\naudience-fallback: widen\n'),
       named('plain'),
     ];
-    const result = projectAudienceForHost(GRID, undefined, skills, PLUGIN);
-    expect(result).toEqual({
-      changes: [
-        {
-          kind: 'write',
-          path: 'skills/deploy/SKILL.md',
-          content: '---\nname: deploy\ndescription: Does a thing.\n---\nBody.\n',
-        },
-        {
-          kind: 'write',
-          path: 'skills/review/SKILL.md',
-          content: '---\nname: review\ndescription: Does a thing.\n---\nBody.\n',
-        },
-      ],
-      outcomes: [],
-      findings: [],
-    });
+    const result = projectAudience(GRID, undefined, skills, PLUGIN);
+    expect(result.changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content: '---\nname: deploy\ndescription: Does a thing.\n---\nBody.\n',
+      },
+      {
+        kind: 'write',
+        path: 'skills/review/SKILL.md',
+        content: '---\nname: review\ndescription: Does a thing.\n---\nBody.\n',
+      },
+    ]);
+    expect(result.outcomes).toEqual([]);
+  });
+
+  it('warns that a restriction is not enforced there, naming the skill and the host (§3)', () => {
+    const skills = [
+      named('deploy', 'audience: user\n'),
+      named('review', 'audience: agent\n'),
+      named('broken', 'audience: everyone\n'),
+      named('stated', 'audience: both\n'),
+      named('plain'),
+    ];
+    const { findings } = projectAudience(GRID, undefined, skills, PLUGIN);
+    expect(findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+      ['soft', 'skill-audience-unenforced', 'ops'],
+      ['soft', 'skill-audience-unenforced', 'ops'],
+      ['soft', 'skill-audience-unenforced', 'ops'],
+    ]);
+    for (const [index, name] of ['deploy', 'review', 'broken'].entries()) {
+      expect(findings[index]?.message).toContain(`"${name}"`);
+      expect(findings[index]?.message).toContain('Cursor');
+    }
   });
 
   it('removes the keys even when their values are not a usable declaration', () => {
-    const result = projectAudienceForHost(
+    const result = projectAudience(
       GRID,
       undefined,
       [named('deploy', 'audience: everyone\naudience-fallback: 3\n')],
@@ -618,7 +641,7 @@ describe('projectAudienceForHost: an unusable declaration', () => {
     const broken = named('deploy', 'audience: everyone\n');
     expect(broken.declaration).toBeUndefined();
     for (const host of ['claude-code', 'codex'] as const) {
-      const result = projectAudienceForHost(GRID, host, [broken, named('plain')], PLUGIN);
+      const result = projectAudience(GRID, host, [broken, named('plain')], PLUGIN);
       expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
       expect(result.outcomes.map((outcome) => outcome.subject)).toEqual(['plain']);
     }
@@ -626,23 +649,298 @@ describe('projectAudienceForHost: an unusable declaration', () => {
 });
 
 describe('removal of the source keys (§5.3)', () => {
-  it('no emitted SKILL.md on any host still carries audience or audience-fallback', () => {
-    const skills = [
-      named('one', 'audience: user\n'),
-      named('two', 'audience: agent\naudience-fallback: widen\n'),
-      named('three', 'audience: agent\naudience-fallback: omit\n'),
-      named('four', 'audience: both\naudience-fallback: widen\n'),
-    ];
-    for (const host of ['claude-code', 'codex', undefined] as const) {
-      const { changes } = projectAudienceForHost(GRID, host, skills, PLUGIN);
-      const written = changes.filter((change) => change.kind === 'write');
-      const removed = changes.filter((change) => change.kind === 'remove');
-      // Every skill is either rewritten or left out; none passes through with its source keys.
-      const skillFiles = written.filter((change) => change.path.endsWith('/SKILL.md'));
-      expect(skillFiles.length + removed.length).toBe(skills.length);
-      for (const change of skillFiles) {
-        expect(change.content).not.toMatch(/^audience(-fallback)?:/m);
+  const WRITTEN_AS = [
+    ['plain keys', 'audience: agent\naudience-fallback: widen\n'],
+    ['quoted keys', '"audience": agent\n\'audience-fallback\': widen\n'],
+  ] as const;
+
+  it.each(WRITTEN_AS)(
+    'no emitted SKILL.md on any host still carries either key (%s)',
+    (_label, widen) => {
+      const skills = [
+        named('one', 'audience: user\n'),
+        named('two', widen),
+        named('three', 'audience: agent\naudience-fallback: omit\n'),
+        named('four', 'audience: both\naudience-fallback: widen\n'),
+      ];
+      for (const host of ['claude-code', 'codex', undefined] as const) {
+        const { changes } = projectAudience(GRID, host, skills, PLUGIN);
+        const skillFiles = changes.flatMap((change) =>
+          change.kind === 'write' && change.path.endsWith('/SKILL.md') ? [change] : [],
+        );
+        const removed = changes.filter((change) => change.kind === 'remove');
+        // Every skill is either rewritten or left out; none passes through with its source keys.
+        expect(skillFiles.length + removed.length).toBe(skills.length);
+        for (const change of skillFiles) {
+          expect(emittedKeys(change.content)).not.toContain('audience');
+          expect(emittedKeys(change.content)).not.toContain('audience-fallback');
+        }
       }
+    },
+  );
+
+  it('keeps the line endings of a CRLF file in the frontmatter it rewrites', () => {
+    const crlf = skill(
+      'deploy',
+      '---\r\nname: deploy\r\ndescription: Does a thing.\r\naudience: user\r\n---\r\nBody.\r\n',
+    );
+    expect(projectAudience(GRID, 'claude-code', [crlf], PLUGIN).changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content:
+          '---\r\nname: deploy\r\ndescription: Does a thing.\r\ndisable-model-invocation: true\r\n---\r\nBody.\r\n',
+      },
+    ]);
+    expect(projectAudience(GRID, undefined, [crlf], PLUGIN).changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content: '---\r\nname: deploy\r\ndescription: Does a thing.\r\n---\r\nBody.\r\n',
+      },
+    ]);
+  });
+
+  it('keeps a comment written above a removed key, and a byte-order mark', () => {
+    const authored = skill(
+      'deploy',
+      '\uFEFF---\n# Who may run this.\naudience: both\n---\nBody.\n',
+    );
+    expect(projectAudience(GRID, 'codex', [authored], PLUGIN).changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content: '\uFEFF---\n# Who may run this.\n---\nBody.\n',
+      },
+    ]);
+  });
+});
+
+describe('decideAudience: the evidence gate for a native form (§3, §7)', () => {
+  it("does not use a native form the grid marks as needing the author's choice", () => {
+    const grid = structuredClone(GRID);
+    grid.hosts['claude-code'].skills.audience.userOnly.requiresAuthorChoice = true;
+    // No declaration can make that choice, so the default fallback applies: omit.
+    expect(decideAudience(grid, 'claude-code', { audience: 'user' }).kind).toBe('omit');
+  });
+});
+
+describe("the native controls agree with the grid's record of each key (§5.3, §7)", () => {
+  it('Claude Code emits the keys the grid lists as emitted there', () => {
+    for (const declaration of [
+      { audience: 'user' },
+      { audience: 'agent', fallback: 'omit' },
+    ] as const) {
+      const decision = decideAudience(GRID, 'claude-code', declaration);
+      if (decision.kind !== 'native' || decision.control?.kind !== 'frontmatter') {
+        throw new Error('expected a frontmatter control');
+      }
+      expect(
+        frontmatterHandling(GRID, 'claude-code', decision.control.key, 'plugin'),
+      ).toMatchObject({ handling: 'emit', basis: 'listed' });
     }
+  });
+
+  it('Codex relocates disable-model-invocation to the policy file the transform writes', () => {
+    const handling = frontmatterHandling(GRID, 'codex', 'disable-model-invocation', 'plugin');
+    expect(handling).toMatchObject({ handling: 'relocate', basis: 'listed' });
+    expect(handling?.target).toContain('agents/openai.yaml');
+    expect(handling?.target).toContain('policy.allow_implicit_invocation: false');
+    const [, policyFile] = projectAudience(
+      GRID,
+      'codex',
+      [named('deploy', 'audience: user\n')],
+      PLUGIN,
+    ).changes;
+    expect(policyFile).toEqual({
+      kind: 'write',
+      path: 'skills/deploy/agents/openai.yaml',
+      content: 'policy:\n  allow_implicit_invocation: false\n',
+    });
+  });
+});
+
+describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () => {
+  const userOnly = (existing: string) =>
+    skill(
+      'deploy',
+      '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
+      existing,
+    );
+  const policyWrite = (existing: string) =>
+    projectAudience(GRID, 'codex', [userOnly(existing)], PLUGIN).changes.find(
+      (change) => change.kind === 'write' && change.path.endsWith('openai.yaml'),
+    );
+
+  it('fills a policy key that has no value', () => {
+    expect(policyWrite('interface:\n  display_name: Deploy\npolicy:\n')).toMatchObject({
+      content: 'interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n',
+    });
+  });
+
+  it('keeps CRLF line endings', () => {
+    expect(policyWrite('interface:\r\n  display_name: Deploy\r\n')).toMatchObject({
+      content:
+        'interface:\r\n  display_name: Deploy\r\npolicy:\r\n  allow_implicit_invocation: false\r\n',
+    });
+  });
+
+  it.each([
+    ['- a\n- b\n', 'top level'],
+    ['just text\n', 'top level'],
+    ['policy: [a]\n', 'at `policy`'],
+  ])('says which part of %j is not a mapping', (existing, where) => {
+    const result = projectAudience(GRID, 'codex', [userOnly(existing)], PLUGIN);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(result.findings[0]?.message).toContain(where);
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+  });
+
+  it('fails the host when something unusable is at the path, rather than write over it', () => {
+    const blocked: SourceSkill = {
+      ...userOnly(''),
+      codexPolicyFile: { kind: 'unusable', problem: 'is not a regular file' },
+    };
+    const result = projectAudience(GRID, 'codex', [blocked], PLUGIN);
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(result.findings[0]?.message).toContain(
+      'skills/deploy/agents/openai.yaml is not a regular file',
+    );
+    // The file is not needed for an audience Codex honours by default, so it is not an error then.
+    const both: SourceSkill = { ...named('deploy'), codexPolicyFile: blocked.codexPolicyFile };
+    expect(projectAudience(GRID, 'codex', [both], PLUGIN).findings).toEqual([]);
+  });
+});
+
+describe('projectAudienceForHost: the order of changes and what a rename may land on', () => {
+  const WIDEN = 'audience: agent\naudience-fallback: widen\n';
+
+  it('moves a directory away before another skill is moved onto its path', () => {
+    const { changes, findings } = projectAudience(
+      GRID,
+      'codex',
+      [named('a', WIDEN), named('agent-only-a', WIDEN)],
+      PLUGIN,
+    );
+    expect(findings.filter((f) => f.severity === 'hard')).toEqual([]);
+    expect(changes.filter((change) => change.kind === 'move')).toEqual([
+      { kind: 'move', from: 'skills/agent-only-a', to: 'skills/agent-only-agent-only-a' },
+      { kind: 'move', from: 'skills/a', to: 'skills/agent-only-a' },
+    ]);
+  });
+
+  it('puts removals first, then moves, then writes', () => {
+    const { changes } = projectAudience(
+      GRID,
+      'codex',
+      [named('a', WIDEN), named('b', 'audience: user\n'), named('z', 'audience: agent\n')],
+      PLUGIN,
+    );
+    expect(changes.map((change) => change.kind)).toEqual([
+      'remove',
+      'move',
+      'write',
+      'write',
+      'write',
+    ]);
+  });
+
+  it('a rename may land on the path of a skill the host leaves out', () => {
+    const unusable = named('agent-only-a', 'audience: everyone\n');
+    const { changes, findings } = projectAudience(
+      GRID,
+      'codex',
+      [named('a', WIDEN), unusable],
+      PLUGIN,
+    );
+    expect(findings.filter((f) => f.severity === 'hard')).toEqual([]);
+    expect(changes.slice(0, 2)).toEqual([
+      { kind: 'remove', path: 'skills/agent-only-a' },
+      { kind: 'move', from: 'skills/a', to: 'skills/agent-only-a' },
+    ]);
+  });
+
+  it('a rename may not land on an entry under skills/ that is not a readable skill', () => {
+    const result = projectAudience(GRID, 'codex', [named('a', WIDEN)], PLUGIN, ['agent-only-a']);
+    const hard = result.findings.filter((f) => f.severity === 'hard');
+    expect(hard).toHaveLength(1);
+    expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
+    expect(hard[0]?.message).toContain('"a"');
+    expect(hard[0]?.message).toContain('skills/agent-only-a');
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/a' }]);
+  });
+
+  it('renames that land on each other in a cycle fail, naming both', () => {
+    // Each skill's prefixed name is the other's directory.
+    const first = skill(
+      'agent-only-b',
+      `---\nname: a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
+    );
+    const second = skill(
+      'agent-only-a',
+      `---\nname: b\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
+    );
+    const result = projectAudience(GRID, 'codex', [first, second], PLUGIN);
+    const hard = result.findings.filter((f) => f.severity === 'hard');
+    expect(hard.map((f) => f.code)).toEqual([
+      'skill-audience-prefix-invalid',
+      'skill-audience-prefix-invalid',
+    ]);
+    expect(hard[0]?.message).toContain('"a"');
+    expect(hard[0]?.message).toContain('"b"');
+    expect(result.changes.every((change) => change.kind === 'remove')).toBe(true);
+  });
+
+  it('a skill whose directory already has the prefixed name is renamed in place', () => {
+    const inPlace = skill(
+      'agent-only-a',
+      `---\nname: a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
+    );
+    const { changes, findings } = projectAudience(GRID, 'codex', [inPlace], PLUGIN);
+    expect(findings.filter((f) => f.severity === 'hard')).toEqual([]);
+    expect(changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/agent-only-a/SKILL.md',
+        content: '---\nname: agent-only-a\ndescription: Does a thing.\n---\nBody.\n',
+      },
+    ]);
+  });
+});
+
+describe('authoredRestrictionConflicts: hand-written Claude Code keys beside a declaration', () => {
+  function conflicts(extra: string) {
+    const authored = named('deploy', extra);
+    return authoredRestrictionConflicts(authored, frontmatterValues(authored.file), PLUGIN);
+  }
+
+  it.each([
+    ['audience: user\nuser-invocable: false\n', 'user-invocable: false'],
+    ['audience: agent\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
+    ['audience: both\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
+    ['disable-model-invocation: true\n', 'disable-model-invocation: true'],
+    ['user-invocable: false\n', 'user-invocable: false'],
+  ])('reports %j', (extra, key) => {
+    const findings = conflicts(extra);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      severity: 'soft',
+      code: 'skill-audience-conflict',
+      plugin: 'ops',
+    });
+    expect(findings[0]?.message).toContain('"deploy"');
+    expect(findings[0]?.message).toContain(key);
+  });
+
+  it.each([
+    'audience: user\ndisable-model-invocation: true\n',
+    'audience: agent\nuser-invocable: false\n',
+    'audience: user\ndisable-model-invocation: false\n',
+    'user-invocable: true\n',
+    '',
+  ])('accepts %j: the key agrees with the declaration or restricts nothing', (extra) => {
+    expect(conflicts(extra)).toEqual([]);
   });
 });

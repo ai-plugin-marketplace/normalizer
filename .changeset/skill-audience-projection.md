@@ -8,5 +8,13 @@ Add `projectPluginForHosts`, the entry point that carries a plugin's skill audie
 - The `audience` and `audience-fallback` frontmatter keys are removed from every host's output.
 - Claude Code: a user-only skill gets `disable-model-invocation: true`, an agent-only skill gets `user-invocable: false`.
 - Codex: a user-only skill gets a generated `agents/openai.yaml` with `policy.allow_implicit_invocation: false` (an existing file keeps its other content). An agent-only skill is left out with a warning, or, with `audience-fallback: widen`, kept as `agent-only-<name>` with its directory renamed. The build fails for Codex when the prefixed name is not a valid skill name, is longer than 64 characters, or is already the name of another skill there.
-- Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills: only the two source keys are removed, and no outcome is reported.
-- `FindingCode` gains `skill-audience-omitted`, `skill-audience-widened`, `skill-audience-reduced` and `skill-audience-prefix-invalid`. A consumer that switches exhaustively over `FindingCode` needs to handle them.
+- Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills: only the two source keys are removed, and no outcome is reported. A skill restricted to the user or to the agent is still emitted there for both, with a warning naming the skill and the target.
+- Only `skills/<name>/SKILL.md` is read as a skill; `<name>` may be a link that resolves inside the plugin. A `SKILL.md` elsewhere that states an audience, a skill that cannot be read safely, and two skills with the same name are reported as `hard` findings.
+- `HostFileChange` is an ordered list of `write`, `remove` and `move` changes; a `write` may carry a file `mode`. Further kinds and fields may be added while the type is beta, and a consumer must reject a kind it does not know.
+- `HostProjection.host` gives the unified model's name for a target's host (`claude-code`, `codex`), which is the `host` of its outcomes.
+- `FindingCode` gains `skill-audience-omitted`, `skill-audience-widened`, `skill-audience-reduced`, `skill-audience-unenforced`, `skill-audience-conflict`, `skill-audience-prefix-invalid`, `skill-name-duplicate` and `skill-location-unsupported`. A consumer that switches exhaustively over `FindingCode` needs to handle them.
+
+Known limitations:
+
+- Only the declared audience is projected. Host keys written by hand, such as `disable-model-invocation` or `user-invocable`, are passed through to every target unchanged; one that disagrees with the declared audience is reported as a warning.
+- A skill that is renamed or left out on a host may still be referred to there, by name in other skills' text or in relative paths. Those references are not rewritten or reported yet.

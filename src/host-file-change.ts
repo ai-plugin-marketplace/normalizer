@@ -8,16 +8,34 @@
  */
 
 /**
- * One change to a plugin's files that turns the authored source into a host's form. Paths are
- * relative to the plugin's root, with forward slashes.
+ * One change to a plugin's files that turns the authored source into a host's form.
  *
- * - `write`: create the file, or replace its content.
+ * A host's changes are an ordered list, applied one after another to a copy of the authored
+ * source. Every path is relative to the plugin's root, uses forward slashes, and names a location
+ * in the tree as it stands when that change is applied: a `write` that follows a `move` names the
+ * moved location.
+ *
+ * - `write`: create the file, or replace its content. Parent directories that do not exist are
+ *   created. `mode`, when present, is the file's permission bits (for example `0o755` for a file
+ *   that must be executable); when absent, a new file gets the default permissions and a replaced
+ *   file keeps its own.
  * - `remove`: the file, or the directory and everything under it, is absent from the host's form.
- * - `move`: the file or directory is relocated; what is under a moved directory moves with it.
+ *   The path exists when the change is applied.
+ * - `move`: the file or directory is relocated; what is under a moved directory moves with it. The
+ *   destination never exists when the change is applied, so a move never merges or overwrites.
+ *
+ * While this type is beta, further kinds and further optional fields may be added. A consumer must
+ * reject a change whose `kind` it does not know rather than skip it, since skipping a change would
+ * produce a host form that silently differs from the one described.
  *
  * @beta
  */
 export type HostFileChange =
-  | { readonly kind: 'write'; readonly path: string; readonly content: string }
+  | {
+      readonly kind: 'write';
+      readonly path: string;
+      readonly content: string;
+      readonly mode?: number;
+    }
   | { readonly kind: 'remove'; readonly path: string }
   | { readonly kind: 'move'; readonly from: string; readonly to: string };

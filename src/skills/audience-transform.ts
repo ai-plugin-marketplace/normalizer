@@ -14,11 +14,21 @@
  * module does own is how each native control is written, since the grid describes a control in
  * prose only, and the rules of the prefix fallback.
  *
- * For a host the grid does not describe, the transform only removes the two source keys; those
- * hosts are re-expressed against the model later, and nothing is reported for them.
+ * For a host the unified model does not cover yet, the transform only removes the two source keys.
+ * Those hosts are re-expressed against the model later; no outcome is reported for them, and a
+ * restriction that is therefore not enforced there is reported as a warning.
+ *
+ * Only the declared audience is projected. Host keys an author writes by hand, such as
+ * `disable-model-invocation`, are passed through unchanged; one that disagrees with the declaration
+ * is reported.
  *
  * The transform is pure: it takes parsed skills and returns the changes, outcomes and findings for
  * one host. Reading the plugin from disk belongs to the caller.
+ *
+ * TODO: a renamed or left-out skill may still be named in other skills' text and in relative paths
+ * such as `../review/scripts/check.sh`. Rendering invocation references per host and reporting
+ * broken ones is unified model section 5.2, whose marker syntax is not decided yet; until then a
+ * host's output can hold references to a skill that is renamed or absent there.
  *
  * @see ../../docs/specs/unified-model.md sections 3, 4, 4.2, 4.3, 5.1, 5.3, 7 and 9
  * @see ../../docs/capability-grid.md
@@ -26,7 +36,7 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
  */
 
-import { parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 
 import { skillSupport } from '../capability-grid/lookup.js';
 import type { SkillFeature } from '../capability-grid/lookup.js';
@@ -36,7 +46,7 @@ import type { HostFileChange } from '../host-file-change.js';
 import type { FeatureOutcome } from '../outcome-report.js';
 import type { FidelityOutcome } from '../outcome.js';
 import type { SkillAudienceDeclaration, SkillAudienceFallback } from './audience.js';
-import { renderSkillFile } from './skill-file.js';
+import { removeFrontmatterKey, renderSkillFile } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
 /** The feature identifier under which audience outcomes are reported. */
@@ -112,7 +122,7 @@ const NATIVE_CONTROLS: Readonly<
 };
 
 /** The path, inside a skill's directory, of the Codex file that carries the invocation policy. */
-const CODEX_POLICY_FILE = 'agents/openai.yaml';
+export const CODEX_POLICY_FILE = 'agents/openai.yaml';
 
 type AudienceFeature = Extract<SkillFeature, 'userOnly' | 'agentOnly' | 'both'>;
 
@@ -246,19 +256,50 @@ export function decideAudience(
   return { kind: fallback, mechanism };
 }
 
+/**
+ * A skill's existing `agents/openai.yaml`, as far as the reader could establish it.
+ *
+ * - `absent`: there is none, and one can be generated at that path.
+ * - `file`: a regular file inside the plugin, with its text.
+ * - `unusable`: something is at or on the way to that path that cannot be edited or replaced
+ *   safely (a directory, a link, an unreadable file); `problem` completes the sentence
+ *   "`<path>` ...".
+ */
+export type CodexPolicyFileSource =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'file'; readonly content: string }
+  | { readonly kind: 'unusable'; readonly problem: string };
+
 /** One authored skill, as the transform needs it. */
 export interface SourceSkill {
   /** The skill's directory, relative to the plugin's root, such as `skills/release-notes`. */
   readonly dir: string;
-  /** The skill's name: its frontmatter `name`, or its directory's name when that is missing. */
+  /**
+   * The skill's name: its frontmatter `name`, or its directory's name when that is missing.
+   * Whether the name matches the directory is the host validators' concern, not the transform's.
+   */
   readonly name: string;
   /** The parsed `SKILL.md`. */
   readonly file: SkillFile;
   /** The declared audience, or `undefined` when the declaration cannot be used as written. */
   readonly declaration: SkillAudienceDeclaration | undefined;
-  /** The skill's existing `agents/openai.yaml`, when it has one. */
-  readonly codexPolicyFile: string | undefined;
+  /** The skill's existing `agents/openai.yaml`. */
+  readonly codexPolicyFile: CodexPolicyFileSource;
 }
+
+/** The host a projection is for, as the audience transform needs to know it. */
+export type AudienceHost =
+  | {
+      /** A host the capability grid describes. */
+      readonly kind: 'grid';
+      readonly id: HostId;
+    }
+  | {
+      /** A host the unified model does not cover yet (spec section 4.2). */
+      readonly kind: 'uncovered';
+      /** How the host is named in a diagnostic. */
+      readonly label: string;
+    };
 
 /** What the audience transform produced for one host. */
 export interface HostAudienceResult {
@@ -290,24 +331,37 @@ function parentDir(dir: string): string {
   return dir.slice(0, dir.lastIndexOf('/') + 1);
 }
 
-/** A copy of the skill's `SKILL.md` without the source keys, with any further edits applied. */
-function renderHostSkillFile(
-  skill: SourceSkill,
-  edits: { readonly name?: string; readonly key?: { key: string; value: boolean } },
+/**
+ * A copy of the skill's `SKILL.md` without the source keys, with any further edits applied.
+ *
+ * @throws If the frontmatter cannot be written without the source keys, for example when another
+ *   key refers to an anchor set on one of them. The reader of the plugin's skills calls this once
+ *   per skill and reports the failure, so the transform never meets it.
+ */
+export function renderHostSkillFile(
+  skill: Pick<SourceSkill, 'file'>,
+  edits: { readonly name?: string; readonly key?: { key: string; value: boolean } } = {},
 ): string {
-  const { frontmatter, body } = skill.file;
-  if (frontmatter === undefined) return body;
+  const { frontmatter } = skill.file;
+  if (frontmatter === undefined) return renderSkillFile(skill.file);
   const copy = frontmatter.clone();
-  for (const key of SOURCE_KEYS) copy.delete(key);
+  for (const key of SOURCE_KEYS) removeFrontmatterKey(copy, key);
   if (edits.name !== undefined) copy.set('name', edits.name);
   if (edits.key !== undefined) copy.set(edits.key.key, edits.key.value);
-  return renderSkillFile({ frontmatter: copy, body });
+  return renderSkillFile({ ...skill.file, frontmatter: copy });
+}
+
+/** Whether the skill's frontmatter states either source key. */
+function statesSourceKey(skill: SourceSkill): boolean {
+  const { frontmatter } = skill.file;
+  return frontmatter !== undefined && SOURCE_KEYS.some((key) => frontmatter.has(key));
 }
 
 /**
  * The content of `agents/openai.yaml` with implicit invocation turned off, keeping whatever else
- * an existing file states. Returns `undefined` when the existing file already says so, and a
- * problem when the existing file cannot be edited safely.
+ * an existing file states and its line endings. Returns `undefined` when the existing file already
+ * says so, and a problem when the existing file cannot be edited safely. A `policy` key with no
+ * value is an empty mapping waiting to be filled.
  */
 function codexPolicyFileContent(
   existing: string | undefined,
@@ -317,23 +371,125 @@ function codexPolicyFileContent(
   if (firstError !== undefined) {
     return { problem: `is not valid YAML: ${firstError.message}` };
   }
-  try {
-    if (document.getIn(['policy', 'allow_implicit_invocation']) === false) {
-      return { content: undefined };
-    }
-    document.setIn(['policy', 'allow_implicit_invocation'], false);
-  } catch {
+  if (document.contents !== null && !isMap(document.contents)) {
+    return { problem: 'does not hold a mapping of keys at its top level' };
+  }
+  const policy: unknown = document.get('policy', true);
+  if (isScalar(policy) && policy.value === null) {
+    document.delete('policy');
+  } else if (policy !== undefined && !isMap(policy)) {
     return { problem: 'does not hold a mapping at `policy`' };
   }
-  return { content: document.toString({ lineWidth: 0 }) };
+  if (document.getIn(['policy', 'allow_implicit_invocation']) === false) {
+    return { content: undefined };
+  }
+  document.setIn(['policy', 'allow_implicit_invocation'], false);
+  const content = document.toString({ lineWidth: 0 });
+  return {
+    content: existing?.includes('\r\n') === true ? content.replaceAll('\n', '\r\n') : content,
+  };
+}
+
+/**
+ * The Claude Code frontmatter keys an author may have written by hand, and the audience each one
+ * restricts a skill to when it holds the given value.
+ */
+const AUTHORED_RESTRICTIONS = [
+  { key: 'disable-model-invocation', value: true, restrictsTo: 'user' },
+  { key: 'user-invocable', value: false, restrictsTo: 'agent' },
+] as const;
+
+/**
+ * Reports authored Claude Code invocation keys that disagree with the skill's declared audience.
+ *
+ * Host keys an author writes by hand are passed through to every host unchanged; only the declared
+ * audience is projected. Where a hand-written key restricts the skill differently from the
+ * declaration, the hosts end up disagreeing and the outcome report, which describes the declared
+ * audience, would overstate what was delivered. The cases are:
+ *
+ * - a key that restricts the skill to the other audience than the declared one: on Claude Code
+ *   both keys are then set, and nobody can invoke the skill;
+ * - a restricting key on a skill whose audience is `both`, stated or by default: Claude Code
+ *   restricts the skill, and no other host does.
+ *
+ * Findings are `soft` and concern the source, not one host. A skill whose declaration cannot be
+ * used is reported by the declaration's reader instead.
+ */
+export function authoredRestrictionConflicts(
+  skill: SourceSkill,
+  values: Readonly<Record<string, unknown>>,
+  plugin: string,
+): Finding[] {
+  const { declaration } = skill;
+  if (declaration === undefined) return [];
+  const findings: Finding[] = [];
+  for (const { key, value, restrictsTo } of AUTHORED_RESTRICTIONS) {
+    if (values[key] !== value || declaration.audience === restrictsTo) continue;
+    const stated = `${key}: ${String(value)}`;
+    findings.push({
+      severity: 'soft',
+      code: 'skill-audience-conflict',
+      plugin,
+      message:
+        declaration.audience === 'both'
+          ? `skill "${skill.name}": ${stated} restricts the skill to the ${restrictsTo} on Claude Code only; its declared audience is both, so other hosts do not restrict it`
+          : `skill "${skill.name}": ${stated} restricts the skill to the ${restrictsTo}, but its declared audience is ${declaration.audience}; on Claude Code neither the user nor the agent can then invoke it`,
+      hint:
+        declaration.audience === 'both'
+          ? `replace ${stated} with audience: ${restrictsTo} to restrict the skill on every host that can`
+          : `remove ${stated}, or change audience to match it`,
+    });
+  }
+  return findings;
+}
+
+/**
+ * What a host the unified model does not cover yet gets for one skill: the skill is emitted with
+ * the source keys removed, and a restriction it declares, or one that cannot be read, is reported
+ * as not enforced there.
+ *
+ * This is the one place that decides how such a host treats a restricted skill. Those hosts are
+ * re-expressed against the model later (spec section 4.2), and until then nothing here can enforce
+ * an audience on them; whether the skill should be left out instead (spec section 3) is undecided.
+ * Switching to omission means returning a `remove` of `skill.dir` here in place of the write.
+ */
+function projectOntoUncoveredHost(
+  skill: SourceSkill,
+  label: string,
+  plugin: string,
+): { readonly changes: HostFileChange[]; readonly findings: Finding[] } {
+  const changes: HostFileChange[] = statesSourceKey(skill)
+    ? [{ kind: 'write', path: `${skill.dir}/SKILL.md`, content: renderHostSkillFile(skill) }]
+    : [];
+  const { declaration } = skill;
+  if (declaration?.audience === 'both') return { changes, findings: [] };
+  const intent =
+    declaration === undefined
+      ? 'its audience declaration cannot be used as written, and the skill is emitted there for both the user and the agent'
+      : `it is declared for the ${declaration.audience} only, and that restriction is not enforced there: the skill is emitted for both the user and the agent`;
+  return {
+    changes,
+    findings: [
+      {
+        severity: 'soft',
+        code: 'skill-audience-unenforced',
+        plugin,
+        message: `skill "${skill.name}" on ${label}: ${intent}`,
+        hint: `confirm the skill may be invoked by both the user and the agent on ${label}, or stop targeting ${label} with this plugin`,
+      },
+    ],
+  };
 }
 
 /**
  * Projects every skill's audience onto one host.
  *
- * `host` is the grid's identifier for the host, or `undefined` for a host the grid does not
- * describe. For the latter only the source keys are removed and nothing is reported (spec section
- * 4.2: those hosts are re-expressed against the model later).
+ * `skillsEntries` names everything directly under the plugin's `skills/` directory, whether or not
+ * it is a readable skill, so that a renamed skill is never moved onto something that is already
+ * there.
+ *
+ * For a host the unified model does not cover yet, only the source keys are removed, no outcome is
+ * reported, and a restriction that is therefore not enforced is reported as a `soft` finding.
  *
  * For a host the grid describes, the result holds one outcome per skill with a usable declaration.
  * A skill whose declaration cannot be used is left out of the host's output without an outcome: its
@@ -342,17 +498,29 @@ function codexPolicyFileContent(
  *
  * A `hard` finding means the build fails for this host (spec section 5.1); the skill it concerns
  * is then reported as left out.
+ *
+ * Changes are ordered so that they can be applied one after another: removals, then moves (a
+ * directory is moved away before another is moved onto its path), then writes.
  */
 export function projectAudienceForHost(
   grid: Grid,
-  host: HostId | undefined,
+  audienceHost: AudienceHost,
   skills: readonly SourceSkill[],
+  skillsEntries: readonly string[],
   plugin: string,
 ): HostAudienceResult {
-  if (host === undefined) {
-    return { changes: skills.flatMap(sourceKeyRemoval), outcomes: [], findings: [] };
+  if (audienceHost.kind === 'uncovered') {
+    const projected = skills.map((skill) =>
+      projectOntoUncoveredHost(skill, audienceHost.label, plugin),
+    );
+    return {
+      changes: projected.flatMap((item) => item.changes),
+      outcomes: [],
+      findings: projected.flatMap((item) => item.findings),
+    };
   }
 
+  const host = audienceHost.id;
   const label = HOST_LABELS[host];
   const makeFinding = (
     severity: Finding['severity'],
@@ -452,7 +620,11 @@ export function projectAudienceForHost(
     };
 
     if (decision.control?.kind === 'codex-policy-file') {
-      const policy = codexPolicyFileContent(skill.codexPolicyFile);
+      const source = skill.codexPolicyFile;
+      const policy =
+        source.kind === 'unusable'
+          ? { problem: source.problem }
+          : codexPolicyFileContent(source.kind === 'file' ? source.content : undefined);
       if ('problem' in policy) {
         plan.emitted = false;
         plan.outcome = leftOut(
@@ -472,63 +644,117 @@ export function projectAudienceForHost(
     return plan;
   });
 
-  checkPrefixedNames(plans, (skill, message, hint) =>
+  checkPrefixedNames(plans, skillsEntries, label, (skill, message, hint) =>
     leftOut(skill, makeFinding('hard', 'skill-audience-prefix-invalid', skill, message, hint)),
   );
 
   const outcomes = plans.flatMap((plan) => (plan.outcome === undefined ? [] : [plan.outcome]));
   return {
-    changes: plans.flatMap(planChanges),
+    changes: orderedChanges(plans),
     outcomes,
     findings: outcomes.flatMap((outcome) => outcome.findings),
   };
 }
 
 /**
- * Applies the build failures of the prefix fallback (spec section 5.1): a prefixed name must still
- * be a valid skill name, fit in 64 characters, and not be the name or directory of another skill in
- * the same host's output. A skill that fails is taken out of the output and reported as left out,
- * with a `hard` finding for each rule it breaks.
+ * Applies the build failures of the prefix fallback (spec section 5.1). A prefixed name must:
+ *
+ * - still be a valid skill name;
+ * - fit in 64 characters;
+ * - not be the name of another skill in the same host's output;
+ * - not be the name of anything that stays under `skills/` on that host, since the skill's
+ *   directory takes the prefixed name too. An entry stays unless it is a skill this host leaves
+ *   out or itself moves under the prefix; a directory without a readable skill, a file and a skill
+ *   emitted in place all stay;
+ * - not be one of a set of renames that land on each other's directories in a cycle, which no
+ *   order of moves can apply.
+ *
+ * A skill that fails is taken out of the output and reported as left out, with a `hard` finding for
+ * each rule it breaks.
  */
 function checkPrefixedNames(
   plans: SkillPlan[],
+  skillsEntries: readonly string[],
+  label: string,
   failure: (skill: SourceSkill, message: string, hint: string) => FeatureOutcome,
 ): void {
   const emitted = plans.filter((plan) => plan.emitted);
+  const prefixed = emitted.filter((plan) => plan.prefixed);
   const failures = new Map<SkillPlan, FeatureOutcome[]>();
   const fail = (plan: SkillPlan, message: string, hint: string): void => {
     failures.set(plan, [...(failures.get(plan) ?? []), failure(plan.skill, message, hint)]);
   };
-  const renameHint = `rename the skill, or remove audience-fallback: widen to leave it out of this host instead`;
+  const leaveOutHint = `remove audience-fallback: widen to leave it out of ${label} instead`;
+  const renameHint = `rename one of the two, or ${leaveOutHint}`;
 
-  for (const plan of emitted) {
-    if (!plan.prefixed) continue;
+  const planByDirName = new Map(plans.map((plan) => [baseName(plan.skill.dir), plan]));
+  /** Entries under `skills/` that this host removes or moves away before anything lands there. */
+  const vacated = (entry: string): boolean => {
+    const owner = planByDirName.get(entry);
+    return owner !== undefined && (!owner.emitted || owner.prefixed);
+  };
+
+  for (const plan of prefixed) {
     const { outputName } = plan;
     if (!SKILL_NAME_RE.test(outputName)) {
       fail(
         plan,
         `the prefixed name "${outputName}" is not a valid skill name: names use lowercase letters, digits and single hyphens`,
-        renameHint,
+        `rename the skill, or ${leaveOutHint}`,
       );
     }
     if (outputName.length > MAX_SKILL_NAME_LENGTH) {
       fail(
         plan,
         `the prefixed name "${outputName}" is ${String(outputName.length)} characters long, over the ${String(MAX_SKILL_NAME_LENGTH)}-character limit for a skill name`,
-        `shorten the skill's name to ${String(MAX_SKILL_NAME_LENGTH - AGENT_ONLY_PREFIX.length)} characters or fewer, or remove audience-fallback: widen to leave it out of this host instead`,
+        `shorten the skill's name to ${String(MAX_SKILL_NAME_LENGTH - AGENT_ONLY_PREFIX.length)} characters or fewer, or ${leaveOutHint}`,
       );
     }
     for (const other of emitted) {
-      if (other === plan) continue;
-      const otherDirName = other.prefixed ? other.outputName : baseName(other.skill.dir);
-      if (other.outputName === outputName || otherDirName === outputName) {
+      if (other !== plan && other.outputName === outputName) {
         fail(
           plan,
-          `the prefixed name "${outputName}" conflicts with skill "${other.skill.name}" (${other.skill.dir}), which has that name in this host's output`,
+          `the prefixed name "${outputName}" conflicts with skill "${other.skill.name}" (${other.skill.dir}), which has that name on ${label}`,
           renameHint,
         );
       }
     }
+    const occupant = planByDirName.get(outputName);
+    if (
+      skillsEntries.includes(outputName) &&
+      !vacated(outputName) &&
+      // A skill emitted in place under its own matching name is already reported above.
+      occupant?.outputName !== outputName
+    ) {
+      fail(
+        plan,
+        occupant === undefined
+          ? `the prefixed name "${outputName}" conflicts with skills/${outputName}, which is already in the plugin`
+          : `the prefixed name "${outputName}" conflicts with skill "${occupant.skill.name}" (${occupant.skill.dir}), whose directory has that name on ${label}`,
+        renameHint,
+      );
+    }
+  }
+
+  // Renames that pass every rule above may still chain: one skill's new directory is another's
+  // old one. Peel off renames whose target path is free; whatever is left forms a cycle.
+  // A skill whose directory already has the prefixed name stays where it is.
+  let pending = prefixed.filter(
+    (plan) => !failures.has(plan) && baseName(plan.skill.dir) !== plan.outputName,
+  );
+  for (;;) {
+    const blockedPaths = new Set(pending.map((plan) => baseName(plan.skill.dir)));
+    const free = pending.filter((plan) => !blockedPaths.has(plan.outputName));
+    if (free.length === 0) break;
+    pending = pending.filter((plan) => !free.includes(plan));
+  }
+  for (const plan of pending) {
+    const occupant = planByDirName.get(plan.outputName);
+    fail(
+      plan,
+      `the prefixed name "${plan.outputName}" conflicts with skill "${occupant?.skill.name ?? plan.outputName}" (skills/${plan.outputName}), and the two renames cannot both be applied`,
+      renameHint,
+    );
   }
 
   for (const [plan, outcomes] of failures) {
@@ -539,39 +765,55 @@ function checkPrefixedNames(
   }
 }
 
-/** The changes that carry one planned skill into a host's output. */
-function planChanges(plan: SkillPlan): HostFileChange[] {
-  const { skill } = plan;
-  if (!plan.emitted) return [{ kind: 'remove', path: skill.dir }];
+/**
+ * The changes that carry every planned skill into a host's output, in an order that can be applied
+ * one change at a time: removals first, so that a left-out skill's path is free; then moves, each
+ * directory moved away before another is moved onto its path; then writes, at the paths the moves
+ * produced.
+ */
+function orderedChanges(plans: readonly SkillPlan[]): HostFileChange[] {
+  const removes: HostFileChange[] = [];
+  const writes: HostFileChange[] = [];
+  let pendingMoves: { readonly from: string; readonly to: string }[] = [];
 
-  const changes: HostFileChange[] = [];
-  let dir = skill.dir;
-  if (plan.prefixed) {
-    dir = `${parentDir(skill.dir)}${plan.outputName}`;
-    changes.push({ kind: 'move', from: skill.dir, to: dir });
-  }
-  const content = renderHostSkillFile(skill, {
-    ...(plan.prefixed ? { name: plan.outputName } : {}),
-    ...(plan.frontmatterKey !== undefined ? { key: plan.frontmatterKey } : {}),
-  });
-  if (content !== renderSkillFile(skill.file)) {
-    changes.push({ kind: 'write', path: `${dir}/SKILL.md`, content });
-  }
-  if (plan.policyFileContent !== undefined) {
-    changes.push({
-      kind: 'write',
-      path: `${dir}/${CODEX_POLICY_FILE}`,
-      content: plan.policyFileContent,
+  for (const plan of plans) {
+    const { skill } = plan;
+    if (!plan.emitted) {
+      removes.push({ kind: 'remove', path: skill.dir });
+      continue;
+    }
+    let dir = skill.dir;
+    if (plan.prefixed && baseName(skill.dir) !== plan.outputName) {
+      dir = `${parentDir(skill.dir)}${plan.outputName}`;
+      pendingMoves.push({ from: skill.dir, to: dir });
+    }
+    const content = renderHostSkillFile(skill, {
+      ...(plan.prefixed ? { name: plan.outputName } : {}),
+      ...(plan.frontmatterKey !== undefined ? { key: plan.frontmatterKey } : {}),
     });
+    if (plan.prefixed || plan.frontmatterKey !== undefined || statesSourceKey(skill)) {
+      writes.push({ kind: 'write', path: `${dir}/SKILL.md`, content });
+    }
+    if (plan.policyFileContent !== undefined) {
+      writes.push({
+        kind: 'write',
+        path: `${dir}/${CODEX_POLICY_FILE}`,
+        content: plan.policyFileContent,
+      });
+    }
   }
-  return changes;
-}
 
-/** For a host outside the grid: the skill's `SKILL.md` without the source keys, when it has any. */
-function sourceKeyRemoval(skill: SourceSkill): HostFileChange[] {
-  const { frontmatter } = skill.file;
-  if (frontmatter === undefined || !SOURCE_KEYS.some((key) => frontmatter.has(key))) return [];
-  return [
-    { kind: 'write', path: `${skill.dir}/SKILL.md`, content: renderHostSkillFile(skill, {}) },
-  ];
+  const moves: HostFileChange[] = [];
+  while (pendingMoves.length > 0) {
+    const sources = new Set(pendingMoves.map((move) => move.from));
+    // The name checks leave no cycle, so some move always has a free destination.
+    const ready = pendingMoves.filter((move) => !sources.has(move.to));
+    if (ready.length === 0) {
+      throw new Error('skill renames form a cycle that the name checks should have rejected');
+    }
+    moves.push(...ready.map((move) => ({ kind: 'move' as const, ...move })));
+    pendingMoves = pendingMoves.filter((move) => !ready.includes(move));
+  }
+
+  return [...removes, ...moves, ...writes];
 }

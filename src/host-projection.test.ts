@@ -6,7 +6,7 @@
  *
  * - §4: one outcome per feature per targeted host; `unavailable` is reported with `[omitted]`.
  * - §4.1: reports are scoped to targeted hosts only.
- * - §4.2: Cursor, Gemini CLI and Kiro are re-expressed against the model later, so nothing is
+ * - §4.2: Cursor, Gemini CLI and Kiro are re-expressed against the model later, so no outcome is
  *   reported for them.
  * - §5.1: the audience table, the omission default with its warning, and the `agent-only-` prefix.
  * - §5.3: `audience` and `audience-fallback` exist only in the source.
@@ -47,15 +47,32 @@ function skillMd(name: string, extra = ''): string {
   return `---\nname: ${name}\ndescription: Does ${name}.\n${extra}---\n# ${name}\n`;
 }
 
-/** Applies a host's changes, in order, to a fresh copy of the plugin, and returns the copy. */
+/**
+ * Applies a host's changes, in order, to a fresh copy of the plugin, as the change vocabulary
+ * defines them: a write creates parent directories, a move's destination never exists, a removed
+ * path exists, and an unknown kind is rejected. Links are copied as links. Returns the copy.
+ */
 function applyTo(host: HostProjection): string {
   const dest = path.join(workDir, `out-${host.target}`);
-  fs.cpSync(pluginDir, dest, { recursive: true });
+  fs.cpSync(pluginDir, dest, { recursive: true, verbatimSymlinks: true });
   const abs = (rel: string) => path.join(dest, ...rel.split('/'));
+  const exists = (rel: string) => fs.lstatSync(abs(rel), { throwIfNoEntry: false }) !== undefined;
   for (const change of host.changes satisfies readonly HostFileChange[]) {
-    if (change.kind === 'write') write(dest, change.path, change.content);
-    else if (change.kind === 'remove') fs.rmSync(abs(change.path), { recursive: true });
-    else fs.renameSync(abs(change.from), abs(change.to));
+    switch (change.kind) {
+      case 'write':
+        write(dest, change.path, change.content);
+        break;
+      case 'remove':
+        if (!exists(change.path)) throw new Error(`remove of a missing path: ${change.path}`);
+        fs.rmSync(abs(change.path), { recursive: true });
+        break;
+      case 'move':
+        if (exists(change.to)) throw new Error(`move onto an existing path: ${change.to}`);
+        fs.renameSync(abs(change.from), abs(change.to));
+        break;
+      default:
+        throw new Error(`unknown change kind: ${JSON.stringify(change satisfies never)}`);
+    }
   }
   return dest;
 }
@@ -111,7 +128,8 @@ describe('projectPluginForHosts: one skill of each audience', () => {
       ['review', 'native', []],
       ['triage', 'native', []],
     ]);
-    expect(claude.outcomes.every((o) => o.host === 'claude-code')).toBe(true);
+    expect(claude.host).toBe('claude-code');
+    expect(claude.outcomes.every((o) => o.host === claude.host)).toBe(true);
     expect(claude.outcomes.every((o) => o.feature === 'skills.audience')).toBe(true);
 
     const out = applyTo(claude);
@@ -139,7 +157,8 @@ describe('projectPluginForHosts: one skill of each audience', () => {
       ['review', 'projection', ['widened']],
       ['triage', 'unavailable', ['omitted']],
     ]);
-    expect(codex.outcomes.every((o) => o.host === 'codex')).toBe(true);
+    expect(codex.host).toBe('codex');
+    expect(codex.outcomes.every((o) => o.host === codex.host)).toBe(true);
     expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'skill-audience-widened'],
       ['soft', 'skill-audience-omitted'],
@@ -176,8 +195,14 @@ describe('projectPluginForHosts: one skill of each audience', () => {
     expect(findings).toEqual([]);
     expect(hosts.map((host) => host.target)).toEqual(targets);
     for (const host of hosts) {
+      expect(host.host).toBeUndefined();
       expect(host.outcomes).toEqual([]);
-      expect(host.findings).toEqual([]);
+      // Nothing on these hosts enforces an audience, so each restricted skill is a warning (§3).
+      expect(host.findings.map((f) => [f.severity, f.code])).toEqual([
+        ['soft', 'skill-audience-unenforced'],
+        ['soft', 'skill-audience-unenforced'],
+        ['soft', 'skill-audience-unenforced'],
+      ]);
       const out = applyTo(host);
       expect(tree(out)).toEqual(tree(pluginDir));
       for (const name of ['deploy', 'triage', 'review', 'plain']) {
@@ -193,7 +218,7 @@ describe('projectPluginForHosts: one skill of each audience', () => {
     for (const host of hosts) {
       const out = applyTo(host);
       for (const file of tree(out).filter((rel) => rel.endsWith('/SKILL.md'))) {
-        expect(read(out, file)).not.toMatch(/^audience(-fallback)?:/m);
+        expect(read(out, file)).not.toMatch(/^["']?audience(-fallback)?["']?\s*:/m);
       }
     }
   });
@@ -233,7 +258,9 @@ describe('projectPluginForHosts: a plugin that states no audience', () => {
     write(pluginDir, '.claude-plugin/plugin.json', '{"name":"ops"}\n');
     const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
     expect(findings).toEqual([]);
-    expect(hosts).toEqual([{ target: 'claude', changes: [], outcomes: [], findings: [] }]);
+    expect(hosts).toEqual([
+      { target: 'claude', host: 'claude-code', changes: [], outcomes: [], findings: [] },
+    ]);
   });
 });
 
@@ -316,5 +343,265 @@ describe('projectPluginForHosts: prefix failures fail the build for that host on
     expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
     expect(hard[0]?.message).toContain('"foo"');
     expect(hard[0]?.message).toContain('"agent-only-foo"');
+  });
+});
+
+describe('projectPluginForHosts: a declaration that could go unread is reported (§3)', () => {
+  const HIDDEN = [
+    [
+      'a byte-order mark',
+      '\uFEFF---\nname: deploy\ndescription: Does deploy.\naudience: user\n---\nBody.\n',
+    ],
+  ] as const;
+
+  it.each(HIDDEN)('reads the declaration behind %s', (_label, content) => {
+    write(pluginDir, 'skills/deploy/SKILL.md', content);
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'cursor'] });
+    expect(findings).toEqual([]);
+    const out = applyTo(hostFor(hosts, 'claude'));
+    expect(read(out, 'skills/deploy/SKILL.md')).toBe(
+      '\uFEFF---\nname: deploy\ndescription: Does deploy.\ndisable-model-invocation: true\n---\nBody.\n',
+    );
+    expect(read(applyTo(hostFor(hosts, 'cursor')), 'skills/deploy/SKILL.md')).toBe(
+      '\uFEFF---\nname: deploy\ndescription: Does deploy.\n---\nBody.\n',
+    );
+  });
+
+  it.each([
+    ['a blank line before the fence', '\n---\nname: deploy\naudience: user\n---\nBody.\n'],
+    ['a fence that is never closed', '---\nname: deploy\naudience: user\n\nBody.\n'],
+  ])('refuses %s instead of reading the skill as unrestricted', (_label, content) => {
+    write(pluginDir, 'skills/deploy/SKILL.md', content);
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid', plugin: 'ops' });
+    expect(findings[0]?.message).toContain('skills/deploy/SKILL.md');
+    // No outcome claims the audience was honoured.
+    expect(hosts.map((host) => host.outcomes)).toEqual([[], []]);
+  });
+
+  it('reports frontmatter that cannot be written without its audience key (a YAML alias)', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      '---\nname: deploy\naudience: &who user\nmetadata:\n  owner: *who\n---\nBody.\n',
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'gemini'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(findings[0]?.message).toContain('skills/deploy/SKILL.md');
+    expect(hosts.map((host) => [host.changes, host.outcomes])).toEqual([
+      [[], []],
+      [[], []],
+    ]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('reports a SKILL.md it has no permission to read', () => {
+    write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+    const file = path.join(pluginDir, 'skills', 'deploy', 'SKILL.md');
+    fs.chmodSync(file, 0o000);
+    try {
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+      expect(findings[0]?.message).toContain('skills/deploy/SKILL.md');
+    } finally {
+      fs.chmodSync(file, 0o644);
+    }
+  });
+
+  it.each(['skills/group/deploy/SKILL.md', 'SKILL.md', 'extra/deploy/SKILL.md'])(
+    'reports an audience stated in %s, where skills are not read',
+    (location) => {
+      write(pluginDir, location, skillMd('deploy', 'audience: user\n'));
+      write(pluginDir, 'skills/plain/SKILL.md', skillMd('plain'));
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: 'hard',
+        code: 'skill-location-unsupported',
+        plugin: 'ops',
+      });
+      expect(findings[0]?.message).toContain(location);
+      expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['plain', 'native', []]]);
+    },
+  );
+
+  it('does not report a SKILL.md elsewhere that states no audience, or one in a dependency', () => {
+    write(pluginDir, 'skills/group/deploy/SKILL.md', skillMd('deploy'));
+    write(pluginDir, 'node_modules/dep/SKILL.md', skillMd('dep', 'audience: user\n'));
+    expect(projectPluginForHosts({ pluginDir, targets: ['claude'] }).findings).toEqual([]);
+  });
+
+  it('reports two skills that state the same name, naming both directories', () => {
+    write(pluginDir, 'skills/a/SKILL.md', skillMd('same'));
+    write(pluginDir, 'skills/b/SKILL.md', skillMd('same'));
+    const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'skill-name-duplicate' });
+    expect(findings[0]?.message).toContain('"same"');
+    expect(findings[0]?.message).toContain('skills/a');
+    expect(findings[0]?.message).toContain('skills/b');
+  });
+
+  it('reports a hand-written host key that contradicts the declaration', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\nuser-invocable: false\n'),
+    );
+    const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+    expect(findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+  });
+
+  it('rejects a plugin directory that does not exist', () => {
+    expect(() =>
+      projectPluginForHosts({ pluginDir: path.join(workDir, 'missing'), targets: ['claude'] }),
+    ).toThrow(/does not exist/);
+  });
+});
+
+describe('projectPluginForHosts: links (the Codex docs: symlinked skill folders are followed)', () => {
+  it('projects a skill directory that is a link to a directory inside the plugin', () => {
+    write(pluginDir, 'shared/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+    fs.mkdirSync(path.join(pluginDir, 'skills'), { recursive: true });
+    fs.symlinkSync('../shared/deploy', path.join(pluginDir, 'skills', 'deploy'));
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+    expect(findings).toEqual([]);
+    expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['deploy', 'native', []]]);
+    expect(read(applyTo(hostFor(hosts, 'claude')), 'skills/deploy/SKILL.md')).toBe(
+      '---\nname: deploy\ndescription: Does deploy.\ndisable-model-invocation: true\n---\n# deploy\n',
+    );
+    expect(read(applyTo(hostFor(hosts, 'codex')), 'skills/deploy/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
+  });
+
+  it('refuses a skill directory that is a link out of the plugin', () => {
+    const outside = path.join(workDir, 'outside', 'deploy');
+    write(outside, 'SKILL.md', skillMd('deploy', 'audience: user\n'));
+    fs.mkdirSync(path.join(pluginDir, 'skills'), { recursive: true });
+    fs.symlinkSync(outside, path.join(pluginDir, 'skills', 'deploy'));
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid', plugin: 'ops' });
+    expect(findings[0]?.message).toContain('skills/deploy');
+    expect(hosts.map((host) => [host.changes, host.outcomes])).toEqual([
+      [[], []],
+      [[], []],
+    ]);
+  });
+
+  it('refuses a SKILL.md that is a link, so that no write lands on the link target', () => {
+    const outside = path.join(workDir, 'outside.md');
+    fs.writeFileSync(outside, skillMd('deploy', 'audience: user\n'));
+    fs.mkdirSync(path.join(pluginDir, 'skills', 'deploy'), { recursive: true });
+    fs.symlinkSync(outside, path.join(pluginDir, 'skills', 'deploy', 'SKILL.md'));
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(findings[0]?.message).toContain('skills/deploy/SKILL.md');
+    expect(hostFor(hosts, 'claude').changes).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a link',
+      (dir: string) => {
+        fs.writeFileSync(path.join(workDir, 'policy.yaml'), 'interface: {}\n');
+        fs.mkdirSync(path.join(dir, 'agents'));
+        fs.symlinkSync(path.join(workDir, 'policy.yaml'), path.join(dir, 'agents', 'openai.yaml'));
+      },
+    ],
+    [
+      'a directory',
+      (dir: string) => fs.mkdirSync(path.join(dir, 'agents', 'openai.yaml'), { recursive: true }),
+    ],
+    [
+      'under an agents entry that is a file',
+      (dir: string) => {
+        fs.writeFileSync(path.join(dir, 'agents'), '');
+      },
+    ],
+  ])('fails Codex, and writes nothing, when agents/openai.yaml is %s', (_label, arrange) => {
+    write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+    arrange(path.join(pluginDir, 'skills', 'deploy'));
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings).toHaveLength(1);
+    expect(codex.findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
+    expect(codex.findings[0]?.message).toContain('skills/deploy/agents/openai.yaml');
+    expect(codex.changes.some((change) => change.kind === 'write')).toBe(false);
+    // Claude Code does not use the file, so it is unaffected.
+    expect(hostFor(hosts, 'claude').findings).toEqual([]);
+  });
+});
+
+describe('projectPluginForHosts: every change list can be applied (§5.1 directory renames)', () => {
+  const WIDEN = 'audience: agent\naudience-fallback: widen\n';
+
+  it('two widened skills, one named as the other is prefixed', () => {
+    write(pluginDir, 'skills/a/SKILL.md', skillMd('a', WIDEN));
+    write(pluginDir, 'skills/agent-only-a/SKILL.md', skillMd('agent-only-a', WIDEN));
+    const codex = hostFor(projectPluginForHosts({ pluginDir, targets: ['codex'] }).hosts, 'codex');
+    expect(codex.findings.filter((f) => f.severity === 'hard')).toEqual([]);
+    const out = applyTo(codex);
+    expect(tree(out)).toEqual([
+      'skills/agent-only-a/SKILL.md',
+      'skills/agent-only-agent-only-a/SKILL.md',
+    ]);
+    expect(read(out, 'skills/agent-only-a/SKILL.md')).toBe(
+      '---\nname: agent-only-a\ndescription: Does a.\n---\n# a\n',
+    );
+    expect(read(out, 'skills/agent-only-agent-only-a/SKILL.md')).toBe(
+      '---\nname: agent-only-agent-only-a\ndescription: Does agent-only-a.\n---\n# agent-only-a\n',
+    );
+  });
+
+  it('a directory without a SKILL.md already has the prefixed name: the build fails for Codex', () => {
+    write(pluginDir, 'skills/a/SKILL.md', skillMd('a', WIDEN));
+    write(pluginDir, 'skills/agent-only-a/notes.txt', 'assets only\n');
+    const codex = hostFor(projectPluginForHosts({ pluginDir, targets: ['codex'] }).hosts, 'codex');
+    const hard = codex.findings.filter((f) => f.severity === 'hard');
+    expect(hard).toHaveLength(1);
+    expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
+    expect(hard[0]?.message).toContain('"a"');
+    expect(hard[0]?.message).toContain('skills/agent-only-a');
+    // The list still applies, and leaves the other directory alone.
+    expect(tree(applyTo(codex))).toEqual(['skills/agent-only-a/notes.txt']);
+  });
+
+  it('the prefixed name belongs to a skill with an unusable declaration: that skill is removed first', () => {
+    write(pluginDir, 'skills/a/SKILL.md', skillMd('a', WIDEN));
+    write(
+      pluginDir,
+      'skills/agent-only-a/SKILL.md',
+      skillMd('agent-only-a', 'audience: everyone\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings.map((f) => [f.severity, f.code])).toEqual([['hard', 'skill-audience-invalid']]);
+    const out = applyTo(hostFor(hosts, 'codex'));
+    expect(tree(out)).toEqual(['skills/agent-only-a/SKILL.md']);
+    // What is at that path is the widened skill, not the one with the unusable declaration.
+    expect(read(out, 'skills/agent-only-a/SKILL.md')).toBe(
+      '---\nname: agent-only-a\ndescription: Does a.\n---\n# a\n',
+    );
+  });
+
+  it('the prefixed name belongs to a skill with unreadable frontmatter: the build fails for Codex', () => {
+    write(pluginDir, 'skills/a/SKILL.md', skillMd('a', WIDEN));
+    write(pluginDir, 'skills/agent-only-a/SKILL.md', '---\nname: [unclosed\n---\nBody.\n');
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings.map((f) => [f.severity, f.code])).toEqual([['hard', 'schema-invalid']]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.filter((f) => f.severity === 'hard').map((f) => f.code)).toEqual([
+      'skill-audience-prefix-invalid',
+    ]);
+    const out = applyTo(codex);
+    expect(tree(out)).toEqual(['skills/agent-only-a/SKILL.md']);
+    expect(read(out, 'skills/agent-only-a/SKILL.md')).toBe('---\nname: [unclosed\n---\nBody.\n');
   });
 });
