@@ -1,0 +1,51 @@
+/**
+ * Keeps `data.generated.ts` in step with the host data files in `data/`.
+ *
+ * The package embeds the grid data in a generated module, so that loading needs no file access and
+ * survives bundling. The data files stay the source of truth: this test fails when the generated
+ * module no longer matches them, and rewrites it when run with `UPDATE_GRID_DATA=1`
+ * (`pnpm run fix:grid-data`).
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { HOST_IDS } from './schema.js';
+
+const GENERATED = new URL('./data.generated.ts', import.meta.url);
+
+/** The generated module's text for the current data files. */
+function renderDataModule(): string {
+  const entries = HOST_IDS.map((host) => {
+    const raw = readFileSync(new URL(`./data/${host}.json`, import.meta.url), 'utf8');
+    const minified = JSON.stringify(JSON.parse(raw) as unknown);
+    return `  '${host}': ${JSON.stringify(minified)},`;
+  });
+  return [
+    '/**',
+    ' * The capability grid data, embedded as JSON text.',
+    ' *',
+    ' * Generated from `data/<host>.json` by `pnpm run fix:grid-data`; do not edit by hand. Each value',
+    ' * is parsed and validated by `loadCapabilityGrid`. The values are typed as plain strings so that',
+    " * the data's literals stay out of the compiled type graph.",
+    ' */',
+    "import type { HostId } from './schema.js';",
+    '',
+    '/** JSON text of each host data file, keyed by host id. */',
+    'export const HOST_DATA_JSON: Readonly<Record<HostId, string>> = {',
+    ...entries,
+    '};',
+    '',
+  ].join('\n');
+}
+
+describe('data.generated.ts', () => {
+  it('matches the host data files', () => {
+    const expected = renderDataModule();
+    if (process.env['UPDATE_GRID_DATA'] === '1') {
+      writeFileSync(GENERATED, expected);
+    }
+    expect(
+      readFileSync(GENERATED, 'utf8') === expected,
+      'data.generated.ts is stale; run `pnpm run fix:grid-data`',
+    ).toBe(true);
+  });
+});

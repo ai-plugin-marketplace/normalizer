@@ -4,6 +4,6 @@
     "outDir": "./dist",
     "rootDir": "./src"
   },
-  "include": ["src/**/*", "src/capability-grid/data/*.json"],
+  "include": ["src/**/*"],
   "exclude": ["src/**/*.test.ts", "src/test-support/**", "dist", "node_modules"]
 }

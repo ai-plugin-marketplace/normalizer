@@ -4,15 +4,17 @@
  * The grid is data. Transforms read it instead of encoding support decisions themselves, so every
  * statement in it carries the evidence it rests on, and the evidence alone decides whether the
  * statement counts as verified (see {@link isVerified}). The schema enforces the shapes that make
- * that decision possible: an evaluation names its host version and sample size, a fidelity list
- * uses only the spec's outcome names, and no statement is accepted without evidence.
+ * that decision possible: an evaluation names its host version, model and sample size, a fidelity
+ * list obeys the spec's rules for implementation and fidelity, and no statement is accepted
+ * without evidence.
  *
  * One JSON document per host lives under `data/`; {@link hostFileSchema} validates each one and
  * {@link gridSchema} validates their assembly.
  *
  * This module is internal to the package. It is not exported from the package root.
  *
- * @see ../../docs/specs/unified-model.md section 7 (the capability grid)
+ * @see ../../docs/specs/unified-model.md section 4 (implementation and fidelity) and section 7
+ *   (the capability grid)
  * @see ../../docs/capability-grid.md
  */
 import { z } from 'zod';
@@ -76,6 +78,16 @@ export const POWER_IDS = [
 /** One hook power; see {@link POWER_IDS}. */
 export type PowerId = (typeof POWER_IDS)[number];
 
+/**
+ * The ways dynamic context can be delivered (spec section 5.4): the host's own form, a hook that
+ * detects activation and injects the output, or an instruction rewritten into the skill body.
+ * Each is a separate statement, because each has its own evidence and its own default.
+ */
+const DYNAMIC_CONTEXT_MECHANISMS = ['native', 'hook', 'bodyRewrite'] as const;
+
+/** One way of delivering dynamic context; see {@link DYNAMIC_CONTEXT_MECHANISMS}. */
+export type DynamicContextMechanism = (typeof DYNAMIC_CONTEXT_MECHANISMS)[number];
+
 const IMPLEMENTATIONS = [
   'native',
   'projection',
@@ -98,11 +110,18 @@ const fidelitySchema = z
 /** A calendar date in ISO 8601 form (`YYYY-MM-DD`): when the evidence was gathered or read. */
 const isoDateSchema = z.iso.date();
 
-/** A host release the evidence applies to, as the host reports its own version. */
+/** A host release, as the host reports its own version. */
 const hostVersionSchema = z.string().min(1);
 
 /** Free text; never empty, so an optional note is either meaningful or absent. */
 const textSchema = z.string().trim().min(1);
+
+/**
+ * A three-valued fact: established true, established false, or not established. Readers treat
+ * `unknown` as the unsafe answer for the question being asked; the field's own documentation says
+ * which answer that is.
+ */
+const triStateSchema = z.union([z.boolean(), z.literal('unknown')]);
 
 /**
  * Where to read the evidence: a URL, or a path relative to the repository root such as an
@@ -119,7 +138,8 @@ const evaluationResultSchema = z.enum(['pass', 'fail', 'conclusive', 'inconclusi
 
 /**
  * A run of a fixed evaluation against the real host. It is the only kind of evidence that can
- * verify a statement, so it must say which host release it ran on and how many trials it counted.
+ * verify a statement, so it must say which host release and model it ran on and how many trials
+ * it counted: results hold per host version and model.
  */
 const evaluationEvidenceSchema = z
   .object({
@@ -128,6 +148,8 @@ const evaluationEvidenceSchema = z
     /** The arm of the evaluation manifest that produced this evidence. */
     arm: textSchema.optional(),
     hostVersion: hostVersionSchema,
+    /** The model the host ran, as the host resolved it. */
+    model: textSchema,
     /** Trials counted toward the result. */
     n: z.number().int().positive(),
     result: evaluationResultSchema,
@@ -137,17 +159,18 @@ const evaluationEvidenceSchema = z
   .strict();
 
 /**
- * Evidence that never verifies a statement on its own:
+ * Evidence that never verifies a statement on its own (spec section 7):
  * - `documentation`: the host's own published documentation;
  * - `source`: reading the host's source code at a stated revision;
- * - `observation`: something seen in a live run that was not a passing evaluation, such as a
- *   smoke run or a fact recorded beside an evaluation's criterion.
+ * - `observation`: something seen in a live run that was not a passing evaluation of the
+ *   statement, such as a smoke run or a fact recorded beside an evaluation's criterion.
  */
 const unverifiedEvidenceSchema = z
   .object({
     kind: z.enum(['documentation', 'source', 'observation']),
     ref: evidenceRefSchema,
     hostVersion: hostVersionSchema.optional(),
+    model: textSchema.optional(),
     /** Runs seen, for an observation. */
     n: z.number().int().positive().optional(),
     date: isoDateSchema,
@@ -171,20 +194,26 @@ const evidenceListSchema = z.array(evidenceSchema).min(1);
 const inheritedEvidenceListSchema = evidenceListSchema.optional();
 
 /**
- * Rules shared by every statement of the form "implementation plus fidelity".
- *
- * An unavailable feature has no emitted form, so it has no fidelity either: what the normalizer
- * builds instead is the author's declared fallback, not a property of the host.
+ * Spec section 4: `unavailable` is always reported with exactly `[omitted]`, and `omitted`
+ * appears with no other implementation.
  */
 function checkImplementationFidelity(
   value: { implementation: Implementation; fidelity: readonly FidelityOutcome[] },
   ctx: z.RefinementCtx,
 ): void {
-  if (value.implementation === 'unavailable' && value.fidelity.length > 0) {
+  if (value.implementation === 'unavailable') {
+    if (value.fidelity.length !== 1 || value.fidelity[0] !== 'omitted') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['fidelity'],
+        message: 'an unavailable implementation has the fidelity list [omitted]',
+      });
+    }
+  } else if (value.fidelity.includes('omitted')) {
     ctx.addIssue({
       code: 'custom',
       path: ['fidelity'],
-      message: 'an unavailable implementation has no fidelity; leave the list empty',
+      message: 'omitted appears only with an unavailable implementation',
     });
   }
 }
@@ -194,82 +223,129 @@ const supportShape = {
   fidelity: fidelitySchema,
   /** How the host expresses the feature, or how the projection assembles it. */
   mechanism: textSchema,
+  /**
+   * The spec requires the author's explicit choice before this form is used, whatever its
+   * evidence (for example, the hook-based dynamic-context projection on Codex, spec section 5.4).
+   */
+  requiresAuthorChoice: z.boolean().optional(),
   evidence: evidenceListSchema,
 };
 
+/** One statement of support, without per-scope overrides. */
+const scopedSupportSchema = z
+  .object(supportShape)
+  .strict()
+  .superRefine(checkImplementationFidelity);
+
 /**
- * How one host supports one skill feature (spec sections 5 and 7). A `projection` is subject to
- * the evidence gate: it counts as verified, and is enabled by default, only with a passing
- * evaluation. A `native` mapping is enabled by default and stays unverified until evaluated.
+ * How one host supports one skill feature (spec sections 5 and 7). A fact may differ by
+ * installation scope; an override in `scopes` replaces the whole statement, with its own
+ * evidence, for skills in that scope.
+ *
+ * A `projection` is subject to the evidence gate: it counts as verified, and is enabled by
+ * default, only with a passing evaluation. A `native` mapping is enabled by default and stays
+ * unverified until evaluated. Either is off by default when `requiresAuthorChoice` is set.
  */
 export const supportSchema = z
-  .object(supportShape)
+  .object({
+    ...supportShape,
+    scopes: z.partialRecord(z.enum(SKILL_SCOPES), scopedSupportSchema).optional(),
+  })
   .strict()
   .superRefine(checkImplementationFidelity);
 
 /** How one host supports one skill feature; see {@link supportSchema}. */
 export type Support = z.infer<typeof supportSchema>;
 
-/**
- * Support for one skill audience. A fact may differ by installation scope; an override replaces
- * the whole statement, with its own evidence, for skills in that scope.
- */
-const audienceSupportSchema = z
-  .object({
-    ...supportShape,
-    scopes: z.partialRecord(z.enum(SKILL_SCOPES), supportSchema).optional(),
-  })
-  .strict()
-  .superRefine(checkImplementationFidelity);
+/** One statement of support for one scope, or the general one with its overrides removed. */
+export type ScopedSupport = z.infer<typeof scopedSupportSchema>;
 
-/** How a user or agent text names a skill on this host (spec section 5.2). */
+/**
+ * How a user or agent text names a skill on this host (spec section 5.2). `$plugin:name` is a
+ * plugin skill qualified by its plugin's namespace.
+ */
 const invocationFormSchema = z
   .object({
-    form: z.enum(['/name', '/plugin:name', '$name']),
+    form: z.enum(['/name', '/plugin:name', '$name', '$plugin:name']),
     scope: z.enum(SKILL_SCOPES),
     detail: textSchema.optional(),
     evidence: evidenceListSchema,
   })
   .strict();
 
+/** Checks that a relocated key names a target and that no other handling does. */
+function checkRelocationTarget(
+  value: { handling: 'emit' | 'relocate' | 'remove'; target?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.handling === 'relocate' && value.target === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['target'], message: 'a relocated key names its target' });
+  }
+  if (value.handling !== 'relocate' && value.target !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['target'],
+      message: 'only a relocated key has a target',
+    });
+  }
+}
+
+const frontmatterHandlingShape = {
+  handling: z.enum(['emit', 'relocate', 'remove']),
+  /** Where a relocated key's meaning goes, such as another file and field. */
+  target: textSchema.optional(),
+  detail: textSchema.optional(),
+  evidence: evidenceListSchema,
+};
+
 /**
  * What a build does with one non-floor `SKILL.md` frontmatter key for this host (spec section
- * 5.3): keep it, move its meaning to `target`, or drop it.
+ * 5.3): keep it, move its meaning to `target`, or drop it. Like {@link supportSchema}, it may
+ * differ by installation scope.
  */
 const frontmatterHandlingSchema = z
   .object({
-    handling: z.enum(['emit', 'relocate', 'remove']),
-    /** Where a relocated key's meaning goes, such as another file and field. */
-    target: textSchema.optional(),
-    detail: textSchema.optional(),
-    evidence: evidenceListSchema,
+    ...frontmatterHandlingShape,
+    scopes: z
+      .partialRecord(
+        z.enum(SKILL_SCOPES),
+        z.object(frontmatterHandlingShape).strict().superRefine(checkRelocationTarget),
+      )
+      .optional(),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    if (value.handling === 'relocate' && value.target === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['target'],
-        message: 'a relocated key names its target',
-      });
-    }
-    if (value.handling !== 'relocate' && value.target !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['target'],
-        message: 'only a relocated key has a target',
-      });
-    }
-  });
+  .superRefine(checkRelocationTarget);
+
+/** What a build does with one frontmatter key; see {@link frontmatterHandlingSchema}. */
+export type FrontmatterHandling = z.infer<typeof frontmatterHandlingSchema>;
+
+/**
+ * Frontmatter handling for one host: per listed key, plus the rule for keys the grid does not
+ * list. `unlisted` is absent when the host's treatment of other keys is not established.
+ */
+const frontmatterSchema = z
+  .object({
+    unlisted: z
+      .object({
+        handling: z.enum(['emit', 'remove']),
+        detail: textSchema.optional(),
+        evidence: evidenceListSchema,
+      })
+      .strict()
+      .optional(),
+    keys: z.record(z.string().min(1), frontmatterHandlingSchema),
+  })
+  .strict();
 
 /**
  * How a skill activation shows up on this host, which is what a dynamic-context projection has
- * to detect (spec section 5.4).
+ * to detect (spec sections 5.4 and 7).
  * - `trigger`: implicit selection by the agent, explicit invocation by the user, or the state
  *   after compaction.
  * - `signal`: what a hook can see. `skill-tool` is a dedicated skill tool call; `file-read` and
  *   `shell-read` are reads of `SKILL.md` through a file or shell tool; `prompt-form` is only the
- *   invocation text in the submitted prompt; `none` means no hook-visible signal.
+ *   invocation text in the submitted prompt; `none` is an activation gap with no hook-visible
+ *   signal.
  */
 const activationSchema = z
   .object({
@@ -285,7 +361,7 @@ const activationSchema = z
 
 /**
  * A host limit on skill content, such as a cap on a loaded body or on what is retained after
- * compaction (spec section 7, retention limits).
+ * compaction (spec section 7, retention limits and skill limits).
  */
 const limitSchema = z
   .object({
@@ -306,36 +382,57 @@ const skillEntrySchema = z
     /** Who may invoke a skill (spec section 5.1). */
     audience: z
       .object({
-        userOnly: audienceSupportSchema,
-        agentOnly: audienceSupportSchema,
-        both: audienceSupportSchema,
+        userOnly: supportSchema,
+        agentOnly: supportSchema,
+        both: supportSchema,
       })
       .strict(),
     /** Reaching agent-only content through a table of conditional reads (spec section 5.1). */
     conditionalRead: supportSchema,
-    /** Running a command on each activation and supplying its output (spec section 5.4). */
-    dynamicContext: supportSchema,
+    /**
+     * Running a command on each activation and supplying its output (spec section 5.4), one
+     * statement per delivery mechanism the grid knows about for this host.
+     */
+    dynamicContext: z
+      .partialRecord(z.enum(DYNAMIC_CONTEXT_MECHANISMS), supportSchema)
+      .refine((mechanisms) => Object.keys(mechanisms).length > 0, {
+        message: 'record at least one dynamic-context mechanism',
+      }),
     invocationForms: z.array(invocationFormSchema),
-    frontmatter: z.record(z.string().min(1), frontmatterHandlingSchema),
+    frontmatter: frontmatterSchema,
     activation: z.array(activationSchema),
     limits: z.array(limitSchema),
   })
   .strict();
 
 /**
+ * A hook setting that changes whether a failing hook blocks the action: its name as written in
+ * the host's hooks file, and the first host version that honours it.
+ */
+const failureBlockingSettingSchema = z
+  .object({
+    setting: textSchema,
+    minHostVersion: hostVersionSchema,
+    detail: textSchema.optional(),
+    evidence: inheritedEvidenceListSchema,
+  })
+  .strict();
+
+/**
  * Whether a host grants one power at one moment.
- * - `askProceeds`: answering "ask the user" lets the action go ahead, which is the unsafe case of
- *   spec section 6.4. Only meaningful for `ask-user`.
- * - `blocksOnHandlerFailure`: whether the host blocks the action when the hook command exits with
- *   an error or times out. Where the host offers this only through a documented per-hook setting,
- *   the value records what that setting achieves and `detail` names it. Only meaningful for
- *   `block`.
+ * - `askProceeds` (on `ask-user`): whether answering "ask the user" lets the action go ahead, the
+ *   unsafe case of spec section 6.4. `unknown` is read as "proceeds".
+ * - `blocksOnHandlerFailure` (on `block`): whether the host, by default, blocks the action when
+ *   the hook command exits with an error or times out. `unknown` is read as "does not block".
+ * - `failureBlockingSetting` (on `block`): a per-hook setting that makes a failing hook block,
+ *   where the host has one; the default above is what happens without it.
  */
 const powerGrantSchema = z
   .object({
     granted: z.boolean(),
-    askProceeds: z.boolean().optional(),
-    blocksOnHandlerFailure: z.boolean().optional(),
+    askProceeds: triStateSchema.optional(),
+    blocksOnHandlerFailure: triStateSchema.optional(),
+    failureBlockingSetting: failureBlockingSettingSchema.optional(),
     detail: textSchema.optional(),
     evidence: inheritedEvidenceListSchema,
   })
@@ -344,7 +441,9 @@ const powerGrantSchema = z
 /** Whether a host grants one power at one moment; see {@link powerGrantSchema}. */
 export type PowerGrant = z.infer<typeof powerGrantSchema>;
 
-/** The six powers, each stated explicitly so that "not granted" is never confused with "unknown". */
+/**
+ * The six powers, each stated explicitly so that "not granted" is never confused with "unknown".
+ */
 const powersSchema = z
   .object({
     observe: powerGrantSchema,
@@ -365,34 +464,99 @@ const powersSchema = z
           message: 'askProceeds applies to ask-user only',
         });
       }
-      if (grant.blocksOnHandlerFailure !== undefined && power !== 'block') {
-        ctx.addIssue({
-          code: 'custom',
-          path: [power, 'blocksOnHandlerFailure'],
-          message: 'blocksOnHandlerFailure applies to block only',
-        });
+      if (power !== 'block') {
+        for (const field of ['blocksOnHandlerFailure', 'failureBlockingSetting'] as const) {
+          if (grant[field] !== undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [power, field],
+              message: `${field} applies to block only`,
+            });
+          }
+        }
       }
     }
   });
 
 /**
- * Which tools a tool-related moment covers (spec sections 6.6 and 7). Tool names are the host's
- * own. An event's presence does not establish coverage of every tool a hook may match.
+ * The safety facts the build checks in spec section 6.4 need at every moment where a hook runs:
+ * a granted `block` states `blocksOnHandlerFailure`, and `ask-user` states `askProceeds`.
+ */
+function checkSafetyFacts(
+  value: { powers: z.infer<typeof powersSchema> },
+  ctx: z.RefinementCtx,
+): void {
+  const { block, 'ask-user': ask } = value.powers;
+  if (block.granted && block.blocksOnHandlerFailure === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['powers', 'block', 'blocksOnHandlerFailure'],
+      message: 'a granted block states blocksOnHandlerFailure (true, false or unknown)',
+    });
+  }
+  if (ask.askProceeds === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['powers', 'ask-user', 'askProceeds'],
+      message: 'ask-user states askProceeds (true, false or unknown)',
+    });
+  }
+}
+
+/**
+ * One tool, or a family of tools, in a tool scope, in the host's own names: an exact `tool` name
+ * or a regular expression `pattern` matched against the name. `coversFailedCalls` records whether
+ * the moment also delivers that tool's failed calls; `unknown` is read as "not delivered".
+ */
+const toolEntrySchema = z
+  .object({
+    tool: textSchema.optional(),
+    pattern: textSchema.optional(),
+    note: textSchema.optional(),
+    coversFailedCalls: triStateSchema.optional(),
+    evidence: inheritedEvidenceListSchema,
+  })
+  .strict()
+  .superRefine((entry, ctx) => {
+    if ((entry.tool === undefined) === (entry.pattern === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tool'],
+        message: 'a tool entry names exactly one of tool or pattern',
+      });
+    }
+    if (entry.pattern !== undefined) {
+      try {
+        new RegExp(entry.pattern);
+      } catch {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['pattern'],
+          message: 'pattern is not a valid regular expression',
+        });
+      }
+    }
+  });
+
+/** One tool or family of tools in a tool scope; see {@link toolEntrySchema}. */
+export type ToolEntry = z.infer<typeof toolEntrySchema>;
+
+/**
+ * Which tools a tool-related moment covers (spec sections 6.6 and 7). An event's presence does
+ * not establish coverage of every tool a hook may match.
+ * - `covered` and `excluded`: tools the host documents or an evaluation establishes as delivered
+ *   or not delivered.
+ * - `observed`: tools seen at the moment in a live run but not documented as covered. They are
+ *   kept out of `covered` so that a hook relying on coverage never relies on them.
+ * - `outputRewrite`: tools whose output a hook can rewrite at this moment.
+ * - `outputConstraints`: limits on what the hook receives or may return.
  */
 const toolScopeSchema = z
   .object({
-    covered: z.array(textSchema),
-    excluded: z.array(textSchema),
-    /** Tools whose output a hook can rewrite at this moment. */
-    outputRewrite: z.array(textSchema),
-    /**
-     * Per tool, by the host's tool name: whether the moment is delivered for a call of that tool
-     * that failed. The key `*` states one answer for every tool the moment covers; a named tool's
-     * own entry takes precedence over it. Recorded on the after-tool moment only; a tool with no
-     * entry is not recorded.
-     */
-    coversFailedCalls: z.record(textSchema, z.boolean()).optional(),
-    /** Known limits on what the hook receives or may return, such as a missing exit code. */
+    covered: z.array(toolEntrySchema),
+    excluded: z.array(toolEntrySchema),
+    observed: z.array(toolEntrySchema).optional(),
+    outputRewrite: z.array(toolEntrySchema),
     outputConstraints: z.array(textSchema).optional(),
     evidence: inheritedEvidenceListSchema,
   })
@@ -407,6 +571,20 @@ const momentShape = {
   evidence: evidenceListSchema,
 };
 
+/** Only `unavailable` carries `omitted` (spec section 4). */
+function checkNoOmitted(
+  value: { fidelity: readonly FidelityOutcome[] },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.fidelity.includes('omitted')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['fidelity'],
+      message: 'omitted appears only with an unavailable implementation',
+    });
+  }
+}
+
 /** The host has an event for the moment. */
 const nativeMomentSchema = z
   .object({
@@ -414,11 +592,15 @@ const nativeMomentSchema = z
     nativeEvent: textSchema,
     ...momentShape,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    checkNoOmitted(value, ctx);
+    checkSafetyFacts(value, ctx);
+  });
 
 /**
  * The front door raises the moment itself by comparing snapshots (spec section 6.5). A sampled
- * moment is always reported as both `late` and `weaker`.
+ * moment is always reported as `projection` with `late` and `weaker`.
  */
 const synthesizedMomentSchema = z
   .object({
@@ -428,6 +610,8 @@ const synthesizedMomentSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    checkNoOmitted(value, ctx);
+    checkSafetyFacts(value, ctx);
     for (const required of ['late', 'weaker'] as const) {
       if (!value.fidelity.includes(required)) {
         ctx.addIssue({
@@ -439,12 +623,15 @@ const synthesizedMomentSchema = z
     }
   });
 
-/** The host has no event for the moment and none is synthesized; every power is denied. */
+/**
+ * The host has no event for the moment and none is synthesized. It is reported with `[omitted]`
+ * and grants no power.
+ */
 const unavailableMomentSchema = z
   .object({
     implementation: z.literal('unavailable'),
     ...momentShape,
-    fidelity: z.tuple([]),
+    fidelity: z.tuple([z.literal('omitted')]),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -471,7 +658,8 @@ export type MomentEntry = z.infer<typeof momentEntrySchema>;
 
 /**
  * Hook support on one host. A moment that is absent has not been recorded yet. Failed-call
- * coverage describes what happens after a tool runs, so only the after-tool moment records it.
+ * coverage describes what happens after a tool runs, so only the after-tool moment records it,
+ * and there every covered tool records it.
  */
 const hookEntrySchema = z
   .object({
@@ -480,11 +668,28 @@ const hookEntrySchema = z
   .strict()
   .superRefine((hooks, ctx) => {
     for (const [moment, entry] of Object.entries(hooks.moments)) {
-      if (moment !== 'after-tool' && entry.toolScope?.coversFailedCalls !== undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['moments', moment, 'toolScope', 'coversFailedCalls'],
-          message: 'failed-call coverage is recorded on the after-tool moment only',
+      const scope = entry.toolScope;
+      if (scope === undefined) {
+        continue;
+      }
+      const lists = ['covered', 'excluded', 'observed', 'outputRewrite'] as const;
+      for (const list of lists) {
+        (scope[list] ?? []).forEach((tool, index) => {
+          const isAfterToolCoverage = moment === 'after-tool' && list === 'covered';
+          if (isAfterToolCoverage && tool.coversFailedCalls === undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['moments', moment, 'toolScope', list, index, 'coversFailedCalls'],
+              message: 'each covered tool of the after-tool moment states coversFailedCalls',
+            });
+          }
+          if (!isAfterToolCoverage && tool.coversFailedCalls !== undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['moments', moment, 'toolScope', list, index, 'coversFailedCalls'],
+              message: 'failed-call coverage is recorded on covered tools of the after-tool moment',
+            });
+          }
         });
       }
     }

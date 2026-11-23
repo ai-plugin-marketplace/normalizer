@@ -10,6 +10,8 @@ the public API.
 
 - Schema: [`src/capability-grid/schema.ts`](../src/capability-grid/schema.ts)
 - Data, one file per host: [`src/capability-grid/data/`](../src/capability-grid/data/)
+- The same data embedded for loading:
+  [`src/capability-grid/data.generated.ts`](../src/capability-grid/data.generated.ts)
 - Lookup used by transforms: [`src/capability-grid/lookup.ts`](../src/capability-grid/lookup.ts)
 - Outcome vocabulary shared with the rest of the package: [`src/outcome.ts`](../src/outcome.ts)
 - Specification: [unified model, section 7](specs/unified-model.md#7-the-capability-grid)
@@ -40,22 +42,37 @@ Keeping these apart lets a projection be fully faithful, and lets a native form 
 loss. For example, Codex's user-only audience is native (`agents/openai.yaml`) but `weaker` for a
 project skill, because the agent can still find the file by searching the workspace.
 
-An `unavailable` implementation has no fidelity: what the build emits instead is the author's
-fallback, not a property of the host.
+`unavailable` is always reported with exactly `[omitted]`, and `omitted` appears with no other
+implementation (spec section 4). This holds for skill features and for moments alike.
 
 ## Skills
 
 Per host, `skills` holds:
 
-| Field             | Meaning                                                                                                                                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1). Each may carry `scopes`, an override per installation scope (`project`, `plugin`) that replaces the whole statement, with its own evidence, for that scope. |
-| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                                                                    |
-| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4).                                                                                                                                       |
-| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name` or `$name`, per scope (section 5.2).                                                                                                                   |
-| `frontmatter`     | Per non-floor `SKILL.md` key: `emit`, `relocate` (with a `target`) or `remove` (section 5.3).                                                                                                                      |
-| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.                                                                |
-| `limits`          | Caps on skill content, such as a body size on explicit load or what is retained after compaction, with an amount and a unit (`bytes`, `characters`, `tokens`).                                                     |
+| Field             | Meaning                                                                                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1).                                                                                                         |
+| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                |
+| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4), with one statement per mechanism: `native`, `hook` and `bodyRewrite`.             |
+| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name`, `$name` or `$plugin:name`, per scope (section 5.2).                                               |
+| `frontmatter`     | `keys`: per non-floor `SKILL.md` key, `emit`, `relocate` (with a `target`) or `remove` (section 5.3). `unlisted`: the host's rule for every other key.         |
+| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.            |
+| `limits`          | Caps on skill content, such as a body size on explicit load or what is retained after compaction, with an amount and a unit (`bytes`, `characters`, `tokens`). |
+
+Each statement of `audience`, `conditionalRead` and `dynamicContext`, and each frontmatter key, may
+carry `scopes`: an override per installation scope (`project`, `plugin`) that replaces the whole
+statement, with its own evidence, for skills in that scope. A statement with overrides cannot be
+read without naming the scope; the lookup throws rather than return the general statement, which may
+be more optimistic than every scope it covers.
+
+A statement may set `requiresAuthorChoice: true` when the spec requires the author's explicit
+choice before the form is used, whatever its evidence. Codex's hook-based dynamic context is one:
+a plugin with hooks cannot appear in the public plugin directory, so the author chooses it per
+plugin (section 5.4). The body rewrite is recorded beside it as a separate projection.
+
+`frontmatter.unlisted` is `emit` or `remove`. On Claude.ai it is `remove`, because a skill upload
+accepts only a fixed set of keys; on Claude Code it is `emit`. Where the host's treatment of other
+keys is not established, `unlisted` is absent and the lookup gives no answer for an unlisted key.
 
 ## Hooks
 
@@ -70,27 +87,43 @@ Each moment entry has one of three shapes:
 - `native`, naming the host event in `nativeEvent`;
 - `projection`, a moment the front door synthesizes, naming the mechanism in `synthesis`. Its
   fidelity always includes `late` and `weaker` (spec section 6.5);
-- `unavailable`, which grants no power and has no fidelity.
+- `unavailable`, reported with `[omitted]`, which grants no power.
 
 Every entry states all six powers (`observe`, `add-context`, `block`, `change-input`, `ask-user`,
-`change-output`), so "not granted" is never confused with "not recorded". A power grant may carry:
+`change-output`), so "not granted" is never confused with "not recorded". On a `native` or
+`projection` moment, two safety facts used by the build checks of spec section 6.4 are required,
+each `true`, `false` or `unknown`:
 
-- `askProceeds` (on `ask-user` only): answering "ask the user" lets the action go ahead. This is
-  the unsafe case in which the front door never emits "ask" (section 6.4).
-- `blocksOnHandlerFailure` (on `block` only): whether the host blocks the action when the hook
-  command exits with an error or times out. Where the host offers this only through a documented
-  per-hook setting, the value records what that setting achieves and `detail` names the setting.
+- `blocksOnHandlerFailure`, on every granted `block`: whether the host, by default, blocks the
+  action when the hook command exits with an error or times out. `unknown` is read as "does not
+  block".
+- `askProceeds`, on `ask-user`: whether answering "ask the user" lets the action go ahead, the
+  unsafe case in which the front door never emits "ask". `unknown` is read as "proceeds".
 
-Tool-related moments may carry a `toolScope`, in the host's own tool names:
+Where a per-hook setting changes the failure default, `block` also carries `failureBlockingSetting`:
+the setting as written in the host's hooks file and the first host version that honours it. Claude
+Code's default is `false`, and `onFailure: "block"` from 2.1.295 makes a failing hook block on the
+events where it applies. A transform that relies on blocking after a failure must emit the setting
+and require that host version.
 
-- `covered` and `excluded`: the tools the event is and is not delivered for. An event's presence
-  does not establish coverage of every tool a hook may match (section 6.6).
+Tool-related moments may carry a `toolScope`. Each list holds tool entries: an exact `tool` name or
+a regular expression `pattern` matched against the host's own tool name, with an optional `note` and
+optional evidence of its own.
+
+- `covered` and `excluded`: the tools the host documents, or an evaluation establishes, as delivered
+  and not delivered. An event's presence does not establish coverage of every tool a hook may match
+  (section 6.6).
+- `observed`: tools seen at the moment in a live run but not documented as covered, with that
+  observation as evidence. They are kept out of `covered`, so nothing relies on their coverage.
 - `outputRewrite`: the tools whose output a hook can rewrite at that moment.
-- `coversFailedCalls`, on the `after-tool` moment only: per tool, whether the moment is delivered
-  for a call of that tool that failed. The key `*` gives one answer for every covered tool, and a
-  named tool's own entry takes precedence over it.
+- `coversFailedCalls`, on every `covered` entry of the `after-tool` moment and nowhere else: whether
+  a failed call of that tool is delivered there, `true`, `false` or `unknown`. `unknown` is read as
+  "not delivered".
 - `outputConstraints`: limits on what the hook receives or may return, such as a shell result
   with no exit code.
+
+A tool is matched against an exact name before any pattern, and then against the first pattern
+that matches. An excluded tool is never delivered.
 
 ## Evidence
 
@@ -98,19 +131,29 @@ Every statement cites at least one piece of evidence. An evidence item has a `ki
 or a repository path such as an evaluation manifest under `evals/manifests/`), a `date`
 (`YYYY-MM-DD`) and an optional `note`.
 
-| Kind            | What it is                                                                                 | Extra fields                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `evaluation`    | A run of a fixed evaluation against the real host, judged by the criterion in its manifest | Required: `hostVersion`, `n` (trials counted), `result` (`pass`, `fail`, `conclusive`, `inconclusive`). Optional: `arm`. |
-| `documentation` | The host's own published documentation                                                     | Optional `hostVersion`                                                                                                   |
-| `source`        | Reading the host's source code at a stated revision                                        | Optional `hostVersion`                                                                                                   |
-| `observation`   | Something seen in a live run that is not a passing evaluation, such as a smoke run         | Optional `hostVersion`, `n`                                                                                              |
+| Kind            | What it is                                                                                 | Extra fields                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `evaluation`    | A run of a fixed evaluation against the real host, judged by the criterion in its manifest | Required: `hostVersion`, `model`, `n` (trials counted), `result` (`pass`, `fail`, `conclusive`, `inconclusive`). Optional: `arm`. |
+| `documentation` | The host's own published documentation                                                     | Optional `hostVersion`                                                                                                            |
+| `source`        | Reading the host's source code at a stated revision                                        | Optional `hostVersion`                                                                                                            |
+| `observation`   | Something seen in a live run that is not a passing evaluation, such as a smoke run         | Optional `hostVersion`, `model`, `n`                                                                                              |
 
 `conclusive` is the passing result of a characterisation: an evaluation that has a conclusive
-criterion instead of pass or fail (spec section 8).
+criterion instead of pass or fail (spec section 8). Results hold per host version and model, so an
+evaluation names both; `model` is the model the host ran, as the host resolved it.
 
-Powers and tool scopes may cite their own evidence. When they cite none, they inherit the moment's.
-Evaluation evidence is attached to the narrowest statement it establishes, so that one evaluation
-of a single power does not make the whole moment read as verified.
+An evaluation's `ref` names its manifest under `evals/manifests/`. The run records themselves (the
+frozen manifest, transcripts and `result.json` per turn, described in
+[`evals/README.md`](../evals/README.md#evidence-and-assertions)) are written to the run's own
+directory and are not kept in this repository; the evidence `note` summarises what the runs showed.
+Documentation evidence cites the host's own page. Where a host has no page for a fact and the open
+Agent Skills standard is the source, the note says so.
+
+Powers, tool scopes and tool entries may cite their own evidence. When they cite none, they inherit
+the enclosing statement's. Evaluation evidence is attached to the narrowest statement it
+establishes: a single power rather than the whole moment, a single tool entry rather than the whole
+tool scope, and the scope override for the scope it ran in. One evaluation therefore never makes a
+statement it did not test read as verified.
 
 ### Verified or unverified
 
@@ -124,8 +167,8 @@ or `conclusive`, and no evaluation with result `fail`. Everything else reads as 
 
 ### Enabled by default
 
-The lookup reports, for each skill feature, whether the build may use it without the author's
-opt-in. This applies the evidence gate of spec sections 3 and 8:
+The lookup reports, for each skill feature and each moment, whether the build may use it without
+the author's opt-in. This applies the evidence gate of spec sections 3 and 8:
 
 | Implementation | Enabled by default                                                      |
 | -------------- | ----------------------------------------------------------------------- |
@@ -133,14 +176,22 @@ opt-in. This applies the evidence gate of spec sections 3 and 8:
 | `projection`   | Only when verified. Until then the author must opt in.                  |
 | `unavailable`  | Never. The author's declared fallback applies.                          |
 
-This is the evidence gate only. Transforms still apply the spec's other rules, such as the
-per-plugin author choice Codex requires before a hook-based dynamic-context projection is used
-(section 5.4).
+A synthesized moment is a `projection` and follows the same rule. A statement with
+`requiresAuthorChoice` is never enabled by default, however strong its evidence.
+
+## Loading
+
+`loadCapabilityGrid` parses and validates the embedded data once and returns the same deeply frozen
+grid to every caller. The data is embedded in `data.generated.ts` as JSON text rather than read from
+disk, so loading needs no file access and survives bundling, and its values are typed as plain
+strings so that the data does not add literal types to the compiled program. A test fails when the
+generated module differs from the data files.
 
 ## Changing the grid
 
 - Add or correct a fact in the host's data file, citing its evidence. Leave a fact out rather than
-  guessing; an absent moment or a missing entry is reported as unknown.
-- A new evaluation result is recorded as `evaluation` evidence with the host version and the number
-  of trials it counted, on the statement it establishes.
+  guessing; an absent moment or a missing entry is reported as unknown. Then run
+  `pnpm run fix:grid-data` to regenerate the embedded module.
+- A new evaluation result is recorded as `evaluation` evidence with the host version, the model and
+  the number of trials it counted, on the narrowest statement it establishes.
 - The tests validate every data file against the schema, so a malformed entry fails the check.

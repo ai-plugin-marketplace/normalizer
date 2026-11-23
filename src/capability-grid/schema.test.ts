@@ -2,13 +2,16 @@
  * Tests for the capability grid schema: what a grid statement must carry, and how its evidence
  * decides whether it is verified.
  *
- * Every case is written by hand against the unified-model spec, not captured from data.
+ * Every case is written by hand against the unified-model spec, not captured from data. Each
+ * negative case asserts the path of the issue for the rule under test, so that a fixture that
+ * fails for some other reason cannot pass it.
  *
- * @see ../../docs/specs/unified-model.md section 4 (outcome names), section 6 (hooks), section 7
- *   (the grid and its evidence), section 8 (evaluations and the projection gate)
+ * @see ../../docs/specs/unified-model.md section 4 (outcome names), section 5 (skills), section 6
+ *   (hooks), section 7 (the grid and its evidence), section 8 (evaluations and the projection gate)
  * @see ../../docs/capability-grid.md
  */
 import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
 import {
   evidenceSchema,
   hostFileSchema,
@@ -29,6 +32,7 @@ const EVAL = {
   ref: 'evals/manifests/13.json',
   arm: 'implicit',
   hostVersion: '0.171.0',
+  model: 'example-model-1',
   n: 10,
   result: 'pass',
   date: '2026-11-23',
@@ -43,7 +47,23 @@ const NO_POWERS = {
   'change-output': { granted: false },
 } as const;
 
-const OBSERVE_ONLY = { ...NO_POWERS, observe: { granted: true } } as const;
+/** Powers for a moment where a hook runs: ask-user states its safety fact. */
+const OBSERVE_ONLY = {
+  ...NO_POWERS,
+  observe: { granted: true },
+  'ask-user': { granted: false, askProceeds: 'unknown' },
+} as const;
+
+/** The paths of every issue a parse reports, joined with dots. */
+function issuePaths(schema: z.ZodType, value: unknown): string[] {
+  const result = schema.safeParse(value);
+  return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
+}
+
+/** Asserts that a parse fails, and that one of its issues sits at `path`. */
+function expectIssueAt(schema: z.ZodType, value: unknown, path: string): void {
+  expect(issuePaths(schema, value)).toContain(path);
+}
 
 function support(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -62,9 +82,9 @@ function hostFile(overrides: Record<string, unknown> = {}): Record<string, unkno
     skills: {
       audience: { userOnly: support(), agentOnly: support(), both: support() },
       conditionalRead: support({ implementation: 'projection' }),
-      dynamicContext: support({ implementation: 'projection' }),
+      dynamicContext: { bodyRewrite: support({ implementation: 'projection' }) },
       invocationForms: [],
-      frontmatter: {},
+      frontmatter: { keys: {} },
       activation: [],
       limits: [],
     },
@@ -73,29 +93,40 @@ function hostFile(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
+function skillsWith(patch: Record<string, unknown>): Record<string, unknown> {
+  const file = hostFile();
+  return { ...file, skills: { ...(file['skills'] as Record<string, unknown>), ...patch } };
+}
+
 describe('evidence', () => {
-  it('accepts an evaluation with host version, sample size and result', () => {
+  it('accepts an evaluation with host version, model, sample size and result', () => {
     expect(evidenceSchema.safeParse(EVAL).success).toBe(true);
   });
 
   // Spec section 7: an evaluation is what verifies an entry, so it must say what it ran on.
   it('rejects an evaluation without hostVersion', () => {
     const { hostVersion: _omit, ...rest } = EVAL;
-    expect(evidenceSchema.safeParse(rest).success).toBe(false);
+    expectIssueAt(evidenceSchema, rest, 'hostVersion');
+  });
+
+  // Results hold per host version and model, so an evaluation names its model.
+  it('rejects an evaluation without model', () => {
+    const { model: _omit, ...rest } = EVAL;
+    expectIssueAt(evidenceSchema, rest, 'model');
   });
 
   it('rejects an evaluation without n', () => {
     const { n: _omit, ...rest } = EVAL;
-    expect(evidenceSchema.safeParse(rest).success).toBe(false);
+    expectIssueAt(evidenceSchema, rest, 'n');
   });
 
   it('rejects an evaluation with a sample size of zero', () => {
-    expect(evidenceSchema.safeParse({ ...EVAL, n: 0 }).success).toBe(false);
+    expectIssueAt(evidenceSchema, { ...EVAL, n: 0 }, 'n');
   });
 
   it('rejects an evaluation without a result', () => {
     const { result: _omit, ...rest } = EVAL;
-    expect(evidenceSchema.safeParse(rest).success).toBe(false);
+    expectIssueAt(evidenceSchema, rest, 'result');
   });
 
   it('accepts documentation, source and observation without host version or n', () => {
@@ -109,15 +140,15 @@ describe('evidence', () => {
   });
 
   it('rejects an unknown evidence kind', () => {
-    expect(evidenceSchema.safeParse({ ...DOC, kind: 'hearsay' }).success).toBe(false);
+    expectIssueAt(evidenceSchema, { ...DOC, kind: 'hearsay' }, 'kind');
   });
 
   it('rejects a date that is not an ISO calendar date', () => {
-    expect(evidenceSchema.safeParse({ ...DOC, date: '23 Nov 2026' }).success).toBe(false);
+    expectIssueAt(evidenceSchema, { ...DOC, date: '23 Nov 2026' }, 'date');
   });
 
   it('rejects an empty reference', () => {
-    expect(evidenceSchema.safeParse({ ...DOC, ref: ' ' }).success).toBe(false);
+    expectIssueAt(evidenceSchema, { ...DOC, ref: ' ' }, 'ref');
   });
 });
 
@@ -166,68 +197,165 @@ describe('support', () => {
     expect(supportSchema.safeParse(value).success).toBe(true);
   });
 
+  // Spec section 4: unavailable is reported with exactly [omitted].
+  it('accepts an unavailable feature reported as [omitted]', () => {
+    const value = support({ implementation: 'unavailable', fidelity: ['omitted'] });
+    expect(supportSchema.safeParse(value).success).toBe(true);
+  });
+
+  it('rejects an unavailable feature with an empty fidelity list', () => {
+    expectIssueAt(supportSchema, support({ implementation: 'unavailable' }), 'fidelity');
+  });
+
+  it('rejects an unavailable feature with an outcome beside omitted', () => {
+    const value = support({ implementation: 'unavailable', fidelity: ['omitted', 'weaker'] });
+    expectIssueAt(supportSchema, value, 'fidelity');
+  });
+
+  it('rejects omitted on a native or projected feature', () => {
+    expectIssueAt(supportSchema, support({ fidelity: ['omitted'] }), 'fidelity');
+    const projection = support({ implementation: 'projection', fidelity: ['late', 'omitted'] });
+    expectIssueAt(supportSchema, projection, 'fidelity');
+  });
+
   // Every grid entry records its evidence (spec section 7).
   it('rejects a statement with no evidence', () => {
-    expect(supportSchema.safeParse(support({ evidence: [] })).success).toBe(false);
+    expectIssueAt(supportSchema, support({ evidence: [] }), 'evidence');
     const { evidence: _omit, ...rest } = support();
-    expect(supportSchema.safeParse(rest).success).toBe(false);
+    expectIssueAt(supportSchema, rest, 'evidence');
   });
 
   // Spec section 4: full fidelity is the empty list; `native` names an implementation.
   it('rejects native as a fidelity outcome', () => {
-    expect(supportSchema.safeParse(support({ fidelity: ['native'] })).success).toBe(false);
+    expectIssueAt(supportSchema, support({ fidelity: ['native'] }), 'fidelity.0');
   });
 
   it('rejects a fidelity name the spec does not define', () => {
-    expect(supportSchema.safeParse(support({ fidelity: ['partial'] })).success).toBe(false);
+    expectIssueAt(supportSchema, support({ fidelity: ['partial'] }), 'fidelity.0');
   });
 
   it('rejects a repeated fidelity outcome', () => {
-    expect(supportSchema.safeParse(support({ fidelity: ['weaker', 'weaker'] })).success).toBe(
-      false,
-    );
+    expectIssueAt(supportSchema, support({ fidelity: ['weaker', 'weaker'] }), 'fidelity');
   });
 
   it('rejects an implementation outside native, projection and unavailable', () => {
-    expect(supportSchema.safeParse(support({ implementation: 'synthesized' })).success).toBe(false);
-  });
-
-  it('rejects fidelity on an unavailable implementation', () => {
-    const value = support({ implementation: 'unavailable', fidelity: ['omitted'] });
-    expect(supportSchema.safeParse(value).success).toBe(false);
+    expectIssueAt(supportSchema, support({ implementation: 'synthesized' }), 'implementation');
   });
 
   it('rejects an unknown field', () => {
-    expect(supportSchema.safeParse(support({ outcome: 'native' })).success).toBe(false);
+    expectIssueAt(supportSchema, support({ outcome: 'native' }), '');
+  });
+
+  it('accepts the author-choice requirement', () => {
+    const value = support({ implementation: 'projection', requiresAuthorChoice: true });
+    expect(supportSchema.safeParse(value).success).toBe(true);
   });
 });
 
-describe('audience scopes', () => {
-  const withScopes = (scopes: unknown): Record<string, unknown> => {
-    const file = hostFile();
-    const skills = file['skills'] as Record<string, unknown>;
-    return {
-      ...file,
-      skills: {
-        ...skills,
-        audience: { userOnly: support({ scopes }), agentOnly: support(), both: support() },
-      },
-    };
-  };
-
+// R16-09: scope overrides apply to every skill statement, not only audience.
+describe('scope overrides', () => {
   it('accepts a project and a plugin override, each with its own evidence', () => {
     const scopes = { project: support({ fidelity: ['weaker'] }), plugin: support() };
-    expect(hostFileSchema.safeParse(withScopes(scopes)).success).toBe(true);
+    expect(supportSchema.safeParse(support({ scopes })).success).toBe(true);
+  });
+
+  it('accepts overrides on conditional read and on a dynamic-context mechanism', () => {
+    const scoped = support({
+      implementation: 'projection',
+      scopes: { project: support({ implementation: 'projection' }) },
+    });
+    const file = skillsWith({ conditionalRead: scoped, dynamicContext: { hook: scoped } });
+    expect(hostFileSchema.safeParse(file).success).toBe(true);
   });
 
   it('rejects a scope the spec does not name', () => {
-    expect(hostFileSchema.safeParse(withScopes({ user: support() })).success).toBe(false);
+    // Zod reports an invalid record key at the record.
+    expectIssueAt(supportSchema, support({ scopes: { user: support() } }), 'scopes');
   });
 
   it('rejects an override without evidence', () => {
-    expect(
-      hostFileSchema.safeParse(withScopes({ plugin: support({ evidence: [] }) })).success,
-    ).toBe(false);
+    const value = support({ scopes: { plugin: support({ evidence: [] }) } });
+    expectIssueAt(supportSchema, value, 'scopes.plugin.evidence');
+  });
+
+  it('rejects an override that itself has overrides', () => {
+    const value = support({ scopes: { plugin: support({ scopes: { project: support() } }) } });
+    expectIssueAt(supportSchema, value, 'scopes.plugin');
+  });
+
+  it('applies the unavailable rule inside an override', () => {
+    const value = support({ scopes: { plugin: support({ implementation: 'unavailable' }) } });
+    expectIssueAt(supportSchema, value, 'scopes.plugin.fidelity');
+  });
+});
+
+describe('dynamic context', () => {
+  it('rejects a skill entry that records no mechanism', () => {
+    expectIssueAt(hostFileSchema, skillsWith({ dynamicContext: {} }), 'skills.dynamicContext');
+  });
+
+  it('rejects a mechanism the grid does not define', () => {
+    const file = skillsWith({ dynamicContext: { magic: support() } });
+    const result = hostFileSchema.safeParse(file);
+    const issue = result.error?.issues.find((each) => each.code === 'unrecognized_keys');
+    expect(issue?.path).toEqual(['skills', 'dynamicContext']);
+  });
+});
+
+describe('frontmatter', () => {
+  it('accepts listed keys with a rule for unlisted ones', () => {
+    const frontmatter = {
+      unlisted: { handling: 'remove', evidence: [DOC] },
+      keys: { model: { handling: 'emit', evidence: [DOC] } },
+    };
+    expect(hostFileSchema.safeParse(skillsWith({ frontmatter })).success).toBe(true);
+  });
+
+  it('rejects relocate as the rule for unlisted keys, which have no target', () => {
+    const frontmatter = { unlisted: { handling: 'relocate', evidence: [DOC] }, keys: {} };
+    const file = skillsWith({ frontmatter });
+    expectIssueAt(hostFileSchema, file, 'skills.frontmatter.unlisted.handling');
+  });
+
+  it('rejects a rule for unlisted keys without evidence', () => {
+    const frontmatter = { unlisted: { handling: 'emit', evidence: [] }, keys: {} };
+    const file = skillsWith({ frontmatter });
+    expectIssueAt(hostFileSchema, file, 'skills.frontmatter.unlisted.evidence');
+  });
+
+  it('rejects a relocated key without a target', () => {
+    const keys = { 'disable-model-invocation': { handling: 'relocate', evidence: [DOC] } };
+    const file = skillsWith({ frontmatter: { keys } });
+    expectIssueAt(hostFileSchema, file, 'skills.frontmatter.keys.disable-model-invocation.target');
+  });
+
+  it('rejects a target on a key that is not relocated', () => {
+    const keys = { model: { handling: 'remove', target: 'elsewhere', evidence: [DOC] } };
+    const file = skillsWith({ frontmatter: { keys } });
+    expectIssueAt(hostFileSchema, file, 'skills.frontmatter.keys.model.target');
+  });
+
+  it('accepts a per-scope override of a key', () => {
+    const keys = {
+      model: {
+        handling: 'remove',
+        evidence: [DOC],
+        scopes: { plugin: { handling: 'emit', evidence: [DOC] } },
+      },
+    };
+    expect(hostFileSchema.safeParse(skillsWith({ frontmatter: { keys } })).success).toBe(true);
+  });
+
+  it('applies the relocation rule inside a scope override', () => {
+    const keys = {
+      model: {
+        handling: 'remove',
+        evidence: [DOC],
+        scopes: { plugin: { handling: 'relocate', evidence: [DOC] } },
+      },
+    };
+    const file = skillsWith({ frontmatter: { keys } });
+    expectIssueAt(hostFileSchema, file, 'skills.frontmatter.keys.model.scopes.plugin.target');
   });
 });
 
@@ -239,6 +367,19 @@ describe('moments', () => {
     powers: OBSERVE_ONLY,
     evidence: [DOC],
   };
+  const unavailable = {
+    implementation: 'unavailable',
+    fidelity: ['omitted'],
+    powers: NO_POWERS,
+    evidence: [DOC],
+  };
+  const synthesized = {
+    implementation: 'projection',
+    synthesis: 'Snapshot comparison at each front-door run.',
+    fidelity: ['late', 'weaker'],
+    powers: OBSERVE_ONLY,
+    evidence: [DOC],
+  };
 
   it('accepts a native moment', () => {
     expect(momentEntrySchema.safeParse(native).success).toBe(true);
@@ -246,157 +387,262 @@ describe('moments', () => {
 
   it('rejects a native moment without its event', () => {
     const { nativeEvent: _omit, ...rest } = native;
-    expect(momentEntrySchema.safeParse(rest).success).toBe(false);
+    expectIssueAt(momentEntrySchema, rest, 'nativeEvent');
   });
 
   it('rejects a moment without evidence', () => {
-    expect(momentEntrySchema.safeParse({ ...native, evidence: [] }).success).toBe(false);
+    expectIssueAt(momentEntrySchema, { ...native, evidence: [] }, 'evidence');
   });
 
   it('rejects a moment that leaves a power unstated', () => {
     const { 'change-output': _omit, ...powers } = OBSERVE_ONLY;
-    expect(momentEntrySchema.safeParse({ ...native, powers }).success).toBe(false);
+    expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.change-output');
+  });
+
+  // Spec section 4: only unavailable carries omitted, for moments too.
+  it('rejects omitted on a native moment', () => {
+    expectIssueAt(momentEntrySchema, { ...native, fidelity: ['omitted'] }, 'fidelity');
   });
 
   // Spec section 6.5: a synthesized moment is reported as both late and weaker.
   it('accepts a synthesized moment reported as late and weaker', () => {
-    const value = {
-      implementation: 'projection',
-      synthesis: 'Snapshot comparison at each front-door run.',
-      fidelity: ['late', 'weaker'],
-      powers: OBSERVE_ONLY,
-      evidence: [DOC],
-    };
-    expect(momentEntrySchema.safeParse(value).success).toBe(true);
+    expect(momentEntrySchema.safeParse(synthesized).success).toBe(true);
   });
 
   it('rejects a synthesized moment missing weaker', () => {
-    const value = {
-      implementation: 'projection',
-      synthesis: 'Snapshot comparison at each front-door run.',
-      fidelity: ['late'],
-      powers: OBSERVE_ONLY,
-      evidence: [DOC],
-    };
-    expect(momentEntrySchema.safeParse(value).success).toBe(false);
+    expectIssueAt(momentEntrySchema, { ...synthesized, fidelity: ['late'] }, 'fidelity');
+  });
+
+  it('accepts an unavailable moment reported as [omitted] that grants nothing', () => {
+    expect(momentEntrySchema.safeParse(unavailable).success).toBe(true);
+  });
+
+  it('rejects an unavailable moment with an empty fidelity list', () => {
+    expectIssueAt(momentEntrySchema, { ...unavailable, fidelity: [] }, 'fidelity');
   });
 
   it('rejects an unavailable moment that grants a power', () => {
-    const value = {
-      implementation: 'unavailable',
-      fidelity: [],
-      powers: OBSERVE_ONLY,
-      evidence: [DOC],
-    };
-    expect(momentEntrySchema.safeParse(value).success).toBe(false);
+    const value = { ...unavailable, powers: { ...NO_POWERS, observe: { granted: true } } };
+    expectIssueAt(momentEntrySchema, value, 'powers.observe.granted');
   });
 
-  it('accepts an unavailable moment that grants nothing', () => {
-    const value = {
-      implementation: 'unavailable',
-      fidelity: [],
-      powers: NO_POWERS,
-      evidence: [DOC],
+  // R16-08 and spec section 6.4: the build checks need both safety facts wherever a hook runs.
+  it('rejects a granted block that does not state blocksOnHandlerFailure', () => {
+    const powers = { ...OBSERVE_ONLY, block: { granted: true } };
+    expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.block.blocksOnHandlerFailure');
+  });
+
+  it('accepts true, false and unknown for blocksOnHandlerFailure', () => {
+    for (const value of [true, false, 'unknown'] as const) {
+      const powers = { ...OBSERVE_ONLY, block: { granted: true, blocksOnHandlerFailure: value } };
+      expect(momentEntrySchema.safeParse({ ...native, powers }).success).toBe(true);
+    }
+  });
+
+  it('rejects a moment whose ask-user does not state askProceeds', () => {
+    const powers = { ...OBSERVE_ONLY, 'ask-user': { granted: false } };
+    expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.ask-user.askProceeds');
+  });
+
+  it('requires the safety facts on a synthesized moment too', () => {
+    const powers = { ...OBSERVE_ONLY, block: { granted: true } };
+    const value = { ...synthesized, powers };
+    expectIssueAt(momentEntrySchema, value, 'powers.block.blocksOnHandlerFailure');
+  });
+
+  it('accepts a failure-blocking setting with its minimum host version', () => {
+    const block = {
+      granted: true,
+      blocksOnHandlerFailure: false,
+      failureBlockingSetting: { setting: 'onFailure: "block"', minHostVersion: '2.1.295' },
     };
+    const value = { ...native, powers: { ...OBSERVE_ONLY, block } };
     expect(momentEntrySchema.safeParse(value).success).toBe(true);
   });
 
-  // Spec section 6.4: the unsafe case is an "ask" answer that lets the action proceed.
+  it('rejects a failure-blocking setting without its minimum host version', () => {
+    const block = {
+      granted: true,
+      blocksOnHandlerFailure: false,
+      failureBlockingSetting: { setting: 'onFailure: "block"' },
+    };
+    const value = { ...native, powers: { ...OBSERVE_ONLY, block } };
+    expectIssueAt(momentEntrySchema, value, 'powers.block.failureBlockingSetting.minHostVersion');
+  });
+
   it('rejects askProceeds on a power other than ask-user', () => {
-    const powers = { ...OBSERVE_ONLY, block: { granted: true, askProceeds: true } };
-    expect(momentEntrySchema.safeParse({ ...native, powers }).success).toBe(false);
+    const powers = { ...OBSERVE_ONLY, observe: { granted: true, askProceeds: true } };
+    expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.observe.askProceeds');
   });
 
   it('rejects blocksOnHandlerFailure on a power other than block', () => {
     const powers = { ...OBSERVE_ONLY, observe: { granted: true, blocksOnHandlerFailure: true } };
-    expect(momentEntrySchema.safeParse({ ...native, powers }).success).toBe(false);
+    expectIssueAt(
+      momentEntrySchema,
+      { ...native, powers },
+      'powers.observe.blocksOnHandlerFailure',
+    );
+  });
+
+  it('rejects a failure-blocking setting on a power other than block', () => {
+    const setting = { setting: 'onFailure: "block"', minHostVersion: '2.1.295' };
+    const powers = { ...OBSERVE_ONLY, observe: { granted: true, failureBlockingSetting: setting } };
+    expectIssueAt(
+      momentEntrySchema,
+      { ...native, powers },
+      'powers.observe.failureBlockingSetting',
+    );
   });
 
   it('rejects a power whose own evidence list is empty', () => {
     const powers = { ...OBSERVE_ONLY, observe: { granted: true, evidence: [] } };
-    expect(momentEntrySchema.safeParse({ ...native, powers }).success).toBe(false);
+    expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.observe.evidence');
   });
 
   it('rejects an unknown moment id in a host file', () => {
     const file = hostFile({ hooks: { moments: { 'before-lunch': native } } });
-    expect(hostFileSchema.safeParse(file).success).toBe(false);
+    expectIssueAt(hostFileSchema, file, 'hooks.moments');
   });
+});
 
-  const toolScope = {
-    covered: ['Bash'],
-    excluded: [],
-    outputRewrite: [],
-    coversFailedCalls: { Bash: true, apply_patch: false },
-  };
-
-  it('accepts per-tool failed-call coverage on the after-tool moment', () => {
-    const file = hostFile({
-      hooks: { moments: { 'after-tool': { ...native, nativeEvent: 'PostToolUse', toolScope } } },
-    });
-    expect(hostFileSchema.safeParse(file).success).toBe(true);
-  });
-
-  it('rejects failed-call coverage recorded on another moment', () => {
-    const file = hostFile({
-      hooks: { moments: { 'before-tool': { ...native, nativeEvent: 'PreToolUse', toolScope } } },
-    });
-    expect(hostFileSchema.safeParse(file).success).toBe(false);
-  });
-
-  it('rejects failed-call coverage stated as one flag for the whole scope', () => {
-    const file = hostFile({
+// R16-07: tool scopes hold structured entries a matcher can be compared with.
+describe('tool scopes', () => {
+  const afterTool = (toolScope: unknown): Record<string, unknown> =>
+    hostFile({
       hooks: {
         moments: {
           'after-tool': {
-            ...native,
+            implementation: 'native',
             nativeEvent: 'PostToolUse',
-            toolScope: { ...toolScope, coversFailedCalls: false },
+            fidelity: [],
+            powers: OBSERVE_ONLY,
+            toolScope,
+            evidence: [DOC],
           },
         },
       },
     });
-    expect(hostFileSchema.safeParse(file).success).toBe(false);
+  const beforeTool = (toolScope: unknown): Record<string, unknown> =>
+    hostFile({
+      hooks: {
+        moments: {
+          'before-tool': {
+            implementation: 'native',
+            nativeEvent: 'PreToolUse',
+            fidelity: [],
+            powers: OBSERVE_ONLY,
+            toolScope,
+            evidence: [DOC],
+          },
+        },
+      },
+    });
+  const scope = (covered: unknown[], extra: Record<string, unknown> = {}): unknown => ({
+    covered,
+    excluded: [],
+    outputRewrite: [],
+    ...extra,
+  });
+
+  it('accepts exact names and patterns with per-tool failed-call coverage and evidence', () => {
+    const covered = [
+      { tool: 'Bash', coversFailedCalls: true, evidence: [EVAL] },
+      { pattern: '^mcp__', coversFailedCalls: 'unknown' },
+    ];
+    const observed = [{ tool: 'webrun', evidence: [{ ...DOC, kind: 'observation' }] }];
+    expect(hostFileSchema.safeParse(afterTool(scope(covered, { observed }))).success).toBe(true);
+  });
+
+  it('rejects an entry naming both a tool and a pattern', () => {
+    const covered = [{ tool: 'Bash', pattern: '^Bash$', coversFailedCalls: true }];
+    expectIssueAt(
+      hostFileSchema,
+      afterTool(scope(covered)),
+      'hooks.moments.after-tool.toolScope.covered.0.tool',
+    );
+  });
+
+  it('rejects an entry naming neither a tool nor a pattern', () => {
+    const covered = [{ note: 'every tool', coversFailedCalls: true }];
+    expectIssueAt(
+      hostFileSchema,
+      afterTool(scope(covered)),
+      'hooks.moments.after-tool.toolScope.covered.0.tool',
+    );
+  });
+
+  it('rejects a pattern that is not a regular expression', () => {
+    const covered = [{ pattern: '(', coversFailedCalls: true }];
+    expectIssueAt(
+      hostFileSchema,
+      afterTool(scope(covered)),
+      'hooks.moments.after-tool.toolScope.covered.0.pattern',
+    );
+  });
+
+  it('rejects a covered after-tool entry that does not state failed-call coverage', () => {
+    expectIssueAt(
+      hostFileSchema,
+      afterTool(scope([{ tool: 'Bash' }])),
+      'hooks.moments.after-tool.toolScope.covered.0.coversFailedCalls',
+    );
+  });
+
+  it('rejects failed-call coverage recorded on another moment', () => {
+    expectIssueAt(
+      hostFileSchema,
+      beforeTool(scope([{ tool: 'Bash', coversFailedCalls: true }])),
+      'hooks.moments.before-tool.toolScope.covered.0.coversFailedCalls',
+    );
+  });
+
+  it('rejects failed-call coverage on an observed tool', () => {
+    const observed = [{ tool: 'webrun', coversFailedCalls: false }];
+    expectIssueAt(
+      hostFileSchema,
+      afterTool(scope([], { observed })),
+      'hooks.moments.after-tool.toolScope.observed.0.coversFailedCalls',
+    );
+  });
+
+  it('rejects a tool given as a bare string', () => {
+    expectIssueAt(
+      hostFileSchema,
+      beforeTool(scope(['Bash'])),
+      'hooks.moments.before-tool.toolScope.covered.0',
+    );
   });
 });
 
 describe('skill entries', () => {
-  const skillsWith = (patch: Record<string, unknown>): Record<string, unknown> => {
-    const file = hostFile();
-    return { ...file, skills: { ...(file['skills'] as Record<string, unknown>), ...patch } };
-  };
-
   it('accepts a minimal host file', () => {
     expect(hostFileSchema.safeParse(hostFile()).success).toBe(true);
   });
 
   it('rejects a host id outside the spec host set', () => {
-    expect(hostFileSchema.safeParse(hostFile({ host: 'cursor' })).success).toBe(false);
-  });
-
-  it('rejects a relocated frontmatter key without a target', () => {
-    const frontmatter = { 'disable-model-invocation': { handling: 'relocate', evidence: [DOC] } };
-    expect(hostFileSchema.safeParse(skillsWith({ frontmatter })).success).toBe(false);
-  });
-
-  it('rejects a target on a key that is not relocated', () => {
-    const frontmatter = { model: { handling: 'remove', target: 'elsewhere', evidence: [DOC] } };
-    expect(hostFileSchema.safeParse(skillsWith({ frontmatter })).success).toBe(false);
+    expectIssueAt(hostFileSchema, hostFile({ host: 'cursor' }), 'host');
   });
 
   it('rejects an activation without evidence', () => {
     const activation = [{ trigger: 'implicit', signal: 'shell-read', evidence: [] }];
-    expect(hostFileSchema.safeParse(skillsWith({ activation })).success).toBe(false);
+    expectIssueAt(hostFileSchema, skillsWith({ activation }), 'skills.activation.0.evidence');
+  });
+
+  it('accepts the plugin-qualified $plugin:name form', () => {
+    const invocationForms = [{ form: '$plugin:name', scope: 'plugin', evidence: [DOC] }];
+    expect(hostFileSchema.safeParse(skillsWith({ invocationForms })).success).toBe(true);
   });
 
   it('rejects an invocation form outside the spec forms', () => {
     const invocationForms = [{ form: '@name', scope: 'plugin', evidence: [DOC] }];
-    expect(hostFileSchema.safeParse(skillsWith({ invocationForms })).success).toBe(false);
+    const file = skillsWith({ invocationForms });
+    expectIssueAt(hostFileSchema, file, 'skills.invocationForms.0.form');
   });
 
   it('rejects a limit without a positive whole amount', () => {
     const limits = [
       { subject: 'explicit-load-body', amount: 0, unit: 'bytes', appliesTo: 'x', evidence: [DOC] },
     ];
-    expect(hostFileSchema.safeParse(skillsWith({ limits })).success).toBe(false);
+    expectIssueAt(hostFileSchema, skillsWith({ limits }), 'skills.limits.0.amount');
   });
 });

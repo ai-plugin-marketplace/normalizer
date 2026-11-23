@@ -10,3 +10,6 @@ api-report
 
 # Persisted evaluation reservations are local runtime data.
 evals/state
+
+# Generated from src/capability-grid/data/*.json (pnpm run fix:grid-data).
+src/capability-grid/data.generated.ts

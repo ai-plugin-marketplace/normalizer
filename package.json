@@ -30,6 +30,7 @@
     "fix:api-report": "tsc --build && api-extractor run --local",
     "fix:lint-ts": "eslint src evals test --fix",
     "fix:format": "prettier --write .",
+    "fix:grid-data": "UPDATE_GRID_DATA=1 vitest run src/capability-grid/data-module.test.ts",
     "test": "vitest run",
     "clean": "tsc --build --clean && rimraf dist evals/dist temp *.tsbuildinfo",
     "changeset": "changeset",

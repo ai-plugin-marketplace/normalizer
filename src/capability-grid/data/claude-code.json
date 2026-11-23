@@ -26,14 +26,13 @@
             "date": "2026-11-23"
           },
           {
-            "kind": "evaluation",
+            "kind": "observation",
             "ref": "evals/manifests/4.json",
-            "arm": "native",
             "hostVersion": "2.1.330",
+            "model": "claude-sonnet-5-5",
             "n": 40,
-            "result": "pass",
             "date": "2026-11-23",
-            "note": "Baseline arm with three `user-invocable: false` skills: the right skill was read 10/10 for each of three topics and none was read on 10/10 unrelated prompts. It establishes agent selection of agent-only skills; it does not test that a user cannot invoke them."
+            "note": "Native arm of the conditional-read evaluation, with three `user-invocable: false` skills: the right skill was read 10/10 for each of three topics and none on 10/10 unrelated prompts. It shows the agent selects agent-only skills; no run tested that a user cannot invoke them."
           }
         ]
       },
@@ -60,6 +59,7 @@
           "ref": "evals/manifests/4.json",
           "arm": "table",
           "hostVersion": "2.1.330",
+          "model": "claude-sonnet-5-5",
           "n": 40,
           "result": "pass",
           "date": "2026-11-23",
@@ -75,36 +75,40 @@
       ]
     },
     "dynamicContext": {
-      "implementation": "native",
-      "fidelity": [],
-      "mechanism": "A `!`command`` line in the skill body runs on every activation and its output replaces the line. After compaction the injected output is kept with the re-injected skill body and the command is not run again.",
-      "evidence": [
-        {
-          "kind": "documentation",
-          "ref": "https://code.claude.com/docs/en/skills.md#inject-dynamic-context",
-          "date": "2026-11-23"
-        },
-        {
-          "kind": "evaluation",
-          "ref": "evals/manifests/2.json",
-          "arm": "manual",
-          "hostVersion": "2.1.330",
-          "n": 3,
-          "result": "conclusive",
-          "date": "2026-11-23",
-          "note": "Kept in 3/3 after `/compact`: one compaction, one command run, and the reply after compaction repeated the original output."
-        },
-        {
-          "kind": "evaluation",
-          "ref": "evals/manifests/2.json",
-          "arm": "auto",
-          "hostVersion": "2.1.330",
-          "n": 1,
-          "result": "inconclusive",
-          "date": "2026-11-23",
-          "note": "Kept in 1 of the 3 trials the criterion needs after automatic compaction."
-        }
-      ]
+      "native": {
+        "implementation": "native",
+        "fidelity": [],
+        "mechanism": "A `!`command`` line in the skill body runs on every activation and its output replaces the line. After compaction the injected output is kept with the re-injected skill body and the command is not run again.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#inject-dynamic-context",
+            "date": "2026-11-23"
+          },
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/2.json",
+            "arm": "manual",
+            "hostVersion": "2.1.330",
+            "model": "claude-sonnet-5-5",
+            "n": 3,
+            "result": "conclusive",
+            "date": "2026-11-23",
+            "note": "Kept in 3/3 after `/compact`: one compaction, one command run, and the reply after compaction repeated the original output."
+          },
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/2.json",
+            "arm": "auto",
+            "hostVersion": "2.1.330",
+            "model": "claude-sonnet-5-5",
+            "n": 3,
+            "result": "conclusive",
+            "date": "2026-11-23",
+            "note": "Kept in 3/3 after one automatic compaction: one `PreCompact`/`PostCompact` pair with trigger `auto` and one command run per trial."
+          }
+        ]
+      }
     },
     "invocationForms": [
       {
@@ -132,8 +136,9 @@
       }
     ],
     "frontmatter": {
-      "disable-model-invocation": {
+      "unlisted": {
         "handling": "emit",
+        "detail": "Claude Code reads the keys in its frontmatter reference, which extends the Agent Skills fields; the build keeps keys the grid does not list.",
         "evidence": [
           {
             "kind": "documentation",
@@ -142,55 +147,67 @@
           }
         ]
       },
-      "user-invocable": {
-        "handling": "emit",
-        "evidence": [
-          {
-            "kind": "documentation",
-            "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
-            "date": "2026-11-23"
-          }
-        ]
-      },
-      "allowed-tools": {
-        "handling": "emit",
-        "evidence": [
-          {
-            "kind": "documentation",
-            "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
-            "date": "2026-11-23"
-          }
-        ]
-      },
-      "argument-hint": {
-        "handling": "emit",
-        "evidence": [
-          {
-            "kind": "documentation",
-            "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
-            "date": "2026-11-23"
-          }
-        ]
-      },
-      "model": {
-        "handling": "emit",
-        "evidence": [
-          {
-            "kind": "documentation",
-            "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
-            "date": "2026-11-23"
-          }
-        ]
-      },
-      "context": {
-        "handling": "emit",
-        "evidence": [
-          {
-            "kind": "documentation",
-            "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
-            "date": "2026-11-23"
-          }
-        ]
+      "keys": {
+        "disable-model-invocation": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "user-invocable": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "allowed-tools": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "argument-hint": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "model": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "context": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        }
       }
     },
     "activation": [
@@ -275,12 +292,25 @@
         "fidelity": [],
         "detail": "Matcher filters the source: `startup`, `resume`, `clear` or `compact`.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -292,6 +322,7 @@
             "kind": "observation",
             "ref": "evals/manifests/4.json",
             "hostVersion": "2.1.325",
+            "model": "claude-sonnet-5-5",
             "n": 1,
             "date": "2026-11-15",
             "note": "The recording hook received `SessionStart` in a smoke run."
@@ -304,16 +335,39 @@
         "fidelity": [],
         "detail": "Cannot replace the prompt. A typed skill command is seen by `UserPromptExpansion` instead.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
           "block": {
             "granted": true,
-            "blocksOnHandlerFailure": true,
-            "detail": "With `onFailure: \"block\"` on the hook (Claude Code 2.1.295 or later); otherwise a failed hook lets the prompt through."
+            "blocksOnHandlerFailure": false,
+            "failureBlockingSetting": {
+              "setting": "onFailure: \"block\"",
+              "minHostVersion": "2.1.295",
+              "detail": "Set on a command, HTTP or MCP tool hook; a failure then does what exit code 2 does on that event, and denies a PermissionRequest."
+            },
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "On most events a hook that fails or times out lets the action go ahead unless the hook sets `onFailure: \"block\"`."
+              }
+            ]
           },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -325,6 +379,7 @@
             "kind": "observation",
             "ref": "evals/manifests/4.json",
             "hostVersion": "2.1.325",
+            "model": "claude-sonnet-5-5",
             "n": 1,
             "date": "2026-11-15",
             "note": "The recording hook received `UserPromptSubmit` in a smoke run."
@@ -336,12 +391,28 @@
         "nativeEvent": "PreToolUse",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
           "block": {
             "granted": true,
-            "blocksOnHandlerFailure": true,
-            "detail": "With `onFailure: \"block\"` on the hook (Claude Code 2.1.295 or later); otherwise a failed hook lets the call run."
+            "blocksOnHandlerFailure": false,
+            "failureBlockingSetting": {
+              "setting": "onFailure: \"block\"",
+              "minHostVersion": "2.1.295",
+              "detail": "Set on a command, HTTP or MCP tool hook; a failure then does what exit code 2 does on that event, and denies a PermissionRequest."
+            },
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "On most events a hook that fails or times out lets the action go ahead unless the hook sets `onFailure: \"block\"`."
+              }
+            ]
           },
           "change-input": {
             "granted": true,
@@ -352,10 +423,17 @@
             "askProceeds": false,
             "detail": "`permissionDecision: \"ask\"` shows the permission prompt; in a non-interactive run the call is denied."
           },
-          "change-output": { "granted": false }
+          "change-output": {
+            "granted": false
+          }
         },
         "toolScope": {
-          "covered": ["all tools, by tool name", "MCP tools as `mcp__<server>__<tool>`"],
+          "covered": [
+            {
+              "pattern": ".*",
+              "note": "Every tool, matched by name; MCP tools as `mcp__<server>__<tool>`."
+            }
+          ],
           "excluded": [],
           "outputRewrite": [],
           "outputConstraints": [
@@ -376,24 +454,43 @@
         "fidelity": [],
         "detail": "Runs after a tool completes successfully. A failed call is delivered to `PostToolUseFailure` instead, which can add context but not rewrite output.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
           "block": {
             "granted": false,
             "detail": "The tool has already run; `decision: \"block\"` only adds the reason next to the result."
           },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
           "change-output": {
             "granted": true,
             "detail": "`updatedToolOutput` replaces what the agent sees; side effects have already happened."
           }
         },
         "toolScope": {
-          "covered": ["all tools, by tool name", "MCP tools as `mcp__<server>__<tool>`"],
+          "covered": [
+            {
+              "pattern": ".*",
+              "note": "Every tool, matched by name. A failed call goes to `PostToolUseFailure` instead.",
+              "coversFailedCalls": false
+            }
+          ],
           "excluded": [],
-          "outputRewrite": ["all tools, through `updatedToolOutput`"],
-          "coversFailedCalls": { "*": false },
+          "outputRewrite": [
+            {
+              "pattern": ".*",
+              "note": "Through `updatedToolOutput`."
+            }
+          ],
           "outputConstraints": [
             "In a Cowork cloud session `updatedToolOutput` is ignored for `AskUserQuestion` and `ExitPlanMode`."
           ]
@@ -411,19 +508,41 @@
         "nativeEvent": "PermissionRequest",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": false },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": false
+          },
           "block": {
             "granted": true,
-            "blocksOnHandlerFailure": true,
-            "detail": "Deny through the `decision` object; exit code 2 is not read as a decision. With `onFailure: \"block\"` a failed hook denies the request."
+            "blocksOnHandlerFailure": false,
+            "detail": "Deny through the `decision` object; exit code 2 is not read as a decision.",
+            "failureBlockingSetting": {
+              "setting": "onFailure: \"block\"",
+              "minHostVersion": "2.1.295",
+              "detail": "Set on a command, HTTP or MCP tool hook; a failure then does what exit code 2 does on that event, and denies a PermissionRequest."
+            },
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "On most events a hook that fails or times out lets the action go ahead unless the hook sets `onFailure: \"block\"`."
+              }
+            ]
           },
           "change-input": {
             "granted": true,
             "detail": "`updatedInput` inside an `allow` decision."
           },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -439,12 +558,40 @@
         "fidelity": [],
         "detail": "Matcher filters the trigger: `manual` or `auto`. Plain stdout becomes instructions for the compaction summary.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": false },
-          "block": { "granted": true, "detail": "Blocks compaction." },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": false
+          },
+          "block": {
+            "granted": true,
+            "detail": "Blocks compaction.",
+            "blocksOnHandlerFailure": false,
+            "failureBlockingSetting": {
+              "setting": "onFailure: \"block\"",
+              "minHostVersion": "2.1.295",
+              "detail": "Set on a command, HTTP or MCP tool hook; a failure then does what exit code 2 does on that event, and denies a PermissionRequest."
+            },
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "On most events a hook that fails or times out lets the action go ahead unless the hook sets `onFailure: \"block\"`."
+              }
+            ]
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -467,12 +614,25 @@
         "fidelity": [],
         "detail": "No decision control. Context after compaction is added through `SessionStart` with source `compact`.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": false },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": false
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -484,6 +644,7 @@
             "kind": "observation",
             "ref": "evals/manifests/2.json",
             "hostVersion": "2.1.330",
+            "model": "claude-sonnet-5-5",
             "n": 3,
             "date": "2026-11-23",
             "note": "`PostCompact` fired exactly once per trial of the manual compaction arm."
@@ -495,12 +656,25 @@
         "nativeEvent": "SubagentStart",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -515,16 +689,35 @@
         "nativeEvent": "SubagentStop",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
           "block": {
             "granted": true,
             "blocksOnHandlerFailure": false,
-            "detail": "Blocking keeps the subagent working; `onFailure` has no effect on this event."
+            "detail": "Blocking keeps the subagent working; `onFailure` has no effect on this event.",
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "`onFailure` has no effect on Stop and SubagentStop hooks."
+              }
+            ]
           },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -539,16 +732,35 @@
         "nativeEvent": "Stop",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
           "block": {
             "granted": true,
             "blocksOnHandlerFailure": false,
-            "detail": "Blocking keeps the agent working; `onFailure` has no effect on this event."
+            "detail": "Blocking keeps the agent working; `onFailure` has no effect on this event.",
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails",
+                "date": "2026-11-23",
+                "note": "`onFailure` has no effect on Stop and SubagentStop hooks."
+              }
+            ]
           },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -563,12 +775,25 @@
         "nativeEvent": "CwdChanged",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": false },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": false
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -583,12 +808,25 @@
         "nativeEvent": "FileChanged",
         "fidelity": [],
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": false },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": false
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
@@ -604,12 +842,25 @@
         "fidelity": [],
         "detail": "`PreModelSwitch` can block or ask before the switch.",
         "powers": {
-          "observe": { "granted": true },
-          "add-context": { "granted": true },
-          "block": { "granted": false },
-          "change-input": { "granted": false },
-          "ask-user": { "granted": false },
-          "change-output": { "granted": false }
+          "observe": {
+            "granted": true
+          },
+          "add-context": {
+            "granted": true
+          },
+          "block": {
+            "granted": false
+          },
+          "change-input": {
+            "granted": false
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": "unknown"
+          },
+          "change-output": {
+            "granted": false
+          }
         },
         "evidence": [
           {
