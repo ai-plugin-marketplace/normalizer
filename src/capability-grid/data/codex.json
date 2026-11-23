@@ -272,6 +272,17 @@
             "hostVersion": "0.167.2",
             "date": "2026-11-14",
             "note": "The tests expect `{plugin_namespace}:{skill_name}` (around line 443)."
+          },
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/1.json",
+            "arm": "plugin-explicit",
+            "hostVersion": "0.171.0",
+            "model": "gpt-6.1-sol",
+            "n": 3,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "`$eval-fixture:release-notes` invoked the plugin skill 3/3 with implicit invocation off."
           }
         ]
       }
@@ -320,6 +331,17 @@
             "model": "gpt-6.1-sol"
           },
           {
+            "kind": "evaluation",
+            "ref": "evals/manifests/1.json",
+            "arm": "plugin-control",
+            "hostVersion": "0.171.0",
+            "model": "gpt-6.1-sol",
+            "n": 10,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "The plugin-installed skill was loaded 10/10, each time by a shell read of its `SKILL.md` in the plugin cache outside the workspace."
+          },
+          {
             "kind": "source",
             "ref": "https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/ext/skills/src/catalog_prompt.rs",
             "hostVersion": "0.167.2",
@@ -331,7 +353,7 @@
       {
         "trigger": "explicit",
         "signal": "prompt-form",
-        "detail": "Codex injects the body with no tool call. Only `UserPromptSubmit` sees the `$name` text, which is intent rather than proof of a load; the agent often reads the body again, giving a second activation.",
+        "detail": "Codex injects the body with no tool call. Only `UserPromptSubmit` sees the invocation text, `$name` for a project skill or `$plugin:name` for a plugin skill, which is intent rather than proof of a load; the agent often reads the body again, giving a second activation.",
         "evidence": [
           {
             "kind": "evaluation",
@@ -591,19 +613,20 @@
           "covered": [
             {
               "tool": "Bash",
-              "note": "Shell commands and unified exec."
+              "note": "Shell commands and unified exec, both matched as `Bash`."
             },
             {
               "tool": "apply_patch",
-              "note": "Also matched as `Edit` or `Write`."
+              "aliases": ["Edit", "Write"]
             },
             {
-              "pattern": "^mcp__",
+              "pattern": "mcp__.*",
               "note": "MCP tools, named `mcp__<server>__<tool>`."
             },
             {
-              "pattern": "^(?!webrun$).+",
-              "note": "Other local function tools, by their tool name. `webrun` is recorded under `observed`."
+              "tool": "spawn_agent",
+              "aliases": ["Agent"],
+              "note": "The one other local function tool the documentation names. Other local function tools use the same hook path but are not named, so they are not recorded."
             }
           ],
           "excluded": [
@@ -697,7 +720,7 @@
           "covered": [
             {
               "tool": "Bash",
-              "note": "Shell commands and unified exec.",
+              "note": "Shell commands and unified exec, both matched as `Bash`.",
               "coversFailedCalls": true,
               "evidence": [
                 {
@@ -715,7 +738,7 @@
             },
             {
               "tool": "apply_patch",
-              "note": "Also matched as `Edit` or `Write`.",
+              "aliases": ["Edit", "Write"],
               "coversFailedCalls": false,
               "evidence": [
                 {
@@ -732,7 +755,7 @@
               ]
             },
             {
-              "pattern": "^mcp__",
+              "pattern": "mcp__.*",
               "note": "MCP tools, named `mcp__<server>__<tool>`.",
               "coversFailedCalls": false,
               "evidence": [
@@ -750,15 +773,21 @@
               ]
             },
             {
-              "pattern": "^(?!webrun$).+",
-              "note": "Other local function tools, by their tool name.",
+              "tool": "spawn_agent",
+              "aliases": ["Agent"],
+              "note": "The one other local function tool the documentation names. Other local function tools use the same hook path but are not named, so they are not recorded.",
               "coversFailedCalls": "unknown",
               "evidence": [
                 {
                   "kind": "documentation",
+                  "ref": "https://learn.chatgpt.com/docs/hooks.md#tool-coverage",
+                  "date": "2026-11-23"
+                },
+                {
+                  "kind": "documentation",
                   "ref": "https://learn.chatgpt.com/docs/hooks.md#posttooluse",
                   "date": "2026-11-23",
-                  "note": "Listed as covered; failed calls not evaluated."
+                  "note": "Failed calls of this tool are not evaluated."
                 }
               ]
             }
@@ -772,7 +801,8 @@
           "observed": [
             {
               "tool": "webrun",
-              "note": "A failed call reached `PreToolUse` only; a successful call was not checked here.",
+              "note": "Seen at before-tool only; a failed call did not reach `PostToolUse`.",
+              "coversFailedCalls": false,
               "evidence": [
                 {
                   "kind": "evaluation",
@@ -807,6 +837,7 @@
             },
             {
               "tool": "apply_patch",
+              "aliases": ["Edit", "Write"],
               "note": "The `PostToolUse` section says `continue: false` replaces the tool result with the feedback text, and the code-mode table is not limited to Bash; its `decision: \"block\"` example names a Bash command only. Not yet evaluated for this tool.",
               "evidence": [
                 {
@@ -822,7 +853,7 @@
               ]
             },
             {
-              "pattern": "^mcp__",
+              "pattern": "mcp__.*",
               "note": "The `PostToolUse` section says `continue: false` replaces the tool result with the feedback text, and the code-mode table is not limited to Bash; its `decision: \"block\"` example names a Bash command only. Not yet evaluated for this tool. `updatedMCPToolOutput` is parsed but not supported.",
               "evidence": [
                 {
@@ -838,7 +869,8 @@
               ]
             },
             {
-              "pattern": "^(?!webrun$).+",
+              "tool": "spawn_agent",
+              "aliases": ["Agent"],
               "note": "The `PostToolUse` section says `continue: false` replaces the tool result with the feedback text, and the code-mode table is not limited to Bash; its `decision: \"block\"` example names a Bash command only. Not yet evaluated for this tool.",
               "evidence": [
                 {

@@ -49,16 +49,16 @@ implementation (spec section 4). This holds for skill features and for moments a
 
 Per host, `skills` holds:
 
-| Field             | Meaning                                                                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1).                                                                                                          |
-| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                 |
-| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4), with one statement per mechanism: `native`, `hook` and `bodyRewrite`.              |
-| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name`, `$name` or `$plugin:name`, per scope (section 5.2).                                                |
-| `frontmatter`     | `keys`: per non-floor `SKILL.md` key, `emit`, `relocate` (with a `target`) or `remove` (section 5.3). `unlisted`: the host's rule for every other key.          |
-| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.             |
-| `retention`       | What the host keeps of skill content across compaction: a `subject`, an `outcome` (`kept`, `dropped`, `truncated`), what it applies to, and optionally a scope. |
-| `limits`          | Caps on skill content, such as a body size on explicit load or what is retained after compaction, with an amount and a unit (`bytes`, `characters`, `tokens`).  |
+| Field             | Meaning                                                                                                                                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1).                                                                                                                                                                      |
+| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                                                                             |
+| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4), with one statement per mechanism: `native`, `hook` and `bodyRewrite`.                                                                          |
+| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name`, `$name` or `$plugin:name`, per scope (section 5.2).                                                                                                            |
+| `frontmatter`     | `keys`: per non-floor `SKILL.md` key, `emit`, `relocate` (with a `target`) or `remove` (section 5.3). `unlisted`: the host's rule for every other key.                                                                      |
+| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.                                                                         |
+| `retention`       | The host's retention of skill content after compaction: a `subject`, an `outcome` (`kept`, `dropped`, `truncated`), what it applies to, optionally a scope, and the cap as `amount` and `unit` (required with `truncated`). |
+| `limits`          | Constraints on skill content beyond retention, such as a body size on explicit load, with an amount and a unit (`bytes`, `characters`, `tokens`).                                                                           |
 
 Each statement of `audience`, `conditionalRead` and `dynamicContext`, and each frontmatter key, may
 carry `scopes`: an override per installation scope (`project`, `plugin`) that replaces the whole
@@ -69,7 +69,12 @@ be more optimistic than every scope it covers.
 A statement may set `requiresAuthorChoice: true` when the spec requires the author's explicit
 choice before the form is used, whatever its evidence. Codex's hook-based dynamic context is one:
 a plugin with hooks cannot appear in the public plugin directory, so the author chooses it per
-plugin (section 5.4). The body rewrite is recorded beside it as a separate projection.
+plugin (section 5.4). The body rewrite is recorded beside it as a separate projection. The choice
+belongs to the host form, not to a scope, so every override of such a statement sets it too.
+
+Retention entries are what the build report reads to record where output may be lost after
+compaction (section 5.4). On Claude Code, each invoked skill body is truncated to 5,000 tokens and
+all of them together are capped at 25,000, the oldest dropped first.
 
 `frontmatter.unlisted` is `emit` or `remove`. On Claude.ai it is `remove`, because a skill upload
 accepts only a fixed set of keys; on Claude Code it is `emit`. Where the host's treatment of other
@@ -102,29 +107,43 @@ each `true`, `false` or `unknown`:
   unsafe case in which the front door never emits "ask". `unknown` is read as "proceeds".
 
 Where a per-hook setting changes the failure default, `block` also carries `failureBlockingSetting`:
-the setting as written in the host's hooks file and the first host version that honours it. Claude
+the setting as written in the host's hooks file and the first host version that honours it. It is
+recorded only on a granted `block` whose default is not `true`, and `failureBlockingSetting` in the
+lookup reports it with the evidence that applies and whether that evidence verifies it. Claude
 Code's default is `false`, and `onFailure: "block"` from 2.1.295 makes a failing hook block on the
 events where it applies. A transform that relies on blocking after a failure must emit the setting
 and require that host version.
 
-Tool-related moments may carry a `toolScope`. Each list holds tool entries: an exact `tool` name or
-a regular expression `pattern` matched against the host's own tool name, with an optional `note` and
-optional evidence of its own.
+Tool-related moments may carry a `toolScope`. Each list holds tool entries, in the host's own
+tool names, with an optional `note` and optional evidence of their own:
+
+- an exact `tool` name, with any `aliases` the host also matches it by (Codex matches
+  `apply_patch` as `Edit` or `Write` too); or
+- a regular expression `pattern`, matched against the whole tool name: `mcp__.*` matches every
+  MCP tool, and `mcp__` matches nothing longer.
+
+The lists are:
 
 - `covered` and `excluded`: the tools the host documents, or an evaluation establishes, as delivered
   and not delivered. An event's presence does not establish coverage of every tool a hook may match
-  (section 6.6).
-- `observed`: tools seen at the moment in a live run but not documented as covered, with that
-  observation as evidence. They are kept out of `covered`, so nothing relies on their coverage.
+  (section 6.6), so a tool the host does not name is not recorded rather than covered by a
+  catch-all.
+- `observed`: tools whose behaviour at the moment was seen in a live run but which are not
+  documented as covered, including a tool seen not to reach it, with that run as evidence. They
+  are kept out of `covered`, so nothing relies on their coverage.
 - `outputRewrite`: the tools whose output a hook can rewrite at that moment.
-- `coversFailedCalls`, on every `covered` entry of the `after-tool` moment and nowhere else: whether
-  a failed call of that tool is delivered there, `true`, `false` or `unknown`. `unknown` is read as
-  "not delivered".
 - `outputConstraints`: limits on what the hook receives or may return, such as a shell result
   with no exit code.
 
-A tool is matched against an exact name before any pattern, and then against the first pattern
-that matches. An excluded tool is never delivered.
+`coversFailedCalls` records whether a failed call of a tool is delivered at the `after-tool`
+moment: `true`, `false` or `unknown`, where `unknown` is read as "not delivered". Every `covered`
+entry there states it, an `observed` entry there may, and no other entry has it.
+
+`toolCoverage` answers where a tool stands at a moment: it consults `excluded`, then `observed`,
+then `covered`, and reports the first entry that matches, with how it matched. Within a list an
+exact name or alias wins over any pattern, and the first matching pattern wins, so a pattern that
+matches every name must come last in its list. A tool no entry matches is not recorded.
+`failedCallCoverage` reads the same answer at `after-tool`: an excluded tool is never delivered.
 
 ## Evidence
 

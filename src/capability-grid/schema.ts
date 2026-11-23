@@ -244,7 +244,8 @@ const scopedSupportSchema = z
  *
  * A `projection` is subject to the evidence gate: it counts as verified, and is enabled by
  * default, only with a passing evaluation. A `native` mapping is enabled by default and stays
- * unverified until evaluated. Either is off by default when `requiresAuthorChoice` is set.
+ * unverified until evaluated. Either is off by default when `requiresAuthorChoice` is set, and
+ * an override of such a statement must set it too.
  */
 export const supportSchema = z
   .object({
@@ -252,7 +253,22 @@ export const supportSchema = z
     scopes: z.partialRecord(z.enum(SKILL_SCOPES), scopedSupportSchema).optional(),
   })
   .strict()
-  .superRefine(checkImplementationFidelity);
+  .superRefine((value, ctx) => {
+    checkImplementationFidelity(value, ctx);
+    // The author's choice belongs to the host form, not to a scope (spec section 5.4), and an
+    // override replaces the whole statement, so every override restates it.
+    if (value.requiresAuthorChoice === true) {
+      for (const [scope, override] of Object.entries(value.scopes ?? {})) {
+        if (override.requiresAuthorChoice !== true) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['scopes', scope, 'requiresAuthorChoice'],
+            message: 'an override keeps the requiresAuthorChoice of its general statement',
+          });
+        }
+      }
+    }
+  });
 
 /** How one host supports one skill feature; see {@link supportSchema}. */
 export type Support = z.infer<typeof supportSchema>;
@@ -360,8 +376,9 @@ const activationSchema = z
   .strict();
 
 /**
- * A host limit on skill content, such as a cap on a loaded body or on what is retained after
- * compaction (spec section 7, retention limits and skill limits).
+ * A host constraint on skill content beyond retention, such as a size cap on a skill body loaded
+ * on explicit invocation (spec section 7, skill limits). Caps on what survives compaction are
+ * retention entries instead.
  */
 const limitSchema = z
   .object({
@@ -377,21 +394,41 @@ const limitSchema = z
   .strict();
 
 /**
- * What the host keeps of skill content across compaction (spec sections 5.4 and 7, retention
- * after compaction): which content, in which situation, and whether it was kept, dropped or
- * truncated. A numeric cap on what is kept is a {@link limitSchema} entry instead.
+ * The host's retention of skill content after compaction (spec sections 5.4 and 7): which content,
+ * in which situation, and whether it is kept, dropped or truncated. A retention limit states the
+ * cap as `amount` and `unit`: a truncation always does, and a drop does when it happens beyond a
+ * budget. The build report reads these entries to record where output may be lost.
  */
 const retentionSchema = z
   .object({
     /** Stable kebab-case name of the retained content, such as `hook-context`. */
     subject: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
     outcome: z.enum(['kept', 'dropped', 'truncated']),
-    /** The content and the compaction it was tested across, such as one automatic compaction. */
+    /** The cap beyond which content is truncated or dropped. */
+    amount: z.number().int().positive().optional(),
+    unit: z.enum(['bytes', 'characters', 'tokens']).optional(),
+    /** The content and the compaction it applies to, and what is lost first. */
     appliesTo: textSchema,
     scope: z.enum(SKILL_SCOPES).optional(),
     evidence: evidenceListSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if ((value.amount === undefined) !== (value.unit === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [value.amount === undefined ? 'amount' : 'unit'],
+        message: 'a retention cap states both amount and unit',
+      });
+    }
+    if (value.outcome === 'truncated' && value.amount === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['amount'],
+        message: 'a truncation states the cap it truncates at',
+      });
+    }
+  });
 
 /** Everything the grid records about one host's skills. */
 const skillEntrySchema = z
@@ -442,8 +479,9 @@ const failureBlockingSettingSchema = z
  *   unsafe case of spec section 6.4. `unknown` is read as "proceeds".
  * - `blocksOnHandlerFailure` (on `block`): whether the host, by default, blocks the action when
  *   the hook command exits with an error or times out. `unknown` is read as "does not block".
- * - `failureBlockingSetting` (on `block`): a per-hook setting that makes a failing hook block,
- *   where the host has one; the default above is what happens without it.
+ * - `failureBlockingSetting` (on a granted `block` whose default is not `true`): a per-hook setting
+ *   that makes a failing hook block, where the host has one; the default above is what happens
+ *   without it. It inherits the power's evidence, then the moment's, when it cites none.
  */
 const powerGrantSchema = z
   .object({
@@ -473,6 +511,18 @@ const powersSchema = z
   })
   .strict()
   .superRefine((powers, ctx) => {
+    const { block } = powers;
+    if (
+      block.failureBlockingSetting !== undefined &&
+      (!block.granted || block.blocksOnHandlerFailure === true)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['block', 'failureBlockingSetting'],
+        message:
+          'a failure-blocking setting applies to a granted block that does not already block on failure',
+      });
+    }
     for (const power of POWER_IDS) {
       const grant = powers[power];
       if (grant.askProceeds !== undefined && power !== 'ask-user') {
@@ -521,14 +571,25 @@ function checkSafetyFacts(
   }
 }
 
+/** Patterns that match every tool name; nothing after one in a list could ever match. */
+const MATCH_ALL_PATTERNS: ReadonlySet<string> = new Set(['.*', '.+', '(?:.*)', '(?:.+)']);
+
 /**
- * One tool, or a family of tools, in a tool scope, in the host's own names: an exact `tool` name
- * or a regular expression `pattern` matched against the name. `coversFailedCalls` records whether
- * the moment also delivers that tool's failed calls; `unknown` is read as "not delivered".
+ * One tool, or a family of tools, in a tool scope, in the host's own names.
+ * - `tool`: an exact tool name, with any `aliases` the host also matches it by (such as `Edit` and
+ *   `Write` for Codex's `apply_patch`). Aliases are matched as exact names.
+ * - `pattern`: a regular expression matched against the whole tool name: it is anchored at both
+ *   ends, so `mcp__.*` matches `mcp__fs__read_file` and `mcp__` matches nothing longer.
+ * - `coversFailedCalls`: whether the after-tool moment also delivers that tool's failed calls;
+ *   `unknown` is read as "not delivered".
+ *
+ * Within a list an exact name or alias wins over any pattern, and among patterns the first match
+ * wins; a pattern that matches every name must therefore come last in its list.
  */
 const toolEntrySchema = z
   .object({
     tool: textSchema.optional(),
+    aliases: z.array(textSchema).min(1).optional(),
     pattern: textSchema.optional(),
     note: textSchema.optional(),
     coversFailedCalls: triStateSchema.optional(),
@@ -541,6 +602,13 @@ const toolEntrySchema = z
         code: 'custom',
         path: ['tool'],
         message: 'a tool entry names exactly one of tool or pattern',
+      });
+    }
+    if (entry.aliases !== undefined && entry.tool === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['aliases'],
+        message: 'aliases belong to an entry that names a tool',
       });
     }
     if (entry.pattern !== undefined) {
@@ -556,6 +624,20 @@ const toolEntrySchema = z
     }
   });
 
+/** A list of tool entries in which no entry follows a pattern that matches every name. */
+const toolListSchema = z.array(toolEntrySchema).superRefine((entries, ctx) => {
+  const matchAll = entries.findIndex(
+    (entry) => entry.pattern !== undefined && MATCH_ALL_PATTERNS.has(entry.pattern),
+  );
+  if (matchAll !== -1 && matchAll < entries.length - 1) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [matchAll + 1],
+      message: 'no entry can follow a pattern that matches every tool name',
+    });
+  }
+});
+
 /** One tool or family of tools in a tool scope; see {@link toolEntrySchema}. */
 export type ToolEntry = z.infer<typeof toolEntrySchema>;
 
@@ -564,17 +646,18 @@ export type ToolEntry = z.infer<typeof toolEntrySchema>;
  * not establish coverage of every tool a hook may match.
  * - `covered` and `excluded`: tools the host documents or an evaluation establishes as delivered
  *   or not delivered.
- * - `observed`: tools seen at the moment in a live run but not documented as covered. They are
- *   kept out of `covered` so that a hook relying on coverage never relies on them.
+ * - `observed`: tools whose behaviour at the moment was seen in a live run but which are not
+ *   documented as covered, including a tool seen not to reach it. They are kept out of `covered`
+ *   so that a hook relying on coverage never relies on them.
  * - `outputRewrite`: tools whose output a hook can rewrite at this moment.
  * - `outputConstraints`: limits on what the hook receives or may return.
  */
 const toolScopeSchema = z
   .object({
-    covered: z.array(toolEntrySchema),
-    excluded: z.array(toolEntrySchema),
-    observed: z.array(toolEntrySchema).optional(),
-    outputRewrite: z.array(toolEntrySchema),
+    covered: toolListSchema,
+    excluded: toolListSchema,
+    observed: toolListSchema.optional(),
+    outputRewrite: toolListSchema,
     outputConstraints: z.array(textSchema).optional(),
     evidence: inheritedEvidenceListSchema,
   })
@@ -677,7 +760,7 @@ export type MomentEntry = z.infer<typeof momentEntrySchema>;
 /**
  * Hook support on one host. A moment that is absent has not been recorded yet. Failed-call
  * coverage describes what happens after a tool runs, so only the after-tool moment records it,
- * and there every covered tool records it.
+ * where every covered tool records it and an observed tool may.
  */
 const hookEntrySchema = z
   .object({
@@ -694,6 +777,7 @@ const hookEntrySchema = z
       for (const list of lists) {
         (scope[list] ?? []).forEach((tool, index) => {
           const isAfterToolCoverage = moment === 'after-tool' && list === 'covered';
+          const mayRecord = moment === 'after-tool' && (list === 'covered' || list === 'observed');
           if (isAfterToolCoverage && tool.coversFailedCalls === undefined) {
             ctx.addIssue({
               code: 'custom',
@@ -701,11 +785,12 @@ const hookEntrySchema = z
               message: 'each covered tool of the after-tool moment states coversFailedCalls',
             });
           }
-          if (!isAfterToolCoverage && tool.coversFailedCalls !== undefined) {
+          if (!mayRecord && tool.coversFailedCalls !== undefined) {
             ctx.addIssue({
               code: 'custom',
               path: ['moments', moment, 'toolScope', list, index, 'coversFailedCalls'],
-              message: 'failed-call coverage is recorded on covered tools of the after-tool moment',
+              message:
+                'failed-call coverage is recorded on covered or observed tools of the after-tool moment',
             });
           }
         });

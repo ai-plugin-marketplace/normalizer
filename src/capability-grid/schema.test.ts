@@ -284,6 +284,20 @@ describe('scope overrides', () => {
     expectIssueAt(supportSchema, value, 'scopes.plugin');
   });
 
+  // Spec section 5.4: the author's choice belongs to the host form, whatever the scope.
+  it('rejects an override that drops the requiresAuthorChoice of its general statement', () => {
+    const value = support({
+      implementation: 'projection',
+      requiresAuthorChoice: true,
+      scopes: {
+        project: support({ implementation: 'projection', requiresAuthorChoice: true }),
+        plugin: support({ implementation: 'projection' }),
+      },
+    });
+    expectIssueAt(supportSchema, value, 'scopes.plugin.requiresAuthorChoice');
+    expect(issuePaths(supportSchema, value)).not.toContain('scopes.project.requiresAuthorChoice');
+  });
+
   it('applies the unavailable rule inside an override', () => {
     const value = support({ scopes: { plugin: support({ implementation: 'unavailable' }) } });
     expectIssueAt(supportSchema, value, 'scopes.plugin.fidelity');
@@ -461,6 +475,25 @@ describe('moments', () => {
     expect(momentEntrySchema.safeParse(value).success).toBe(true);
   });
 
+  it('rejects a failure-blocking setting on a block that is not granted', () => {
+    const block = {
+      granted: false,
+      failureBlockingSetting: { setting: 'onFailure: "block"', minHostVersion: '2.1.295' },
+    };
+    const value = { ...native, powers: { ...OBSERVE_ONLY, block } };
+    expectIssueAt(momentEntrySchema, value, 'powers.block.failureBlockingSetting');
+  });
+
+  it('rejects a failure-blocking setting where a failing hook already blocks', () => {
+    const block = {
+      granted: true,
+      blocksOnHandlerFailure: true,
+      failureBlockingSetting: { setting: 'onFailure: "block"', minHostVersion: '2.1.295' },
+    };
+    const value = { ...native, powers: { ...OBSERVE_ONLY, block } };
+    expectIssueAt(momentEntrySchema, value, 'powers.block.failureBlockingSetting');
+  });
+
   it('rejects a failure-blocking setting without its minimum host version', () => {
     const block = {
       granted: true,
@@ -597,13 +630,48 @@ describe('tool scopes', () => {
     );
   });
 
-  it('rejects failed-call coverage on an observed tool', () => {
+  // An evaluated failed-call result for a tool that is only observed must stay readable.
+  it('accepts failed-call coverage on an observed after-tool entry', () => {
+    const observed = [{ tool: 'webrun', coversFailedCalls: false, evidence: [EVAL] }];
+    expect(hostFileSchema.safeParse(afterTool(scope([], { observed }))).success).toBe(true);
+  });
+
+  it('rejects failed-call coverage on an observed before-tool entry', () => {
     const observed = [{ tool: 'webrun', coversFailedCalls: false }];
     expectIssueAt(
       hostFileSchema,
-      afterTool(scope([], { observed })),
-      'hooks.moments.after-tool.toolScope.observed.0.coversFailedCalls',
+      beforeTool(scope([], { observed })),
+      'hooks.moments.before-tool.toolScope.observed.0.coversFailedCalls',
     );
+  });
+
+  it('accepts aliases on an entry that names a tool', () => {
+    const covered = [{ tool: 'apply_patch', aliases: ['Edit', 'Write'] }];
+    expect(hostFileSchema.safeParse(beforeTool(scope(covered))).success).toBe(true);
+  });
+
+  it('rejects aliases on a pattern entry', () => {
+    const covered = [{ pattern: 'mcp__.*', aliases: ['mcp'] }];
+    expectIssueAt(
+      hostFileSchema,
+      beforeTool(scope(covered)),
+      'hooks.moments.before-tool.toolScope.covered.0.aliases',
+    );
+  });
+
+  // Among patterns the first match wins, so nothing can follow a match-all pattern.
+  it('rejects an entry after a pattern that matches every tool name', () => {
+    const covered = [{ pattern: '.*' }, { pattern: 'mcp__.*' }];
+    expectIssueAt(
+      hostFileSchema,
+      beforeTool(scope(covered)),
+      'hooks.moments.before-tool.toolScope.covered.1',
+    );
+  });
+
+  it('accepts a match-all pattern as the last entry', () => {
+    const covered = [{ tool: 'Bash' }, { pattern: '.*' }];
+    expect(hostFileSchema.safeParse(beforeTool(scope(covered))).success).toBe(true);
   });
 
   it('rejects a tool given as a bare string', () => {
@@ -658,6 +726,33 @@ describe('skill entries', () => {
       { subject: 'hook-context', outcome: 'lost', appliesTo: 'x', evidence: [DOC] },
     ];
     expectIssueAt(hostFileSchema, skillsWith({ retention }), 'skills.retention.0.outcome');
+  });
+
+  // Spec section 5.4: the report records where a retention limit lets output be truncated.
+  it('accepts a truncation with its cap', () => {
+    const retention = [
+      {
+        subject: 'body',
+        outcome: 'truncated',
+        amount: 5000,
+        unit: 'tokens',
+        appliesTo: 'x',
+        evidence: [DOC],
+      },
+    ];
+    expect(hostFileSchema.safeParse(skillsWith({ retention })).success).toBe(true);
+  });
+
+  it('rejects a truncation without its cap', () => {
+    const retention = [{ subject: 'body', outcome: 'truncated', appliesTo: 'x', evidence: [DOC] }];
+    expectIssueAt(hostFileSchema, skillsWith({ retention }), 'skills.retention.0.amount');
+  });
+
+  it('rejects a retention amount without a unit', () => {
+    const retention = [
+      { subject: 'body', outcome: 'dropped', amount: 25000, appliesTo: 'x', evidence: [DOC] },
+    ];
+    expectIssueAt(hostFileSchema, skillsWith({ retention }), 'skills.retention.0.unit');
   });
 
   it('rejects a limit without a positive whole amount', () => {

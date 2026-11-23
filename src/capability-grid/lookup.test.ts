@@ -21,11 +21,13 @@ import {
   blocksOnHandlerFailureByDefault,
   dynamicContextSupport,
   failedCallCoverage,
+  failureBlockingSetting,
   frontmatterHandling,
   loadCapabilityGrid,
   momentSupport,
   powerSupport,
   skillSupport,
+  toolCoverage,
 } from './lookup.js';
 import { HOST_IDS, hostFileSchema, MOMENT_IDS, POWER_IDS } from './schema.js';
 import type { Evidence, Grid, HostId, MomentEntry, Support } from './schema.js';
@@ -177,11 +179,14 @@ describe('seeded facts', () => {
   });
 
   // Codex qualifies a plugin skill by its namespace.
-  it('Codex names plugin skills $plugin:name, from source', () => {
+  it('Codex names plugin skills $plugin:name, from source and evaluation 1', () => {
     const forms = grid.hosts.codex.skills.invocationForms;
     const plugin = forms.filter((f) => f.scope === 'plugin');
     expect(plugin.map((f) => f.form)).toEqual(['$plugin:name']);
-    expect(plugin[0]?.evidence.every((e) => e.kind === 'source')).toBe(true);
+    expect(plugin[0]?.evidence.some((e) => e.kind === 'source')).toBe(true);
+    expect(plugin[0]?.evidence).toContainEqual(
+      expect.objectContaining({ arm: 'plugin-explicit', n: 3, result: 'pass' }),
+    );
     expect(forms.find((f) => f.scope === 'project')?.form).toBe('$name');
   });
 
@@ -199,10 +204,23 @@ describe('seeded facts', () => {
     expect(cap?.evidence.every((e) => e.kind === 'source')).toBe(true);
   });
 
-  it('Claude Code retains invoked skill bodies within 5,000 and 25,000 tokens', () => {
-    const limits = grid.hosts['claude-code'].skills.limits;
-    expect(limits).toContainEqual(expect.objectContaining({ amount: 5000, unit: 'tokens' }));
-    expect(limits).toContainEqual(expect.objectContaining({ amount: 25000, unit: 'tokens' }));
+  // Spec section 5.4: retention after compaction has a per-skill prefix and a combined budget.
+  it('Claude Code records its compaction caps as retention: 5,000 per skill, 25,000 in all', () => {
+    const { retention, limits } = grid.hosts['claude-code'].skills;
+    expect(retention).toContainEqual(
+      expect.objectContaining({ outcome: 'truncated', amount: 5000, unit: 'tokens' }),
+    );
+    expect(retention).toContainEqual(
+      expect.objectContaining({ outcome: 'dropped', amount: 25000, unit: 'tokens' }),
+    );
+    expect(limits).toEqual([]);
+  });
+
+  it('Claude Code keeps dynamic-context output across automatic compaction (evaluation 2)', () => {
+    const kept = grid.hosts['claude-code'].skills.retention.find((r) => r.outcome === 'kept');
+    expect(kept?.evidence).toEqual([
+      expect.objectContaining({ arm: 'auto', n: 3, result: 'conclusive' }),
+    ]);
   });
 
   // Evaluation 2's automatic-compaction arm kept the output in 3 of 3 trials.
@@ -620,12 +638,28 @@ describe('failedCallCoverage', () => {
     }
   });
 
-  it('reads an unevaluated local tool as unknown and not delivered', () => {
-    expect(failedCallCoverage(grid, 'codex', 'update_plan')).toMatchObject({
-      coversFailedCalls: 'unknown',
-      delivered: false,
-      verified: false,
-    });
+  it('reads the documented spawn_agent tool, by name or alias, as unknown and not delivered', () => {
+    for (const tool of ['spawn_agent', 'Agent']) {
+      expect(failedCallCoverage(grid, 'codex', tool)).toMatchObject({
+        coversFailedCalls: 'unknown',
+        delivered: false,
+        verified: false,
+      });
+    }
+  });
+
+  // The documentation matches apply_patch as Edit or Write too.
+  it('applies the evaluated apply_patch result to its aliases', () => {
+    for (const tool of ['Edit', 'Write']) {
+      expect(failedCallCoverage(grid, 'codex', tool)).toMatchObject({
+        coversFailedCalls: false,
+        verified: true,
+      });
+    }
+  });
+
+  it('gives no answer for a local tool the documentation does not name', () => {
+    expect(failedCallCoverage(grid, 'codex', 'update_plan')).toBeUndefined();
   });
 
   it('never delivers an excluded tool', () => {
@@ -635,15 +669,19 @@ describe('failedCallCoverage', () => {
     });
   });
 
-  // `webrun` was observed at the hook events but is not documented as covered.
-  it('keeps the observed webrun tool out of coverage', () => {
+  // Evaluation 11: a failed webrun call reached PreToolUse only.
+  it('reads the observed webrun result: a failed call is not delivered, verified', () => {
     const moments = grid.hosts.codex.hooks.moments;
     for (const moment of ['before-tool', 'after-tool'] as const) {
       const scope = moments[moment]?.toolScope;
       expect(scope?.observed?.map((entry) => entry.tool)).toContain('webrun');
       expect(scope?.covered.some((entry) => entry.tool === 'webrun')).toBe(false);
     }
-    expect(failedCallCoverage(grid, 'codex', 'webrun')).toBeUndefined();
+    expect(failedCallCoverage(grid, 'codex', 'webrun')).toMatchObject({
+      coversFailedCalls: false,
+      delivered: false,
+      verified: true,
+    });
   });
 
   it('matches a pattern entry for any tool name on Claude Code, which never delivers failures', () => {
@@ -675,5 +713,98 @@ describe('failedCallCoverage', () => {
 
   it('reports a host with no after-tool moment as undefined', () => {
     expect(failedCallCoverage(grid, 'claude-ai-cowork', 'Bash')).toBeUndefined();
+  });
+});
+
+// Spec section 6.6: an event's presence does not establish coverage of every tool a hook matches.
+describe('toolCoverage', () => {
+  const grid = loadCapabilityGrid();
+
+  it('reports a documented tool as covered, with how it matched', () => {
+    expect(toolCoverage(grid, 'codex', 'before-tool', 'Bash')).toMatchObject({
+      status: 'covered',
+      matchedBy: 'tool',
+    });
+    expect(toolCoverage(grid, 'codex', 'before-tool', 'Edit')).toMatchObject({
+      status: 'covered',
+      matchedBy: 'alias',
+      entry: { tool: 'apply_patch' },
+    });
+    expect(toolCoverage(grid, 'codex', 'before-tool', 'mcp__fs__read_file')).toMatchObject({
+      status: 'covered',
+      matchedBy: 'pattern',
+    });
+  });
+
+  it('reports an excluded hosted tool as excluded', () => {
+    expect(toolCoverage(grid, 'codex', 'before-tool', 'WebSearch')?.status).toBe('excluded');
+  });
+
+  it('reports a tool seen in a run but not documented as observed, not covered', () => {
+    expect(toolCoverage(grid, 'codex', 'before-tool', 'webrun')).toMatchObject({
+      status: 'observed',
+      verified: false,
+    });
+  });
+
+  it('does not report an unlisted hosted or local tool name as covered', () => {
+    for (const tool of ['web_search', 'update_plan', 'Bash2']) {
+      expect(toolCoverage(grid, 'codex', 'before-tool', tool)).toBeUndefined();
+    }
+  });
+
+  it('reports a moment without a tool scope as undefined', () => {
+    expect(toolCoverage(grid, 'codex', 'stop', 'Bash')).toBeUndefined();
+  });
+
+  it('consults excluded before observed before covered', () => {
+    const edited = editedGrid((g) => {
+      const scope = g.hosts.codex.hooks.moments['before-tool']?.toolScope;
+      if (scope === undefined) {
+        throw new Error('fixture: Codex before-tool has a tool scope');
+      }
+      scope.covered = [{ pattern: '.*' }];
+      scope.observed = [{ tool: 'webrun' }, { tool: 'WebSearch' }];
+      scope.excluded = [{ tool: 'WebSearch' }];
+    });
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'WebSearch')?.status).toBe('excluded');
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'webrun')?.status).toBe('observed');
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'Read')?.status).toBe('covered');
+  });
+
+  // Patterns match the whole name.
+  it('anchors a pattern at both ends', () => {
+    const edited = editedGrid((g) => {
+      const scope = g.hosts.codex.hooks.moments['before-tool']?.toolScope;
+      if (scope === undefined) {
+        throw new Error('fixture: Codex before-tool has a tool scope');
+      }
+      scope.covered = [{ pattern: 'mcp__' }, { pattern: 'Read' }];
+    });
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'mcp__fs__read_file')).toBeUndefined();
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'ReadFile')).toBeUndefined();
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'Read')?.status).toBe('covered');
+  });
+});
+
+describe('failureBlockingSetting', () => {
+  const grid = loadCapabilityGrid();
+
+  it('reports the Claude Code onFailure setting with the evidence that applies to it', () => {
+    const setting = failureBlockingSetting(grid, 'claude-code', 'before-tool');
+    expect(setting).toMatchObject({
+      setting: 'onFailure: "block"',
+      minHostVersion: '2.1.295',
+      verified: false,
+    });
+    expect(setting?.evidence).toEqual(
+      powerSupport(grid, 'claude-code', 'before-tool', 'block')?.evidence,
+    );
+  });
+
+  it('reports no setting where the grid records none', () => {
+    expect(failureBlockingSetting(grid, 'claude-code', 'stop')).toBeUndefined();
+    expect(failureBlockingSetting(grid, 'codex', 'before-tool')).toBeUndefined();
+    expect(failureBlockingSetting(grid, 'claude-ai-cowork', 'before-tool')).toBeUndefined();
   });
 });

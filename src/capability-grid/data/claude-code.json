@@ -255,10 +255,10 @@
         ]
       }
     ],
-    "retention": [],
-    "limits": [
+    "retention": [
       {
-        "subject": "retained-body-per-skill",
+        "subject": "invoked-skill-body",
+        "outcome": "truncated",
         "amount": 5000,
         "unit": "tokens",
         "appliesTo": "Each invoked skill body re-injected after compaction; truncation keeps the start of the file.",
@@ -271,10 +271,11 @@
         ]
       },
       {
-        "subject": "retained-bodies-total",
+        "subject": "invoked-skill-bodies",
+        "outcome": "dropped",
         "amount": 25000,
         "unit": "tokens",
-        "appliesTo": "All invoked skill bodies re-injected after compaction together; the oldest are dropped first.",
+        "appliesTo": "All invoked skill bodies re-injected after compaction together; beyond the budget the oldest are dropped first.",
         "evidence": [
           {
             "kind": "documentation",
@@ -282,8 +283,27 @@
             "date": "2026-11-23"
           }
         ]
+      },
+      {
+        "subject": "dynamic-context-output",
+        "outcome": "kept",
+        "appliesTo": "The output of a skill's dynamic-context command from before compaction, across one automatic compaction, within the caps above.",
+        "evidence": [
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/2.json",
+            "arm": "auto",
+            "hostVersion": "2.1.330",
+            "model": "claude-sonnet-5-5",
+            "n": 3,
+            "result": "conclusive",
+            "date": "2026-11-23",
+            "note": "Kept in 3/3 after one automatic compaction: one `PreCompact`/`PostCompact` pair with trigger `auto` and one command run per trial."
+          }
+        ]
       }
-    ]
+    ],
+    "limits": []
   },
   "hooks": {
     "moments": {
