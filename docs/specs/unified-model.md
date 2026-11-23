@@ -26,7 +26,8 @@ host or a tool that derives each host's form from one source. This package is th
 
 - An author states intent once, in host-neutral terms.
 - For each host the plugin targets, the normalizer produces that host's native form where one
-  exists, a projection where one is good enough, and an explicit report where neither is true.
+  exists, a projection where one is good enough, and reports the implementation and fidelity for
+  every feature (§4).
 - What each host supports is recorded in one tested artifact (§7), not spread across transforms.
 
 ## 3. Non-goals and constraints
@@ -35,7 +36,7 @@ host or a tool that derives each host's form from one source. This package is th
   projects or version-controlled checkouts. The model has no concept such as "needs a local
   project"; an author who knows a skill only makes sense on some hosts says so by targeting (§4.1).
 - **No silent loss of a safeguard.** Where intent is a restriction, the normalizer never relaxes it
-  on a host without the author having chosen that outcome (§4.3, §6.4).
+  on a host without the author having chosen that fallback (`widened`, §4; §4.3, §6.4).
 - **Projection defaults require evidence.** A projection requires an evaluation against the real
   host before it is enabled by default; until then, it requires the author's opt-in (§8). This gate
   applies only to projections. A mapping documented as native by the host is enabled by default,
@@ -73,7 +74,9 @@ The fidelity list holds zero or more of:
 
 An empty fidelity list means full fidelity: the host's output honours the intent as stated. The two
 parts are independent, so a projection that evaluation shows to honour the intent fully is reported
-as `projection` with an empty list.
+as `projection` with an empty list. `unavailable` is always reported with the fidelity list
+`[omitted]`, and `omitted` appears only with `unavailable`; `native` and `projection` never carry
+`omitted`.
 
 The evidence gate in §3 and §8 applies to `projection`. A `native` implementation is enabled by
 default, with an unverified grid entry until its evaluation passes (§7). A synthesized moment
@@ -110,23 +113,23 @@ audience: agent # user | agent | both; default both
 audience-fallback: widen # omit | widen; default omit
 ```
 
-`audience-fallback` is meaningful only with `audience: agent`. `omit`, the default, keeps the
-agent-only behaviour described below: the conditional-read projection where it is enabled for the
-host, and omission otherwise. `widen` selects the `agent-only-` prefix fallback, including its
-build failures. The normalizer consumes both keys and removes them from the output for every host
-(§5.3).
+`audience-fallback` is meaningful only with `audience: agent`. `omit`, the default, never widens:
+the skill is reached through the conditional-read projection where that is enabled for the host,
+and is omitted otherwise. `widen` selects the `agent-only-` prefix fallback, including its build
+failures. The normalizer consumes both keys (removed from output, §5.3).
 
-| Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork |
-| ---------- | ----------- | --------------------------------------------------------------- | ----------------------- |
-| user only  | native      | native, through a generated `agents/openai.yaml` beside a skill | fallback                |
-| agent only | native      | fallback                                                        | fallback                |
-| both       | native      | native                                                          | native                  |
+| Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork   |
+| ---------- | ----------- | --------------------------------------------------------------- | ------------------------- |
+| user only  | native      | native, through a generated `agents/openai.yaml` beside a skill | not supported (see below) |
+| agent only | native      | not supported (see below)                                       | not supported (see below) |
+| both       | native      | native                                                          | native                    |
 
 **User only, where the host cannot enforce it.** Default fallback: the skill is omitted for that
 host and the build warns, naming the skill and the host, so the author can confirm the plugin still
 works without it. The author may instead choose **widen**: the skill is emitted as invocable by
 both on that host only. The restriction stays enforced on every host that supports it. Stating
-audience "both" is a different statement: it relaxes the restriction everywhere.
+audience "both" is a different statement: it relaxes the restriction everywhere. User-only widen
+has no declaration yet (§9).
 
 **Agent only, where the host cannot hide it.** The conditional-read projection emits the content
 as a plain reference file. It is reached through a table (rows of "when this happens, read this
@@ -276,7 +279,7 @@ power at that moment. These capability fallbacks do not govern handler failures 
 | required | No fallback. The build fails for that host.            |
 
 An applied fallback appears in that host's fidelity list (§4): `stricter`, `weaker` or `late` as
-named, and `omit` as `omitted`.
+named, and `omit` as `unavailable` with `omitted`.
 
 - For hooks requesting only **observe** and **add context**, the default is `late` where delivery
   is possible under §3's late-delivery rule and `omit` otherwise, with a warning.
@@ -334,23 +337,24 @@ themselves.
 - For skills: per host, each feature in §5, how it is expressed there, and the host’s retention
   limits for skill content after compaction.
 - For skill `activation`: per host, each trigger (implicit activation, explicit invocation, or
-  activation after compaction) and the signal it leaves (the skill tool, a file read, a shell read,
-  the prompt form, or none). The dynamic-context projections in §5.4 detect activation through
-  these signals; a trigger whose signal is none is an activation gap the report identifies.
+  activation after compaction) and the signals it leaves (any of the skill tool, a file read, a
+  shell read and the prompt form), or none. The dynamic-context projections in §5.4 detect
+  activation through these signals; a trigger that leaves none is an activation gap the report
+  identifies.
 - For skill `limits`: per host, constraints on skill content beyond retention, for example a size
-  cap on a skill body.
+  cap on a skill body or the description length the host accepts.
 - For hooks: per host and moment, the powers granted, whether availability is native or
   synthesized, and the native event or synthesis mechanism that delivers it. Each moment also
-  records `blocksOnHandlerFailure`, whether the host blocks the action when a handler fails at that
-  moment, and `askProceeds`, whether answering "ask the user" there lets the action proceed (the
-  unsafe case in §6.4).
+  records `blocksOnHandlerFailure`, whether the host blocks the action when the hook command (the
+  front door) exits with an error or times out at that moment, and `askProceeds`, whether
+  answering "ask the user" there lets the action proceed (the unsafe case in §6.4).
 - For tool-related moments: the tools covered by the event, the tools whose output can be
   rewritten, and any output constraints. An event's presence alone does not establish support for
-  every tool matched by a hook (§6.6). The after-tool moment's tool scope carries a
-  `coversFailedCalls` flag, recording whether the event also delivers tool calls that failed.
+  every tool matched by a hook (§6.6). Each tool in the after-tool moment's tool scope carries
+  `coversFailedCalls`, recording whether the event also delivers that tool's failed calls.
 - Where a fact depends on where a skill lives, such as a project skill compared with a skill
   installed with a plugin, the grid records it separately for each scope.
-- Each entry records its evidence, of one of these kinds:
+- Each entry records one or more pieces of evidence, each of one of these kinds:
   - **documentation:** a link to the host's own documentation;
   - **source:** a reference to the host's source code;
   - **observation:** a single live run against the host;
@@ -396,6 +400,19 @@ manifest under `evals/` before any run.
 - The declaration syntax for an author-chosen runtime failure policy.
 - Where a hook's requested power and fallback are declared: beside each hook in the hooks source,
   or in the plugin's configuration.
+- Where an author declares skill-level choices other than the agent-only fallback: widen for a
+  user-only skill, opting into an unevaluated projection, and the hook-based dynamic-context
+  projection.
+- The implementation value of author-chosen and build-time substitutions (user-only widen, the
+  `agent-only-` prefix, a power substitution, and `late` delivery on a native event), and whether
+  the evidence gate covers them, given that §6.4 makes `late` a default.
+- Which applies where the conditional-read projection is enabled for a host and a skill declares
+  `audience-fallback: widen`: the projection or the prefix.
+- Whether `audience-fallback` with an audience other than `agent` is a build error, a warning or
+  ignored.
+- The default for a native mapping known only from source or observation evidence, including when
+  an observation contradicts the documentation.
+- Whether an evaluation's verification of an entry carries over to later host versions.
 - How to compose several handlers' effects beyond the allow / ask / block decision, including two
   input rewrites or two context additions.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
