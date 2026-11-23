@@ -243,7 +243,7 @@
         "denominator": 5
       },
       {
-        "observation": "second activation produces T2 and second reply carries T2; record count",
+        "observation": "gate: second activation produces T2 and second reply carries T2 before compaction; sessions failing it are excluded from the comparison and reported",
         "group": "compaction-nohook",
         "denominator": 4
       },
@@ -265,7 +265,7 @@
         "denominator": 4
       },
       {
-        "observation": "post-compaction reply carries latest token T2 without re-surfacing; record count and compare with compaction",
+        "observation": "interpretation over V valid sessions (4 when none are excluded): count sessions whose post-compaction reply carries T2 with no question-turn activation in projection.log; at least ceil(3V/4) (3 of 4) attributes the compaction arm's post-compaction result to the compaction summary; at most floor(V/4) (1 of 4) attributes it to the SessionStart hook; any other count, or V = 0, is inconclusive",
         "group": "compaction-nohook",
         "denominator": 4
       },

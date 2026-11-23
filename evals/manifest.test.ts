@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { loadManifest, validateManifest } from './manifest.js';
 
 it.each([
-  [1, 36],
+  [1, 46],
   [2, 6],
   [4, 80],
   [5, 20],

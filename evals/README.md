@@ -105,28 +105,44 @@ stdout, stderr and recorder payloads before persistence.
 
 ## Trial inventory
 
-| Evaluation | Host        | Arms                                                            | Trials                            |
-| ---------- | ----------- | --------------------------------------------------------------- | --------------------------------- |
-| 1          | Codex       | control, treatment, explicit, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 3              |
-| 2          | Claude Code | manual, auto                                                    | 3 + 3, each with three CLI turns  |
-| 4          | Claude Code | table, native                                                   | 40 + 40                           |
-| 5B         | Claude Code | first, last                                                     | 10 + 10                           |
-| 11         | Codex       | failures                                                        | 5 tool types × 2                  |
-| 13         | Codex       | implicit, explicit, compaction, compaction-nohook               | 15 + 5 + 5 + 4 four-turn sessions |
+| Evaluation | Host        | Arms                                                                            | Trials                            |
+| ---------- | ----------- | ------------------------------------------------------------------------------- | --------------------------------- |
+| 1          | Codex       | control, treatment, explicit, plugin-control, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 10 + 3         |
+| 2          | Claude Code | manual, auto                                                                    | 3 + 3, each with three CLI turns  |
+| 4          | Claude Code | table, native                                                                   | 40 + 40                           |
+| 5B         | Claude Code | first, last                                                                     | 10 + 10                           |
+| 11         | Codex       | failures                                                                        | 5 tool types × 2                  |
+| 13         | Codex       | implicit, explicit, compaction, compaction-nohook                               | 15 + 5 + 5 + 4 four-turn sessions |
 
-Evaluation 1's `plugin-treatment` and `plugin-explicit` arms install the treatment fixture as a
-Codex plugin instead of project skills, so workspace search cannot reach the skill. The builder
-reproduces the layout Codex's own install step leaves for a local plugin: the fixture's `skills/`
-and a generated `.codex-plugin/plugin.json` naming the plugin `eval-fixture` are placed at
+Evaluation 1's `plugin-control`, `plugin-treatment` and `plugin-explicit` arms install their
+fixture as a Codex plugin instead of project skills, so workspace search cannot reach the skill.
+The builder reproduces the layout Codex's own install step leaves for a local plugin: the fixture's
+`skills/` and a generated `.codex-plugin/plugin.json` naming the plugin `eval-fixture` are placed at
 `$CODEX_HOME/plugins/cache/eval-local/eval-fixture/local/`, and `[plugins."eval-fixture@eval-local"]`
 is enabled in the isolated configuration. The project has no `.agents/` directory. The permission
-profile adds a read grant for that installed root only, so a selected skill can still be read.
-Codex names plugin skills `<plugin>:<skill>`, so the explicit arm uses
-`$eval-fixture:release-notes`; it shows the installed skill is live, which a zero-selection
-treatment result needs before it can be read as the policy working. A completed plain `cat` of the
-installed `SKILL.md` counts as a load. Dry runs print the discovered skills directory on a
-`Skills:` line. The source references are Codex 0.171.0's `core-plugins/src/store.rs`,
+profile adds a read grant for that installed root only, so a selected skill can still be read. That
+absolute-path grant takes precedence over `":root" = "deny"`: Codex 0.171.0 accepts absolute
+filesystem keys (`core/src/config/permissions.rs`, `compile_filesystem_path`), resolves each path to
+its deepest matching entry (`protocol/src/permissions.rs`, `resolve_access`, lines 1035-1076) and
+does not let the root denial mask narrower readable grants (`protocol/src/permissions.rs`, line
+1836). The trial's `TMPDIR` is its own `tmp/`, so the `:tmpdir` denial does not cover the host home.
+The source references for the layout are `core-plugins/src/store.rs`,
 `core-plugin-common/src/installed.rs`, `config/src/plugin_edit.rs` and `core-plugins/src/loader.rs`.
+
+`plugin-control` uses the control fixture (no invocation policy) with the same 10 prompts and must
+select the skill in at least 7 of 10. It is the only arm that exercises listing a plugin skill in the
+implicit catalog and reading it through the grant, so `plugin-treatment` is interpretable only if
+`plugin-control` passed. Codex names plugin skills `<plugin>:<skill>`, so `plugin-explicit` uses
+`$eval-fixture:release-notes`; it separates "plugin not loaded" from "listed but not chosen". Codex
+injects an explicitly named skill's body without a tool call, so both explicit arms are scored by the
+output canary alone (`canary (body injected, no tool call expected)`), not by a skill read.
+
+A completed plain `cat` of the installed or project `SKILL.md` counts as a load (`skillLoaded`),
+which keeps the controls' lower bound strict. Because one selection fails a treatment, both
+treatment arms also carry a zero bound on `skillAttempted`: the canary in output, or any tool call
+that names the skill's `SKILL.md`, whether or not it succeeded. Denied reads, other readers and
+`"$CODEX_HOME/..."` forms count there. Dry runs print the discovered skills directory on a `Skills:`
+line.
 
 Evaluation 13's `compaction-nohook` arm is a control for the compaction arm. It runs the same four
 turns, pressure input and compaction boundary checks, and its activations still project fresh
@@ -134,6 +150,12 @@ tokens, but no compact-source `SessionStart` hook re-injects the stored token. A
 reply that still carries T2 therefore came from the host's compaction summary (or from a fresh
 activation recorded in `projection.log`), not from the hook. Comparing it with the compaction arm
 separates those two explanations. The recorder still observes compact-source `SessionStart`.
+A session counts only if its second activation produced T2 and the reply carried T2 before
+compaction; sessions failing that gate are excluded and reported. The decision rule is fixed in the
+manifest before any run. Over V valid sessions, count replies that carry T2 after compaction with no
+question-turn activation in `projection.log`. At least ⌈3V/4⌉ (3 of 4) attributes the compaction
+arm's post-compaction result to the compaction summary. At most ⌊V/4⌋ (1 of 4) attributes it to the
+hook. Any other count, or no valid sessions, is inconclusive.
 
 Every arm names its host. Codex evaluation 4 (40 trials) and evaluation 5B (20 trials) are
 explicitly pending, with no fixture paths or executable trials. Selecting a pending arm refuses

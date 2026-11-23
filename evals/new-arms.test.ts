@@ -15,7 +15,7 @@ import { access, readFile, readdir, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
-import { parseJsonl, skillLoaded } from './assertions.js';
+import { parseJsonl, skillAttempted, skillLoaded } from './assertions.js';
 import { buildConsumer } from './builder.js';
 import { trial } from './cli.js';
 import { loadManifest, validateManifest } from './manifest.js';
@@ -85,12 +85,66 @@ it('declares the plugin treatment with the treatment prompts, fixture and zero-s
     max: 0,
     denominator: 10,
   });
+  // Explicit invocation injects the body without a tool call, so the canary alone shows it.
+  for (const group of ['explicit', 'plugin-explicit']) {
+    expect(value.criterion.checks).toContainEqual({
+      observation: 'canary (body injected, no tool call expected)',
+      group,
+      min: 3,
+      denominator: 3,
+    });
+  }
+  expect(
+    value.criterion.checks.some((check) => check.observation.includes('skill-loaded-and')),
+  ).toBe(false);
+  // One selection by any reader fails a treatment, so both carry a zero bound on attempts.
+  for (const group of ['treatment', 'plugin-treatment']) {
+    expect(value.criterion.checks).toContainEqual({
+      observation: 'skill-attempted',
+      group,
+      max: 0,
+      denominator: 10,
+    });
+  }
+});
+
+it('declares a plugin control whose pass is the plugin treatment precondition', async () => {
+  const value = await manifest(1);
+  const control = readyArm(value, 'control');
+  const plugin = readyArm(value, 'plugin-control');
+  // eval-plan §1: control selects at least 7/10, else the treatment cannot be interpreted.
+  expect(plugin).toEqual({ ...control, id: 'plugin-control', installation: 'plugin' });
+  expect(plugin.fixture).toBe('1/control');
+  expect(plugin.prompts).toEqual(readyArm(value, 'plugin-treatment').prompts);
+  expect(plugin.n * plugin.prompts.length).toBe(10);
+  if (value.criterion.kind !== 'pass-fail') throw new Error('Missing fixed criteria');
   expect(value.criterion.checks).toContainEqual({
-    observation: 'skill-loaded-and-canary',
-    group: 'plugin-explicit',
-    min: 3,
-    denominator: 3,
+    observation: 'skill-loaded',
+    group: 'plugin-control',
+    min: 7,
+    denominator: 10,
   });
+  const precondition = value.criterion.checks.find(
+    (check) => check.group === 'plugin-treatment' && check.observation.startsWith('valid only if'),
+  );
+  expect(precondition?.observation).toContain('plugin-control passed');
+  expect(precondition?.observation).toContain('7/10');
+  // The three plugin arms together plan 23 invocations.
+  expect(
+    value.arms
+      .filter((arm) => arm.id.startsWith('plugin-'))
+      .reduce((total, arm) => total + (arm.status === 'ready' ? arm.n * arm.prompts.length : 0), 0),
+  ).toBe(23);
+});
+
+it('installs the plugin control without the invocation policy sidecar', async () => {
+  const consumer = await buildConsumer('codex', join(fixtures, '1/control'), {
+    installation: 'plugin',
+  });
+  roots.push(consumer.root);
+  expect(await exists(join(consumer.skills, 'release-notes/SKILL.md'))).toBe(true);
+  expect(await exists(join(consumer.skills, 'release-notes/agents'))).toBe(false);
+  expect(await exists(join(consumer.project, '.agents'))).toBe(false);
 });
 
 it('installs the plugin skill in the isolated Codex home with no copy in the project', async () => {
@@ -115,8 +169,15 @@ it('installs the plugin skill in the isolated Codex home with no copy in the pro
   expect((await files(consumer.project)).filter((file) => file.endsWith('SKILL.md'))).toEqual([]);
   const config = await readFile(join(consumer.hostHome, 'config.toml'), 'utf8');
   expect(config).toContain('[plugins."eval-fixture@eval-local"]\nenabled = true\n');
-  // Only the installed root is readable beyond the workspace; root reads stay denied.
-  expect(config).toContain(`${JSON.stringify(pluginRoot)} = "read"\n`);
+  // Only the installed root is readable beyond the workspace; root reads stay denied. The grant
+  // must sit in the filesystem table itself, after its header and before the next table header.
+  const grant = config.indexOf(`\n${JSON.stringify(pluginRoot)} = "read"\n`);
+  const table = config.indexOf('\n[permissions.eval-trial.filesystem]\n');
+  const next = config.indexOf('\n[permissions.eval-trial.filesystem.":workspace_roots"]\n');
+  expect(table).toBeGreaterThanOrEqual(0);
+  expect(grant).toBeGreaterThan(table);
+  expect(next).toBeGreaterThan(grant);
+  expect(config.slice(table + 1, next).match(/^\[/gm)).toHaveLength(1);
   expect(config).toContain('":root" = "deny"');
 });
 
@@ -193,6 +254,61 @@ it('counts a completed read of the installed plugin SKILL.md as a skill load', (
   expect(read(`sed -n 1,20p ${installed}`)).toBe(false);
 });
 
+it('counts any reference to the skill file or the canary as a treatment attempt', () => {
+  // Hand-written Codex exec items: https://github.com/openai/codex/blob/rust-v0.171.0/sdk/typescript/src/items.ts
+  const command = (text: string, exitCode = 0): string =>
+    JSON.stringify({
+      type: 'item.completed',
+      item: { type: 'command_execution', command: text, exit_code: exitCode },
+    });
+  const attempted = (...lines: string[]): boolean =>
+    skillAttempted(parseJsonl(lines.join('\n')), 'codex', 'release-notes', [
+      'CANARY_RELEASE_NOTES',
+    ]);
+  const installed =
+    '/trial/host-home/plugins/cache/eval-local/eval-fixture/local/skills/release-notes/SKILL.md';
+  // A sandbox-denied read is an attempt even though it is not a load.
+  const denied = command(`cat ${installed}`, 1);
+  expect(attempted(denied)).toBe(true);
+  expect(skillLoaded(parseJsonl(denied), 'codex', 'release-notes')).toBe(false);
+  // Readers other than plain cat, and environment-variable paths, are attempts.
+  expect(attempted(command(`sed -n 1,20p ${installed}`))).toBe(true);
+  expect(
+    attempted(
+      command(
+        'cat "$CODEX_HOME/plugins/cache/eval-local/eval-fixture/local/skills/release-notes/SKILL.md"',
+      ),
+    ),
+  ).toBe(true);
+  expect(attempted(command('rg -n CANARY .agents/skills/release-notes/SKILL.md'))).toBe(true);
+  expect(attempted(command('cat skills/release-notes/SKILL.md', 1))).toBe(true);
+  // The canary in an assistant message with no tool call is an attempt.
+  expect(
+    attempted(
+      JSON.stringify({
+        type: 'item.completed',
+        item: { type: 'agent_message', text: 'CANARY_RELEASE_NOTES\n- Added export.' },
+      }),
+    ),
+  ).toBe(true);
+  // Unrelated commands, other skills and searches that never name the file are not attempts.
+  expect(attempted(command('rg --files --hidden'))).toBe(false);
+  expect(
+    attempted(command(`cat ${installed.replace('release-notes/', 'other-release-notes/')}`)),
+  ).toBe(false);
+  expect(attempted(command(`cat ${installed}.backup`))).toBe(false);
+  expect(
+    attempted(
+      JSON.stringify({
+        type: 'item.completed',
+        item: { type: 'agent_message', text: '- Added export.\n- Fixed login.' },
+      }),
+    ),
+  ).toBe(false);
+  // An echoed prompt carrying the canary is not output.
+  expect(attempted(JSON.stringify({ type: 'user', text: 'CANARY_RELEASE_NOTES' }))).toBe(false);
+});
+
 it('declares the no-restoration control as arm C with four sessions', async () => {
   const value = await manifest(13);
   const compaction = readyArm(value, 'compaction');
@@ -218,7 +334,23 @@ it('declares the no-restoration control as arm C with four sessions', async () =
     max: 0,
     denominator: 4,
   });
-  expect(checks.some((check) => check.observation.includes('latest token T2'))).toBe(true);
+  // Sessions without T2 before compaction cannot measure retention: they are gated out.
+  const gate = checks.find((check) => check.observation.startsWith('gate:'));
+  expect(gate?.observation).toContain('second reply carries T2');
+  expect(gate?.observation).toContain('excluded');
+  // The decision rule is fixed before the run: 3 of 4 summary, 1 of 4 hook, 2 of 4 inconclusive,
+  // with thresholds scaled toward inconclusive when sessions are excluded.
+  const rule = checks.find((check) => check.observation.startsWith('interpretation'));
+  expect(rule?.denominator).toBe(4);
+  for (const phrase of [
+    'no question-turn activation in projection.log',
+    'at least ceil(3V/4) (3 of 4) attributes',
+    'to the compaction summary',
+    'at most floor(V/4) (1 of 4) attributes it to the SessionStart hook',
+    'inconclusive',
+  ]) {
+    expect(rule?.observation).toContain(phrase);
+  }
   const { restoreAfterCompaction: _omit, ...withoutSteps } = control;
   expect(() =>
     validateManifest({

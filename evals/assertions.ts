@@ -268,6 +268,33 @@ export function skillLoaded(rows: readonly Row[], host: Host, skill: string): bo
     );
   });
 }
+/**
+ * Any sign that a zero-tolerance treatment selected the skill, broader than a completed load:
+ * an output canary, a native Skill call, or any tool call whose input names the skill's
+ * `SKILL.md`, whether or not it succeeded. Denied reads, other readers (`sed`, `head`, `rg`) and
+ * environment-variable forms such as `"$CODEX_HOME/…/SKILL.md"` all count here, while
+ * `skillLoaded` keeps its strict meaning for the control's lower bound. @internal
+ */
+export function skillAttempted(
+  rows: readonly Row[],
+  host: Host,
+  skill: string,
+  canaries: readonly string[],
+): boolean {
+  if (canaries.some((canary) => canaryPresent(rows, canary))) {
+    return true;
+  }
+  const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The skill directory must be a whole path segment: `other-release-notes/` is a different skill.
+  const reference = new RegExp(`(?:^|[^\\w.-])${escaped}/SKILL\\.md(?![\\w.-])`);
+  return toolCalls(rows, host).some(
+    (call) =>
+      (call.name === 'Skill' &&
+        typeof call.input['skill'] === 'string' &&
+        call.input['skill'].split(':').at(-1) === skill) ||
+      Object.values(call.input).some((value) => typeof value === 'string' && reference.test(value)),
+  );
+}
 /** Recorder event identity is independent of transcript text. @internal */
 export function eventFired(rows: readonly Row[], event: string): boolean {
   return rows.some((row) => row['event'] === event);
