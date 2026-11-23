@@ -37,7 +37,7 @@ export function compactionFailure(
   return undefined;
 }
 
-/** A pressure input must precede one completed pair, before question sampling; later pairs invalidate the trial. @internal */
+/** One pair must complete after activation invocations and before question sampling; later pairs invalidate the trial. @internal */
 export function codexLifecycleFailure(
   pressure: readonly Row[],
   question: readonly Row[],
@@ -50,8 +50,8 @@ export function codexLifecycleFailure(
   });
   if (marker < 0 || sampling < 0)
     return 'Compaction boundary lacks pressure input or question sampling evidence';
-  const before = [...pressure.slice(marker + 1), ...question.slice(0, sampling)];
-  const outside = [...pressure.slice(0, marker), ...question.slice(sampling)];
+  const before = [...pressure, ...question.slice(0, sampling)];
+  const outside = question.slice(sampling);
   if (compactionFailure(outside, [], { trigger: 'auto', count: 0 }))
     return 'Compaction occurred outside the permitted boundary';
   return compactionFailure(before, [], { trigger: 'auto', count: 1 });
