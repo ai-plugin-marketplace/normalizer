@@ -148,9 +148,10 @@ every build, independent of any projection.
 
 Intent: each activation of a skill runs its command and supplies the current output as skill
 content. After compaction, the most recent output is re-surfaced within the host’s documented
-retention limits. The front door reports potential loss where retention can drop or truncate that
-output. A second activation after external state changes must supply fresh output, even within the
-same session.
+retention limits. For each host, the normalizer build report records potential loss where the
+retention limits in the capability grid (§7) allow that output to be dropped or truncated. Where
+the front door runs, it also adds a runtime diagnostic. A second activation after external state
+changes must supply fresh output, even within the same session.
 
 - **Claude Code:** native, with the command evaluated on every activation. Retention after
   compaction has a per-skill prefix and a combined budget; older skills may be dropped.
@@ -294,7 +295,8 @@ The capability grid is the single source of truth for what each host supports. I
 documented schema and tests, and the transforms read it instead of encoding support decisions
 themselves.
 
-- For skills: per host, each feature in §5 and how it is expressed there.
+- For skills: per host, each feature in §5, how it is expressed there, and the host’s retention
+  limits for skill content after compaction.
 - For hooks: per host and moment, the powers granted, whether availability is native or
   synthesized, and the native event or synthesis mechanism that delivers it.
 - For tool-related moments: the tools covered by the event, the tools whose output can be
@@ -336,6 +338,8 @@ manifest under `evals/` before any run.
 - Syntax of the invocation reference marker. It must cover skills and subagents as well as
   commands.
 - How hooks should be run on Windows, and so what form the front door takes there.
+- How to report a projection that evaluation establishes fully honours the intent: add a projected
+  outcome, or record implementation (native or projected) separately from fidelity (§4).
 - The declaration syntax for an author-chosen runtime failure policy.
 - Where requested power and fallback are declared: beside each hook in the hooks source, or in the
   plugin's configuration.
