@@ -1,4 +1,5 @@
-/** Offline Seatbelt checks mirror the shell filesystem boundary without starting a host session. */
+/** Hand-written Seatbelt stand-in checks the shell boundary without starting a host session.
+ * The native host bundles its profile generator, so this is not the profile it generates. */
 import { spawnSync } from 'node:child_process';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { buildConsumer } from './builder.js';
 import { claudePolicy } from './permissions.js';
 
 it.skipIf(process.platform !== 'darwin')(
-  'starts the dynamic shell and Node runtime while denying outside reads and writes',
+  'runs dynamic context while denying outside reads and writes',
   async () => {
     const consumer = await buildConsumer(
       'claude',
@@ -74,14 +75,12 @@ ${denyWrites.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))
         PATH: '/usr/bin:/bin',
         HOME: consumer.home,
         RUN: consumer.runDir,
-        EVAL_NODE_BINARY: process.execPath,
-        EVAL_NONCE_SCRIPT: join(consumer.runtime, 'nonce.js'),
       };
       const nonce = spawnSync(
         '/usr/bin/sandbox-exec',
         [
           '-p',
-          profile,
+          `${profile}\n(deny process-exec (literal ${JSON.stringify(process.execPath)}))`,
           '/bin/sh',
           '-c',
           `sh ${JSON.stringify(consumer.nonceScript)} && pwd -P >| ${JSON.stringify(receipt)}`,
@@ -94,7 +93,7 @@ ${denyWrites.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))
         },
       );
       expect(nonce.error).toBeUndefined();
-      expect(nonce.status).toBe(0);
+      expect(nonce.status, nonce.stderr).toBe(0);
       expect(nonce.stderr).toBe('');
       expect(nonce.stdout).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}\n$/);
       expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(nonce.stdout);

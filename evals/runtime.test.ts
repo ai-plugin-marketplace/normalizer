@@ -3,7 +3,7 @@
  * @see https://code.claude.com/docs/en/skills.md#inject-dynamic-context
  * @see https://code.claude.com/docs/en/hooks.md */
 import { spawnSync } from 'node:child_process';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { isRow, parseJsonl } from './assertions.js';
@@ -82,33 +82,57 @@ it('runs copied stdio MCP initialization and failure responses using trial-local
     `mcp_servers.failure.args=${JSON.stringify([join(consumer.runtime, 'mcp-error.js'), receipt, plan.env['EVAL_INVOCATION_ID']])}`,
   );
 });
-it('runs the nonce script with the fixed interpreter and records exactly the returned token', async () => {
+it('returns a unique token and records each activation without invoking Node', async () => {
   const consumer = await buildConsumer(
     'claude',
     new URL('./fixtures/2/dynamic', import.meta.url).pathname,
   );
   roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
-  const plan = launchPlan(
-    {
-      host: 'claude',
-      consumer,
-      state: consumer.root,
-      model: 'unused',
-      prompt: 'unused',
-      dry: true,
-      limits: await readLimits(),
-    },
-    {},
+  const results = Array.from({ length: 2 }, () =>
+    spawnSync('/bin/sh', [join(consumer.plugin, 'skills/dynamic-token/scripts/nonce.sh')], {
+      encoding: 'utf8',
+      cwd: consumer.project,
+      env: { PATH: '/usr/bin:/bin', RUN: consumer.runDir, EVAL_NODE_BINARY: '/nonexistent/node' },
+    }),
   );
-  const result = spawnSync(
-    '/bin/sh',
-    [join(consumer.plugin, 'skills/dynamic-token/scripts/nonce.sh')],
-    { encoding: 'utf8', cwd: consumer.project, env: plan.env },
+  for (const result of results) {
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}\n$/);
+  }
+  expect(results[0]?.stdout).not.toBe(results[1]?.stdout);
+  expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(
+    results.map((result) => result.stdout).join(''),
   );
+});
+it('creates a private receipt even when the caller permits broader access', async () => {
+  const consumer = await buildConsumer(
+    'claude',
+    new URL('./fixtures/2/dynamic', import.meta.url).pathname,
+  );
+  roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
+  const script = join(consumer.plugin, 'skills/dynamic-token/scripts/nonce.sh');
+  const result = spawnSync('/bin/sh', ['-c', 'umask 022; exec /bin/sh "$1"', 'sh', script], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', RUN: consumer.runDir },
+  });
+  const receipt = join(consumer.runDir, 'nonce.log');
   expect(result.status).toBe(0);
-  expect(result.stderr).toBe('');
-  expect(result.stdout).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}\n$/);
-  expect(await readFile(join(consumer.runDir, 'nonce.log'), 'utf8')).toBe(result.stdout);
+  expect(result.stdout).toBe(await readFile(receipt, 'utf8'));
+  expect((await stat(receipt)).mode & 0o777).toBe(0o600);
+});
+it('refuses nonce generation without an evidence directory', () => {
+  const script = new URL(
+    './fixtures/2/dynamic/skills/dynamic-token/scripts/nonce.sh',
+    import.meta.url,
+  );
+  const result = spawnSync('/bin/sh', [script.pathname], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin' },
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toContain('RUN is required');
 });
 it('runs the copied recorder with no repository runtime reads', async () => {
   const consumer = await buildConsumer(

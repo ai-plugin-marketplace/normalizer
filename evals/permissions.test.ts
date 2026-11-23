@@ -161,10 +161,6 @@ it.each(['manual', 'auto'])(
       expect(allowed).not.toContain('Bash(*)');
       expect(allowed).not.toContain('Bash(sh *)');
       expect(allowed).not.toContain('Bash(sh "/outside/nonce.sh")');
-      expect(plan.env['EVAL_NONCE_SCRIPT']).toBe(
-        join(options.consumer.project, '.eval-runtime/nonce.js'),
-      );
-      expect(plan.env['EVAL_NODE_BINARY']).toBe(process.execPath);
     }
   },
 );
@@ -177,7 +173,6 @@ it('keeps recorder and MCP runtime code inside the generated project', async () 
     'mcp-error.js',
     'assertions.js',
     'paths.js',
-    'nonce.js',
   ]) {
     expect(await readFile(join(runtime, file), 'utf8')).not.toBe('');
   }

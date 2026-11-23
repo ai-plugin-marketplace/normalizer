@@ -3,7 +3,6 @@
  * @see https://modelcontextprotocol.io/specification/2025-06-18/server/tools */
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
-import { makeNonce } from './nonce.js';
 import { respond } from './mcp-error.js';
 
 it('the control and treatment differ only by the invocation policy', async () => {
@@ -23,12 +22,6 @@ it('the control and treatment differ only by the invocation policy', async () =>
       'utf8',
     ),
   ).toBe('policy:\n  allow_implicit_invocation: false\n');
-});
-it('dynamic tokens differ and preserve a fixed canary prefix', () => {
-  const first = makeNonce();
-  const second = makeNonce();
-  expect(first).toMatch(/^CANARY_DYNAMIC_[a-f0-9]{32}$/);
-  expect(first).not.toBe(second);
 });
 it('MCP discovery exposes one failing tool and returns a tool-level error', async () => {
   expect(await respond({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).toEqual({

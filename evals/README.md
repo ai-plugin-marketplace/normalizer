@@ -71,14 +71,13 @@ file-only in the fresh `CODEX_HOME`; it cannot use a saved account. Only the sel
 a small explicit environment reach the host. No caller settings, provider overrides, shell startup
 overrides or alternative credential variables are inherited.
 
-The recorder, nonce and MCP scripts, their Node-only dependencies and package metadata are copied
+The recorder and MCP scripts, their Node-only dependencies and package metadata are copied
 into `.eval-runtime/` in the consumer project. They need no general repository read grant. The
 dynamic-context fixture preapproves exactly `sh
-"<trial-plugin>/skills/dynamic-token/scripts/nonce.sh"`; it grants no other Bash command. The script
-uses the fixed Node interpreter from the launch environment. On macOS, the read exceptions include
+"<trial-plugin>/skills/dynamic-token/scripts/nonce.sh"`; it grants no other Bash command. The script uses the system OpenSSL command to generate its token without starting Node. On macOS, the read exceptions include
 only the exact `/private/var/select/sh` selector beyond the existing runtime paths: `/bin/sh` reads
 it before dispatching to the system shell. No enclosing `/private/var` tree is readable.
-The macOS-only offline Seatbelt stand-in includes the documented implicit working-directory,
+The macOS-only offline Seatbelt test uses a hand-written stand-in, not the host-generated profile; the native host bundles its profile generator. It includes the documented implicit working-directory,
 additional-directory and per-user temp write grants, then subtracts the generated write denials.
 It runs the copied nonce through a native-shaped wrapper that also writes a trailing `pwd -P`
 receipt under the short per-user temp path, requiring a successful exit, clean stderr and a persisted
