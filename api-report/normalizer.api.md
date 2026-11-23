@@ -81,13 +81,9 @@ export interface FeatureOutcome {
     readonly subject: string;
 }
 
-// Warning: (ae-missing-release-tag) "FIDELITY_OUTCOMES" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
 // @public
 export const FIDELITY_OUTCOMES: readonly ["stricter", "weaker", "late", "widened", "omitted"];
 
-// Warning: (ae-missing-release-tag) "FidelityOutcome" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
 // @public
 export type FidelityOutcome = (typeof FIDELITY_OUTCOMES)[number];
 
@@ -103,8 +99,6 @@ export interface Finding {
 // @public
 export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid';
 
-// Warning: (ae-missing-release-tag) "Implementation" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
 // @public
 export type Implementation = 'native' | 'projection' | 'unavailable';
 

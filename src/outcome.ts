@@ -10,14 +10,22 @@
 /**
  * How a host realises a feature: its own native form, a projection assembled from other host features,
  * or not at all.
+ *
+ * @public
  */
 export type Implementation = 'native' | 'projection' | 'unavailable';
 
 /**
  * The ways an emitted form departs from the author's intent, spelled as in the unified-model spec.
  * An empty list means full fidelity.
+ *
+ * @public
  */
 export const FIDELITY_OUTCOMES = ['stricter', 'weaker', 'late', 'widened', 'omitted'] as const;
 
-/** One departure from the author's intent; see {@link FIDELITY_OUTCOMES}. */
+/**
+ * One departure from the author's intent; see {@link FIDELITY_OUTCOMES}.
+ *
+ * @public
+ */
 export type FidelityOutcome = (typeof FIDELITY_OUTCOMES)[number];
