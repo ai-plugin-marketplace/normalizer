@@ -72,6 +72,26 @@ export const CURSOR_SHIM_RUNNER_SOURCE: string;
 export function cursorDocHasGatingHook(doc: unknown): boolean;
 
 // @public
+export interface FeatureOutcome {
+    readonly feature: string;
+    readonly fidelity: readonly FidelityOutcome[];
+    readonly findings: readonly Finding[];
+    readonly host: string;
+    readonly implementation: Implementation;
+    readonly subject: string;
+}
+
+// Warning: (ae-missing-release-tag) "FIDELITY_OUTCOMES" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
+//
+// @public
+export const FIDELITY_OUTCOMES: readonly ["stricter", "weaker", "late", "widened", "omitted"];
+
+// Warning: (ae-missing-release-tag) "FidelityOutcome" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
+//
+// @public
+export type FidelityOutcome = (typeof FIDELITY_OUTCOMES)[number];
+
+// @public
 export interface Finding {
     code: FindingCode;
     hint?: string;
@@ -81,7 +101,12 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid';
+
+// Warning: (ae-missing-release-tag) "Implementation" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
+//
+// @public
+export type Implementation = 'native' | 'projection' | 'unavailable';
 
 // @public
 export const INITIAL_PLUGIN_VERSION = "0.0.1";
@@ -124,6 +149,20 @@ export function scaffoldOpenPluginsFiles(pluginName: string, opts?: TargetScaffo
 
 // @public
 export function scaffoldVercelFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];
+
+// @public
+export type SkillAudience = 'user' | 'agent' | 'both';
+
+// @public
+export type SkillAudienceDeclaration = {
+    readonly audience: 'user' | 'both';
+} | {
+    readonly audience: 'agent';
+    readonly fallback: SkillAudienceFallback;
+};
+
+// @public
+export type SkillAudienceFallback = 'omit' | 'widen';
 
 // @public
 export interface TargetScaffoldOptions {
