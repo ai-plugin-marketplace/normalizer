@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "host": "claude-ai-cowork",
+  "skills": {
+    "audience": {
+      "userOnly": {
+        "implementation": "unavailable",
+        "fidelity": [],
+        "mechanism": "No accepted frontmatter key keeps the agent from loading a skill: claude.ai skill uploads accept only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "agentOnly": {
+        "implementation": "unavailable",
+        "fidelity": [],
+        "mechanism": "No accepted frontmatter key hides a skill from the `/` menu: claude.ai skill uploads accept only `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "both": {
+        "implementation": "native",
+        "fidelity": [],
+        "mechanism": "The user picks a skill from the `/` menu, and Claude loads a skill when the task matches it.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://claude.com/docs/plugins/overview.md#use-a-plugin",
+            "date": "2026-11-23"
+          }
+        ]
+      }
+    },
+    "conditionalRead": {
+      "implementation": "projection",
+      "fidelity": [],
+      "mechanism": "One entry-point skill whose body is a table of conditions, each pointing at a reference file, relying on progressive disclosure.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://agentskills.io/specification",
+          "date": "2026-11-23",
+          "note": "Claude skills follow the Agent Skills format. Not yet evaluated on this host."
+        }
+      ]
+    },
+    "dynamicContext": {
+      "implementation": "projection",
+      "fidelity": [],
+      "mechanism": "Body rewrite: an instruction at the start of the skill body tells the agent to run the command on every activation. A skill synced from the account has each `!`command`` line replaced by a placeholder in a Cowork session, so the native form does not run. Cowork loads plugin hooks, but which events fire is not yet established.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/skills.md#inject-dynamic-context",
+          "date": "2026-11-23",
+          "note": "In a Cowork session on the desktop, every `!` command line of a synced skill is replaced by the `disableSkillShellExecution` placeholder."
+        },
+        {
+          "kind": "documentation",
+          "ref": "https://claude.com/docs/plugins/platform-support.md",
+          "date": "2026-11-23",
+          "note": "Hooks in `hooks/hooks.json` are listed as loading in Cowork."
+        }
+      ]
+    },
+    "invocationForms": [],
+    "frontmatter": {
+      "allowed-tools": {
+        "handling": "emit",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "disable-model-invocation": {
+        "handling": "remove",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "user-invocable": {
+        "handling": "remove",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "argument-hint": {
+        "handling": "remove",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "model": {
+        "handling": "remove",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      },
+      "context": {
+        "handling": "remove",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/skills.md#using-skill-frontmatter-outside-claude-code",
+            "date": "2026-11-23",
+            "note": "Documented for standalone claude.ai skill uploads. Whether skills inside an installed plugin get the same check is not yet evaluated."
+          }
+        ]
+      }
+    },
+    "activation": [],
+    "limits": []
+  },
+  "hooks": {
+    "moments": {}
+  }
+}

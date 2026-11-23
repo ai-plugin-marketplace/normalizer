@@ -1,0 +1,648 @@
+{
+  "schemaVersion": 1,
+  "host": "codex",
+  "skills": {
+    "audience": {
+      "userOnly": {
+        "implementation": "native",
+        "fidelity": [],
+        "mechanism": "A generated `agents/openai.yaml` beside the skill with `policy.allow_implicit_invocation: false`: the agent does not select the skill from its list; explicit `$name` still works.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
+            "date": "2026-11-23"
+          }
+        ],
+        "scopes": {
+          "project": {
+            "implementation": "native",
+            "fidelity": ["weaker"],
+            "mechanism": "The policy removes the skill from implicit selection but does not hide its file: a project skill lives in the workspace, where the agent can find and follow it by searching.",
+            "evidence": [
+              {
+                "kind": "evaluation",
+                "ref": "evals/manifests/1.json",
+                "arm": "treatment",
+                "hostVersion": "0.171.0",
+                "n": 10,
+                "result": "fail",
+                "date": "2026-11-23",
+                "note": "The skill was loaded in 1/10 runs against a maximum of 0. In that run the agent did not pick the skill from its list; it searched the workspace, found `.agents/skills/release-notes/SKILL.md`, read it and followed it."
+              },
+              {
+                "kind": "documentation",
+                "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
+                "date": "2026-11-23"
+              }
+            ]
+          },
+          "plugin": {
+            "implementation": "native",
+            "fidelity": [],
+            "mechanism": "The same `agents/openai.yaml` policy. An installed plugin's skills live outside the project, so workspace search is not expected to reach them.",
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
+                "date": "2026-11-23",
+                "note": "Not yet evaluated with a plugin-installed skill."
+              }
+            ]
+          }
+        }
+      },
+      "agentOnly": {
+        "implementation": "unavailable",
+        "fidelity": [],
+        "mechanism": "The documented `agents/openai.yaml` policy has no setting that hides a skill from explicit `$name` invocation.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "both": {
+        "implementation": "native",
+        "fidelity": [],
+        "mechanism": "Default: explicit `$name` or `/skills`, and implicit selection when the task matches the description.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#how-codex-uses-skills",
+            "date": "2026-11-23"
+          }
+        ]
+      }
+    },
+    "conditionalRead": {
+      "implementation": "projection",
+      "fidelity": [],
+      "mechanism": "One entry-point skill whose body is a table of conditions, each pointing at a reference file, relying on progressive disclosure.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://agentskills.io/specification",
+          "date": "2026-11-23",
+          "note": "Codex skills build on the Agent Skills format and load `SKILL.md` only when selected. The evaluation arm for this host has no fixture yet."
+        },
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/build-skills.md",
+          "date": "2026-11-23"
+        }
+      ]
+    },
+    "dynamicContext": {
+      "implementation": "projection",
+      "fidelity": [],
+      "mechanism": "Hook projection: `PostToolUse` matcher `^Bash$` on a read of the skill's `SKILL.md`, `UserPromptSubmit` on a `$name` mention, and `SessionStart` matcher `^compact$` re-surfacing the latest stored output. A plugin with hooks cannot appear in the public plugin directory, so this projection needs the author's choice for each plugin; the body rewrite is the alternative.",
+      "evidence": [
+        {
+          "kind": "evaluation",
+          "ref": "evals/manifests/13.json",
+          "arm": "implicit",
+          "hostVersion": "0.171.0",
+          "n": 10,
+          "result": "pass",
+          "date": "2026-11-23",
+          "note": "The hook fired on 10/10 matching prompts and 0/5 controls; every read was a plain `cat` of `SKILL.md`; the reply carried that activation's output 10/10."
+        },
+        {
+          "kind": "evaluation",
+          "ref": "evals/manifests/13.json",
+          "arm": "explicit",
+          "hostVersion": "0.171.0",
+          "n": 5,
+          "result": "pass",
+          "date": "2026-11-23",
+          "note": "`UserPromptSubmit` fired 5/5. In 4/5 the agent also read `SKILL.md` after the body was injected, so the read hook fired a second activation; the reply carried the latest output in those 4."
+        },
+        {
+          "kind": "evaluation",
+          "ref": "evals/manifests/13.json",
+          "arm": "compaction",
+          "hostVersion": "0.171.0",
+          "n": 5,
+          "result": "pass",
+          "date": "2026-11-23",
+          "note": "A second activation produced fresh output, and after one automatic compaction the reply carried the latest output in 5/5. Whether it came from the `SessionStart` re-surfacing or from the compaction summary cannot be told apart."
+        }
+      ]
+    },
+    "invocationForms": [
+      {
+        "form": "$name",
+        "scope": "project",
+        "detail": "Also reached through the `/skills` menu, which inserts `$`.",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#how-codex-uses-skills",
+            "date": "2026-11-23"
+          },
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/1.json",
+            "arm": "explicit",
+            "hostVersion": "0.171.0",
+            "n": 3,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "Explicit `$release-notes` worked 3/3 with implicit invocation disabled."
+          }
+        ]
+      },
+      {
+        "form": "$name",
+        "scope": "plugin",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#how-codex-uses-skills",
+            "date": "2026-11-23"
+          }
+        ]
+      }
+    ],
+    "frontmatter": {
+      "disable-model-invocation": {
+        "handling": "relocate",
+        "target": "`agents/openai.yaml` beside the skill, as `policy.allow_implicit_invocation: false`",
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
+            "date": "2026-11-23"
+          }
+        ]
+      }
+    },
+    "activation": [
+      {
+        "trigger": "implicit",
+        "signal": "shell-read",
+        "detail": "The agent reads `SKILL.md` with a tool, normally a shell read that hooks see as `tool_name: \"Bash\"`; a `PostToolUse` hook with matcher `^Bash$` filtered on the skill path sees it. Another reader, such as `sed` or a file tool, would be missed.",
+        "evidence": [
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/13.json",
+            "arm": "implicit",
+            "hostVersion": "0.171.0",
+            "n": 10,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "Reader coverage 10/10: every read was a plain `cat .agents/skills/ctx-probe/SKILL.md` seen by the `^Bash$` matcher."
+          },
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/1.json",
+            "arm": "control",
+            "hostVersion": "0.171.0",
+            "n": 10,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "The skill was loaded 10/10, each time by a shell `cat` of its `SKILL.md`."
+          },
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/ext/skills/src/catalog_prompt.rs",
+            "hostVersion": "0.167.2",
+            "date": "2026-11-14",
+            "note": "The skill catalog tells the model to open the listed path; it does not prescribe a reader."
+          }
+        ]
+      },
+      {
+        "trigger": "explicit",
+        "signal": "prompt-form",
+        "detail": "Codex injects the body with no tool call. Only `UserPromptSubmit` sees the `$name` text, which is intent rather than proof of a load; the agent often reads the body again, giving a second activation.",
+        "evidence": [
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/13.json",
+            "arm": "explicit",
+            "hostVersion": "0.171.0",
+            "n": 5,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "Detected at `UserPromptSubmit` 5/5; a second activation through a `SKILL.md` read in 4/5."
+          },
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/skills/src/selection.rs",
+            "hostVersion": "0.167.2",
+            "date": "2026-11-14"
+          }
+        ]
+      },
+      {
+        "trigger": "after-compaction",
+        "signal": "none",
+        "detail": "Compaction drops selected skill bodies and no event lists active skills. `SessionStart` with source `compact` fires after compaction and can re-surface stored context.",
+        "evidence": [
+          {
+            "kind": "evaluation",
+            "ref": "evals/manifests/13.json",
+            "arm": "compaction",
+            "hostVersion": "0.171.0",
+            "n": 5,
+            "result": "pass",
+            "date": "2026-11-23",
+            "note": "`SessionStart` with source `compact` fired after automatic compaction 5/5."
+          },
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/core/src/compact.rs",
+            "hostVersion": "0.167.2",
+            "date": "2026-11-14"
+          }
+        ]
+      }
+    ],
+    "limits": [
+      {
+        "subject": "explicit-load-body",
+        "amount": 8000,
+        "unit": "bytes",
+        "appliesTo": "The body of a plugin skill injected on explicit invocation, cut at a UTF-8 character boundary. Project skills take the uncapped path.",
+        "scope": "plugin",
+        "evidence": [
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/ce21072c90d32c40af7a55b60b2fb35c84a43a6a/codex-rs/ext/skills/src/render.rs",
+            "hostVersion": "0.167.2",
+            "date": "2026-11-14",
+            "note": "`MAX_SKILL_PROMPT_BYTES` is 8,000, applied to skills marked as Agent Plugin skills in `host_prompt.rs`."
+          }
+        ]
+      }
+    ]
+  },
+  "hooks": {
+    "moments": {
+      "session-start": {
+        "implementation": "native",
+        "nativeEvent": "SessionStart",
+        "fidelity": [],
+        "detail": "Matcher filters the source; `compact` fires after compaction, before the next model request.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": {
+            "granted": true,
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://learn.chatgpt.com/docs/hooks.md#sessionstart",
+                "date": "2026-11-23"
+              },
+              {
+                "kind": "evaluation",
+                "ref": "evals/manifests/13.json",
+                "arm": "compaction",
+                "hostVersion": "0.171.0",
+                "n": 5,
+                "result": "pass",
+                "date": "2026-11-23",
+                "note": "Context added at `SessionStart` with source `compact` was reflected in the reply 5/5; the compaction summary may also have carried it."
+              }
+            ]
+          },
+          "block": { "granted": false },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#sessionstart",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "prompt-submit": {
+        "implementation": "native",
+        "nativeEvent": "UserPromptSubmit",
+        "fidelity": [],
+        "detail": "Any configured matcher is ignored. `prompt` holds the submitted text only, not an expanded skill body.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": {
+            "granted": true,
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://learn.chatgpt.com/docs/hooks.md#userpromptsubmit",
+                "date": "2026-11-23"
+              },
+              {
+                "kind": "evaluation",
+                "ref": "evals/manifests/13.json",
+                "arm": "explicit",
+                "hostVersion": "0.171.0",
+                "n": 5,
+                "result": "pass",
+                "date": "2026-11-23"
+              }
+            ]
+          },
+          "block": { "granted": true },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#userpromptsubmit",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "before-tool": {
+        "implementation": "native",
+        "nativeEvent": "PreToolUse",
+        "fidelity": [],
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": true },
+          "block": {
+            "granted": true,
+            "blocksOnHandlerFailure": false,
+            "detail": "Deny with `permissionDecision: \"deny\"` or exit code 2. An error, timeout or malformed response can let the tool run."
+          },
+          "change-input": {
+            "granted": true,
+            "detail": "`updatedInput` together with `permissionDecision: \"allow\"`."
+          },
+          "ask-user": {
+            "granted": false,
+            "askProceeds": true,
+            "detail": "`permissionDecision: \"ask\"` is parsed but not supported: Codex marks the hook run as failed and continues the tool call."
+          },
+          "change-output": { "granted": false }
+        },
+        "toolScope": {
+          "covered": [
+            "Bash (shell commands and unified exec)",
+            "apply_patch (also matched as Edit or Write)",
+            "MCP tools as `mcp__<server>__<tool>`",
+            "other local function tools",
+            "webrun"
+          ],
+          "excluded": ["hosted tools, such as WebSearch"],
+          "outputRewrite": [],
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://learn.chatgpt.com/docs/hooks.md#tool-coverage",
+              "date": "2026-11-23",
+              "note": "The documentation lists hosted tools such as WebSearch as outside the hook path and warns that some specialized tool paths can opt out."
+            },
+            {
+              "kind": "observation",
+              "ref": "evals/manifests/11.json",
+              "hostVersion": "0.171.0",
+              "n": 2,
+              "date": "2026-11-23",
+              "note": "A search tool named `webrun` reached `PreToolUse` with `tool_input.search_query`. This differs from the expectation in spec section 6.6 that the before-tool event excludes hosted tools such as web search: either `webrun` runs on the client rather than as the hosted search, or coverage changed after 0.167.2."
+            }
+          ]
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#pretooluse",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "after-tool": {
+        "implementation": "native",
+        "nativeEvent": "PostToolUse",
+        "fidelity": [],
+        "detail": "No dedicated failure event exists.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": {
+            "granted": true,
+            "evidence": [
+              {
+                "kind": "documentation",
+                "ref": "https://learn.chatgpt.com/docs/hooks.md#posttooluse",
+                "date": "2026-11-23"
+              },
+              {
+                "kind": "evaluation",
+                "ref": "evals/manifests/13.json",
+                "arm": "implicit",
+                "hostVersion": "0.171.0",
+                "n": 10,
+                "result": "pass",
+                "date": "2026-11-23",
+                "note": "Context added after a `Bash` read of `SKILL.md` was used in the reply 10/10."
+              }
+            ]
+          },
+          "block": {
+            "granted": false,
+            "detail": "The tool has already run; `decision: \"block\"` replaces the result with the hook's feedback."
+          },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": {
+            "granted": true,
+            "detail": "`decision: \"block\"` or `continue: false` replaces the tool result with the hook's feedback text. `updatedMCPToolOutput` is parsed but not supported."
+          }
+        },
+        "toolScope": {
+          "covered": [
+            "Bash (shell commands and unified exec)",
+            "apply_patch (also matched as Edit or Write)",
+            "MCP tools as `mcp__<server>__<tool>`",
+            "other local function tools"
+          ],
+          "excluded": ["hosted tools, such as WebSearch"],
+          "outputRewrite": ["Bash, replaced by feedback text"],
+          "coversFailedCalls": {
+            "Bash": true,
+            "apply_patch": false,
+            "mcp__<server>__<tool>": false,
+            "webrun": false
+          },
+          "outputConstraints": [
+            "A shell call's `tool_response` is a string holding only the output text: no exit code and no error flag, so a failure, including a sandbox denial, looks like any other output.",
+            "A failed `apply_patch`, MCP or `webrun` call reaches `PreToolUse` only."
+          ],
+          "evidence": [
+            {
+              "kind": "evaluation",
+              "ref": "evals/manifests/11.json",
+              "arm": "failures",
+              "hostVersion": "0.171.0",
+              "n": 10,
+              "result": "conclusive",
+              "date": "2026-11-23",
+              "note": "Two runs agreed for each of five failure types: shell exit 17, sandbox denial, `apply_patch` on a missing file, an MCP tool error, and a hosted search with a bad argument."
+            },
+            {
+              "kind": "documentation",
+              "ref": "https://learn.chatgpt.com/docs/hooks.md#tool-coverage",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#posttooluse",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "permission-request": {
+        "implementation": "native",
+        "nativeEvent": "PermissionRequest",
+        "fidelity": [],
+        "detail": "Runs only when Codex is about to ask for approval. Declining to decide leaves the normal approval prompt.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": false },
+          "block": { "granted": true, "detail": "Deny through `decision.behavior`." },
+          "change-input": {
+            "granted": false,
+            "detail": "`updatedInput` is reserved and fails closed."
+          },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#permissionrequest",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "before-compaction": {
+        "implementation": "native",
+        "nativeEvent": "PreCompact",
+        "fidelity": [],
+        "detail": "Matcher filters the trigger: `manual` or `auto`. Plain stdout is ignored.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": false },
+          "block": { "granted": true, "detail": "`continue: false` stops before compacting." },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#precompact",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "after-compaction": {
+        "implementation": "native",
+        "nativeEvent": "PostCompact",
+        "fidelity": [],
+        "detail": "Cannot add context; context after compaction is added through `SessionStart` with source `compact`.",
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": false },
+          "block": { "granted": false },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#postcompact",
+            "date": "2026-11-23"
+          },
+          {
+            "kind": "observation",
+            "ref": "evals/manifests/13.json",
+            "hostVersion": "0.171.0",
+            "n": 5,
+            "date": "2026-11-23",
+            "note": "`PreCompact`, `PostCompact` and then `SessionStart` with source `compact` ran in that order in each compaction session."
+          }
+        ]
+      },
+      "subagent-start": {
+        "implementation": "native",
+        "nativeEvent": "SubagentStart",
+        "fidelity": [],
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": true },
+          "block": {
+            "granted": false,
+            "detail": "`continue: false` is parsed but does not stop the subagent."
+          },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#subagentstart",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "subagent-stop": {
+        "implementation": "native",
+        "nativeEvent": "SubagentStop",
+        "fidelity": [],
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": false },
+          "block": { "granted": true, "detail": "`decision: \"block\"` continues the subagent." },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#subagentstop",
+            "date": "2026-11-23"
+          }
+        ]
+      },
+      "stop": {
+        "implementation": "native",
+        "nativeEvent": "Stop",
+        "fidelity": [],
+        "powers": {
+          "observe": { "granted": true },
+          "add-context": { "granted": false },
+          "block": {
+            "granted": true,
+            "detail": "`decision: \"block\"` continues the turn with the reason as a new prompt."
+          },
+          "change-input": { "granted": false },
+          "ask-user": { "granted": false },
+          "change-output": { "granted": false }
+        },
+        "evidence": [
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#stop",
+            "date": "2026-11-23"
+          }
+        ]
+      }
+    }
+  }
+}
