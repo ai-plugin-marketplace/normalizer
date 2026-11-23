@@ -226,6 +226,37 @@ it('validates completed compaction while allowing a deferred start', async () =>
   expect(codexLifecycleFailure([prompt], [request, pre, post])).toBeDefined();
 });
 
+it('accepts compaction before the pressure prompt but rejects it in an activation invocation', async () => {
+  const { codexLifecycleFailure, compactionFailure } = await import('./compaction.js');
+  const row = (event: string, payload: object = {}): { event: string; stdin: string } => ({
+    event,
+    stdin: JSON.stringify(payload),
+  });
+  const resume = row('SessionStart', { source: 'resume' });
+  const pre = row('PreCompact', { trigger: 'auto' });
+  const post = row('PostCompact', { trigger: 'auto' });
+  const prompt = row('UserPromptSubmit');
+  const pressure = [
+    resume,
+    pre,
+    row('PreModelRequest', { kind: 'foreground_compaction' }),
+    row('PostModelRequest'),
+    post,
+    resume,
+    row('SessionStart', { source: 'compact' }),
+    prompt,
+    row('PreModelRequest', { kind: 'sampling' }),
+    row('PostModelRequest'),
+    row('Stop'),
+  ];
+  expect(
+    codexLifecycleFailure(pressure, [row('PreModelRequest', { kind: 'sampling' })]),
+  ).toBeUndefined();
+  expect(
+    compactionFailure([resume, pre, post, prompt], [], { trigger: 'auto', count: 0 }),
+  ).toBeDefined();
+});
+
 it('guards the question using the pressure and question invocation evidence', async () => {
   const { guardCompaction } = await import('./compaction-guard.js');
   const run = await mkdtemp(join(tmpdir(), 'eval13-guard-'));
@@ -246,6 +277,8 @@ it('guards the question using the pressure and question invocation evidence', as
       join(run, 'hooks.jsonl'),
       [prompt, ...pair, row('question', 'SessionStart', { source: 'compact' })].join('\n'),
     );
+    expect(guardCompaction(run, 'question')).toBeUndefined();
+    await writeFile(join(run, 'hooks.jsonl'), [...pair, prompt].join('\n'));
     expect(guardCompaction(run, 'question')).toBeUndefined();
     await writeFile(join(run, 'hooks.jsonl'), [prompt, ...pair, ...pair].join('\n'));
     expect(guardCompaction(run, 'question')).toBeDefined();
