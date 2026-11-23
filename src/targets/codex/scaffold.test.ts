@@ -39,9 +39,9 @@ describe('scaffoldCodexFiles', () => {
       '.codex-plugin/plugin.json',
     );
     const manifest = JSON.parse(content) as Record<string, unknown>;
-    expect(manifest.schemaVersion).toBe('0.1.0');
-    expect(manifest.name).toBe('my-plugin');
-    expect(manifest.description).toBe('Does a thing');
+    expect(manifest['schemaVersion']).toBe('0.1.0');
+    expect(manifest['name']).toBe('my-plugin');
+    expect(manifest['description']).toBe('Does a thing');
   });
 
   it('omits description in placeholder mode but stays schema-valid', () => {
@@ -50,7 +50,7 @@ describe('scaffoldCodexFiles', () => {
       '.codex-plugin/plugin.json',
     );
     const manifest = JSON.parse(content) as Record<string, unknown>;
-    expect(manifest.description).toBeUndefined();
+    expect(manifest['description']).toBeUndefined();
     expect(codexPluginManifestSchema.safeParse(manifest).success).toBe(true);
   });
 });

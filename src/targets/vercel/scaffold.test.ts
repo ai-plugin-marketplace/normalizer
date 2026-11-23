@@ -41,9 +41,9 @@ describe('scaffoldVercelFiles', () => {
   it('sets schemaVersion to 0.1.0, name, and description; dir name matches name', () => {
     const file = scaffoldVercelFiles('my-plugin', { description: 'Does a thing' })[0];
     const fm = parseFrontmatter(file?.content ?? '') as Record<string, unknown>;
-    expect(fm.schemaVersion).toBe('0.1.0');
-    expect(fm.name).toBe('my-plugin');
-    expect(fm.description).toBe('Does a thing');
+    expect(fm['schemaVersion']).toBe('0.1.0');
+    expect(fm['name']).toBe('my-plugin');
+    expect(fm['description']).toBe('Does a thing');
     // Cross-validator invariant: skills/<dir>/ must equal frontmatter name.
     expect(file?.path).toBe('skills/my-plugin/SKILL.md');
   });
@@ -63,8 +63,8 @@ describe('scaffoldVercelFiles', () => {
     expect(file?.content).not.toContain('description: ""');
 
     const fm = parseFrontmatter(file?.content ?? '') as Record<string, unknown>;
-    expect(fm.description).toBeTypeOf('string');
-    expect((fm.description as string).length).toBeGreaterThan(0);
+    expect(fm['description']).toBeTypeOf('string');
+    expect((fm['description'] as string).length).toBeGreaterThan(0);
     expect(vercelSkillFrontmatterSchema.safeParse(fm).success).toBe(true);
   });
 });

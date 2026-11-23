@@ -157,13 +157,13 @@ describe('CLAUDE_TO_KIRO_TOOLS', () => {
     // Verify every key from the reference implementation is present and correct.
     // Ported byte-for-byte from CLAUDE_TO_KIRO_TOOLS in build-standalone.ts.
     expect(Object.keys(CLAUDE_TO_KIRO_TOOLS)).toHaveLength(7);
-    expect(CLAUDE_TO_KIRO_TOOLS.Read).toBe('read');
-    expect(CLAUDE_TO_KIRO_TOOLS.Write).toBe('write');
-    expect(CLAUDE_TO_KIRO_TOOLS.Edit).toBe('write');
-    expect(CLAUDE_TO_KIRO_TOOLS.Glob).toBe('glob');
-    expect(CLAUDE_TO_KIRO_TOOLS.Grep).toBe('grep');
-    expect(CLAUDE_TO_KIRO_TOOLS.Bash).toBe('shell');
-    expect(CLAUDE_TO_KIRO_TOOLS.Agent).toBe('delegate');
+    expect(CLAUDE_TO_KIRO_TOOLS['Read']).toBe('read');
+    expect(CLAUDE_TO_KIRO_TOOLS['Write']).toBe('write');
+    expect(CLAUDE_TO_KIRO_TOOLS['Edit']).toBe('write');
+    expect(CLAUDE_TO_KIRO_TOOLS['Glob']).toBe('glob');
+    expect(CLAUDE_TO_KIRO_TOOLS['Grep']).toBe('grep');
+    expect(CLAUDE_TO_KIRO_TOOLS['Bash']).toBe('shell');
+    expect(CLAUDE_TO_KIRO_TOOLS['Agent']).toBe('delegate');
   });
 });
 

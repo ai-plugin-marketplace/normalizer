@@ -77,7 +77,10 @@ function runAdapter(
   args: string[] = [],
   env?: Record<string, string | undefined>,
 ): { stdout: string; status: number | null } {
-  return runScript('sh', [adapterPath, ...args], { input: stdin, env });
+  return runScript('sh', [adapterPath, ...args], {
+    input: stdin,
+    ...(env === undefined ? {} : { env }),
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -41,15 +41,15 @@ describe('scaffoldClaudeFiles', () => {
       '.claude-plugin/plugin.json',
     );
     const manifest = JSON.parse(content) as Record<string, unknown>;
-    expect(manifest.schemaVersion).toBe('0.1.0');
-    expect(manifest.name).toBe('my-plugin');
-    expect(manifest.description).toBe('Does a thing');
+    expect(manifest['schemaVersion']).toBe('0.1.0');
+    expect(manifest['name']).toBe('my-plugin');
+    expect(manifest['description']).toBe('Does a thing');
   });
 
   it('defaults the description when none is supplied', () => {
     const content = fileAt(scaffoldClaudeFiles('my-plugin'), '.claude-plugin/plugin.json');
     const manifest = JSON.parse(content) as Record<string, unknown>;
-    expect(manifest.description).toBe('A plugin for my-plugin');
+    expect(manifest['description']).toBe('A plugin for my-plugin');
   });
 
   it('omits description in placeholder mode but stays schema-valid (negative: no empty description)', () => {
@@ -59,7 +59,7 @@ describe('scaffoldClaudeFiles', () => {
     );
     const manifest = JSON.parse(content) as Record<string, unknown>;
     // An empty-string description would violate `.min(1)`; the scaffold omits the field instead.
-    expect(manifest.description).toBeUndefined();
+    expect(manifest['description']).toBeUndefined();
     expect(claudePluginManifestSchema.safeParse(manifest).success).toBe(true);
   });
 

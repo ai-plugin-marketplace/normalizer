@@ -25,31 +25,31 @@ import {
 
 describe('CLAUDE_TO_GEMINI_TOOLS', () => {
   it('maps Read → read_file', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Read).toBe('read_file');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Read']).toBe('read_file');
   });
 
   it('maps Write → write_file', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Write).toBe('write_file');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Write']).toBe('write_file');
   });
 
   it('maps Edit → replace', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Edit).toBe('replace');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Edit']).toBe('replace');
   });
 
   it('maps Glob → glob', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Glob).toBe('glob');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Glob']).toBe('glob');
   });
 
   it('maps Grep → search_file_content', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Grep).toBe('search_file_content');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Grep']).toBe('search_file_content');
   });
 
   it('maps Bash → run_shell_command', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Bash).toBe('run_shell_command');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Bash']).toBe('run_shell_command');
   });
 
   it('maps Agent → activate_skill', () => {
-    expect(CLAUDE_TO_GEMINI_TOOLS.Agent).toBe('activate_skill');
+    expect(CLAUDE_TO_GEMINI_TOOLS['Agent']).toBe('activate_skill');
   });
 
   it('contains exactly the seven canonical mappings (no additions, no omissions)', () => {
@@ -266,7 +266,7 @@ describe('translateHooksForGemini', () => {
       },
     };
     const result = translateHooksForGemini(source);
-    expect(result.hooks?.PostToolUse?.[0]?.matcher).toBe('write_file');
+    expect(result.hooks?.['PostToolUse']?.[0]?.matcher).toBe('write_file');
   });
 
   it('preserves an unmapped matcher string unchanged', () => {
@@ -276,7 +276,7 @@ describe('translateHooksForGemini', () => {
       },
     };
     const result = translateHooksForGemini(source);
-    expect(result.hooks?.PostToolUse?.[0]?.matcher).toBe('*.ts');
+    expect(result.hooks?.['PostToolUse']?.[0]?.matcher).toBe('*.ts');
   });
 
   it('translates all seven known Claude tool matchers', () => {
@@ -294,7 +294,7 @@ describe('translateHooksForGemini', () => {
     const result = translateHooksForGemini(source);
 
     for (const [claude, gemini] of Object.entries(input)) {
-      const translated = result.hooks?.PostToolUse?.find((m) => m.matcher === gemini);
+      const translated = result.hooks?.['PostToolUse']?.find((m) => m.matcher === gemini);
       expect(translated?.matcher, `${claude} → ${gemini}`).toBe(gemini);
     }
   });
@@ -309,9 +309,9 @@ describe('translateHooksForGemini', () => {
     const source = {
       hooks: { PostToolUse: [{ matcher: 'Write', hooks: [] }] },
     };
-    const originalMatcher = source.hooks.PostToolUse[0].matcher;
+    const originalMatcher = source.hooks.PostToolUse[0]?.matcher;
     translateHooksForGemini(source);
-    expect(source.hooks.PostToolUse[0].matcher).toBe(originalMatcher);
+    expect(source.hooks.PostToolUse[0]?.matcher).toBe(originalMatcher);
   });
 
   it('preserves non-matcher fields on each matcher block', () => {
@@ -327,7 +327,7 @@ describe('translateHooksForGemini', () => {
       },
     };
     const result = translateHooksForGemini(source);
-    const block = result.hooks?.PostToolUse?.[0];
+    const block = result.hooks?.['PostToolUse']?.[0];
     expect(block?.description).toBe('log writes');
     expect(block?.hooks?.[0]?.command).toBe('echo hi');
   });
@@ -379,7 +379,7 @@ describe('convertClaudeHooksYamlToGeminiJson', () => {
     const yaml = `hooks:\n  PostToolUse:\n    - matcher: Write\n      hooks: []\n`;
     const json: unknown = JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml));
     expect(
-      (json as { hooks: { PostToolUse: { matcher: string }[] } }).hooks.PostToolUse[0].matcher,
+      (json as { hooks: { PostToolUse: { matcher: string }[] } }).hooks.PostToolUse[0]?.matcher,
     ).toBe('write_file');
   });
 
@@ -387,7 +387,7 @@ describe('convertClaudeHooksYamlToGeminiJson', () => {
     const yaml = `hooks:\n  PostToolUse:\n    - matcher: "*.ts"\n      hooks: []\n`;
     const json: unknown = JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml));
     expect(
-      (json as { hooks: { PostToolUse: { matcher: string }[] } }).hooks.PostToolUse[0].matcher,
+      (json as { hooks: { PostToolUse: { matcher: string }[] } }).hooks.PostToolUse[0]?.matcher,
     ).toBe('*.ts');
   });
 

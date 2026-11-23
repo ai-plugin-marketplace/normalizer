@@ -391,7 +391,7 @@ describe('claudeAgentFrontmatterSchema', () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect((result.data as Record<string, unknown>).platformSpecificKey).toBe('some-value');
+      expect((result.data as Record<string, unknown>)['platformSpecificKey']).toBe('some-value');
     }
   });
 
