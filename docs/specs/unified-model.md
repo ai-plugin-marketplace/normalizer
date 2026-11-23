@@ -1,8 +1,8 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.2.0
-**Last updated:** 2026-11-22
+**Spec version:** 0.3.0
+**Last updated:** 2026-11-23
 **Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
 
@@ -51,16 +51,33 @@ Every feature in the model has the same two parts:
 - **Intent:** what the author wants, stated without reference to any host.
 - **Fallback:** what substitute to build for a targeted host that cannot honour the intent.
 
-The normalizer reports the applicable outcomes per feature per host:
+For each feature and host, the normalizer reports two things: an **implementation**, which says how
+the feature is delivered, and a **fidelity** list, which says how the delivered form departs from
+the intent.
 
-| Outcome  | Meaning                                                                     |
+| Implementation | Meaning                                                                |
+| -------------- | ---------------------------------------------------------------------- |
+| native         | The host has the feature; the normalizer emits its native form.        |
+| projection     | The normalizer emits a substitute built from what the host does offer. |
+| unavailable    | Nothing in that host's output delivers the feature.                    |
+
+The fidelity list holds zero or more of:
+
+| Fidelity | Meaning                                                                     |
 | -------- | --------------------------------------------------------------------------- |
-| native   | The host has the feature; the normalizer emits its native form.             |
 | stricter | A more restrictive substitute is emitted.                                   |
 | weaker   | A less effective substitute is emitted.                                     |
 | late     | The moment is delivered after the fact, subject to §3's late-delivery rule. |
 | widened  | A restriction was relaxed because the author chose that fallback.           |
 | omitted  | The feature is left out of that host's output.                              |
+
+An empty fidelity list means full fidelity: the host's output honours the intent as stated. The two
+parts are independent, so a projection that evaluation shows to honour the intent fully is reported
+as `projection` with an empty list.
+
+The evidence gate in §3 and §8 applies to `projection`. A `native` implementation is enabled by
+default, with an unverified grid entry until its evaluation passes (§7). A synthesized moment
+(§6.5) is reported as `projection` with `late` and `weaker`.
 
 ### 4.1 Host targeting
 
@@ -85,6 +102,19 @@ Claude.ai Cowork; Cursor, Gemini CLI and Kiro are re-expressed against the same 
 ### 5.1 Audience
 
 Each skill states who may invoke it: **user only**, **agent only**, or **both** (the default).
+
+The author states audience in the source `SKILL.md` frontmatter:
+
+```yaml
+audience: agent # user | agent | both; default both
+audience-fallback: widen # omit | widen; default omit
+```
+
+`audience-fallback` is meaningful only with `audience: agent`. `omit`, the default, keeps the
+agent-only behaviour described below: the conditional-read projection where it is enabled for the
+host, and omission otherwise. `widen` selects the `agent-only-` prefix fallback, including its
+build failures. The normalizer consumes both keys and removes them from the output for every host
+(§5.3).
 
 | Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork |
 | ---------- | ----------- | --------------------------------------------------------------- | ----------------------- |
@@ -111,10 +141,10 @@ Skills specification, but its reliability requires evaluation (§8). If it is un
 not passed evaluation for a host, the default is to omit the skill from that host and issue a build
 warning naming the skill and host. The author can opt into an unevaluated projection under §3.
 
-The author may instead opt to keep a skill with an `agent-only-` prefix on that host. The prefix
-signals the intended audience but leaves direct user invocation possible, so the report records
-`widened`. This fallback is never selected automatically, including when the conditional-read
-projection fails evaluation.
+The author may instead opt, with `audience-fallback: widen`, to keep a skill with an `agent-only-`
+prefix on that host. The prefix signals the intended audience but leaves direct user invocation
+possible, so the report's fidelity list includes `widened` (§4). This fallback is never selected
+automatically, including when the conditional-read projection fails evaluation.
 
 Skill names permit only lowercase letters, digits and single hyphens, up to 64 characters, and must
 match the directory name. A prefixed skill uses the prefixed name for its directory too. If the
@@ -143,6 +173,9 @@ The marker syntax is not yet decided (§9).
 Some hosts reject skill frontmatter keys outside the floor, and some want the same information in a
 separate file. Emitting, relocating or removing each key per host is a correctness requirement of
 every build, independent of any projection.
+
+The `audience` and `audience-fallback` keys (§5.1) exist only in the source. The normalizer reads
+them and removes them from every host's output.
 
 ### 5.4 Dynamic context
 
@@ -242,6 +275,9 @@ power at that moment. These capability fallbacks do not govern handler failures 
 | omit     | Leave the hook out on that host.                       |
 | required | No fallback. The build fails for that host.            |
 
+An applied fallback appears in that host's fidelity list (§4): `stricter`, `weaker` or `late` as
+named, and `omit` as `omitted`.
+
 - For hooks requesting only **observe** and **add context**, the default is `late` where delivery
   is possible under §3's late-delivery rule and `omit` otherwise, with a warning.
 - For powers that **affect what happens next**, there is **no default**. If a plugin targets a host
@@ -271,7 +307,7 @@ small snapshot in the plugin's data directory and comparing it each time the fro
   context update can be delivered this way; a request to block an earlier action cannot.
 - A synthesized moment reports sampled net changes between delivered events. Multiple changes can
   coalesce, and a change reversed before the next sample (A → B → A) is invisible. It is reported
-  as both `late` and `weaker`.
+  as `projection` with `late` and `weaker` (§4).
 - Synthesis is an optional layer. A plugin with no hook that needs it carries none of it.
 
 ### 6.6 Event mapping
@@ -297,15 +333,34 @@ themselves.
 
 - For skills: per host, each feature in §5, how it is expressed there, and the host’s retention
   limits for skill content after compaction.
+- For skill `activation`: per host, each trigger (implicit activation, explicit invocation, or
+  activation after compaction) and the signal it leaves (the skill tool, a file read, a shell read,
+  the prompt form, or none). The dynamic-context projections in §5.4 detect activation through
+  these signals; a trigger whose signal is none is an activation gap the report identifies.
+- For skill `limits`: per host, constraints on skill content beyond retention, for example a size
+  cap on a skill body.
 - For hooks: per host and moment, the powers granted, whether availability is native or
-  synthesized, and the native event or synthesis mechanism that delivers it.
+  synthesized, and the native event or synthesis mechanism that delivers it. Each moment also
+  records `blocksOnHandlerFailure`, whether the host blocks the action when a handler fails at that
+  moment, and `askProceeds`, whether answering "ask the user" there lets the action proceed (the
+  unsafe case in §6.4).
 - For tool-related moments: the tools covered by the event, the tools whose output can be
   rewritten, and any output constraints. An event's presence alone does not establish support for
-  every tool matched by a hook (§6.6).
-- Each entry records its evidence: a link to the host's own documentation, or an evaluation.
-  Entries that rest on documentation alone are marked as unverified until an evaluation confirms
-  them. Mappings described as native in the host's documentation default on while unverified.
-  Projections use the evaluation gate in §3 and §8, including synthesized moments.
+  every tool matched by a hook (§6.6). The after-tool moment's tool scope carries a
+  `coversFailedCalls` flag, recording whether the event also delivers tool calls that failed.
+- Where a fact depends on where a skill lives, such as a project skill compared with a skill
+  installed with a plugin, the grid records it separately for each scope.
+- Each entry records its evidence, of one of these kinds:
+  - **documentation:** a link to the host's own documentation;
+  - **source:** a reference to the host's source code;
+  - **observation:** a single live run against the host;
+  - **evaluation:** an evaluation under §8, pinned to the host version it ran against and its
+    trial count.
+
+  Entries resting only on documentation, source or observation are marked as unverified until an
+  evaluation confirms them. Mappings described as native in the host's documentation default on
+  while unverified. Projections use the evaluation gate in §3 and §8, including synthesized
+  moments.
 
 ## 8. Evaluations required before defaults are set
 
@@ -338,11 +393,9 @@ manifest under `evals/` before any run.
 - Syntax of the invocation reference marker. It must cover skills and subagents as well as
   commands.
 - How hooks should be run on Windows, and so what form the front door takes there.
-- How to report a projection that evaluation establishes fully honours the intent: add a projected
-  outcome, or record implementation (native or projected) separately from fidelity (§4).
 - The declaration syntax for an author-chosen runtime failure policy.
-- Where requested power and fallback are declared: beside each hook in the hooks source, or in the
-  plugin's configuration.
+- Where a hook's requested power and fallback are declared: beside each hook in the hooks source,
+  or in the plugin's configuration.
 - How to compose several handlers' effects beyond the allow / ask / block decision, including two
   input rewrites or two context additions.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
