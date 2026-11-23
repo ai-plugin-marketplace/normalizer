@@ -31,6 +31,17 @@ export type {
   SkillAudienceFallback,
 } from './skills/audience.js';
 
+// Host projection: the entry point that carries a plugin's authored features to each targeted
+// host and reports the outcome of each.
+export { projectPluginForHosts } from './host-projection.js';
+export type {
+  HostProjection,
+  HostTarget,
+  PluginProjection,
+  PluginProjectionInput,
+} from './host-projection.js';
+export type { HostFileChange } from './host-file-change.js';
+
 // Hook payload adapter: the generated script that presents every host's hook payload to a
 // handler in one shape.
 export {

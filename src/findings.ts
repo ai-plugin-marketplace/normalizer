@@ -8,7 +8,9 @@
  * package and is reported by its consumers with their own codes.
  *
  * Some findings concern the authored source itself rather than one host's view of it, such as a
- * skill's audience declaration that states an unrecognised value. These use their own codes.
+ * skill's audience declaration that states an unrecognised value. Others report how an authored
+ * feature was carried to one host, such as a skill left out of a host that cannot enforce its
+ * audience. These use their own codes.
  */
 
 /**
@@ -28,6 +30,37 @@
  *   intended audience is unknown; an `audience-fallback` stated for an audience other than `agent` is
  *   `soft`, since it is ignored. Treating the second case as an ignored key is provisional: the
  *   unified model leaves open whether it is an error, a warning or silently ignored.
+ * - `skill-audience-omitted` — a skill is left out of one host's output because that host cannot
+ *   enforce the skill's declared audience. Always `soft`: leaving a skill out is the safe direction,
+ *   and the finding lets the author confirm the plugin still works there without it.
+ * - `skill-audience-widened` — an agent-only skill is kept on one host under the `agent-only-`
+ *   prefix because its author chose that fallback. Always `soft`: users can still invoke the skill
+ *   there.
+ * - `skill-audience-reduced` — a host's own audience control is emitted, but the capability grid
+ *   records that it honours the declared audience only in part on that host. Always `soft`.
+ * - `skill-audience-unenforced` — a skill restricted to the user or to the agent, or whose
+ *   declaration cannot be used, is emitted for both on a target the unified model does not cover
+ *   yet, where nothing can enforce an audience. Always `soft`.
+ * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
+ *   `user-invocable`) restricts a skill differently from its declared audience. Authored host keys
+ *   are passed through unchanged. Reported on the targeted host where it has an effect: where the
+ *   key and the declaration together leave nobody able to invoke the skill, or where a restriction
+ *   another targeted host applies is absent. Always `soft`.
+ * - `skill-name-duplicate` — two or more skills of one plugin state the same name. Always `hard`:
+ *   hosts load one of them, and reports about them could not be told apart.
+ * - `skill-location-unsupported` — a `SKILL.md` outside `skills/<name>/` states an audience. Only
+ *   that layout is projected, so the audience would be neither enforced nor removed. `hard` where
+ *   a host loads the file as a skill (the plugin's root, deeper under `skills/`, a directory a host
+ *   manifest's `skills` field names); `soft` elsewhere, where no host could relax the restriction.
+ * - `source-unreadable` — a file or directory of the authored source cannot be read or rewritten
+ *   safely by a build: it is unreadable, is a link out of the plugin or a dangling link, is not a
+ *   regular file where one is required, cannot be rewritten without losing meaning, or is one of
+ *   two skill entries that are the same directory. It says nothing about whether a host would
+ *   accept the content. `hard` when a skill is affected; `soft` for a directory that could only
+ *   not be searched.
+ * - `skill-audience-prefix-invalid` — the `agent-only-` prefix fallback cannot be built for one
+ *   host: the prefixed name is not a valid skill name, is longer than 64 characters, or is already
+ *   the name of something else under that host's `skills/`. Always `hard`: the build fails for that host.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -39,7 +72,16 @@ export type FindingCode =
   | 'name-consistency'
   | 'metadata-dir-isolation'
   | 'open-plugins-conformance'
-  | 'skill-audience-invalid';
+  | 'skill-audience-invalid'
+  | 'skill-audience-omitted'
+  | 'skill-audience-widened'
+  | 'skill-audience-reduced'
+  | 'skill-audience-unenforced'
+  | 'skill-audience-conflict'
+  | 'skill-name-duplicate'
+  | 'skill-location-unsupported'
+  | 'source-unreadable'
+  | 'skill-audience-prefix-invalid';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author
