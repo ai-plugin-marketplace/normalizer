@@ -19,6 +19,18 @@
 
 export type { Finding, FindingCode } from './findings.js';
 
+// Outcome reporting: how each authored feature was carried to each targeted host.
+export { FIDELITY_OUTCOMES } from './outcome.js';
+export type { FidelityOutcome, Implementation } from './outcome.js';
+export type { FeatureOutcome } from './outcome-report.js';
+
+// Skills: the author's declaration of who may invoke a skill.
+export type {
+  SkillAudience,
+  SkillAudienceDeclaration,
+  SkillAudienceFallback,
+} from './skills/audience.js';
+
 // Hook payload adapter: the generated script that presents every host's hook payload to a
 // handler in one shape.
 export {
