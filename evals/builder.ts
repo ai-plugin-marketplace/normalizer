@@ -91,7 +91,9 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
   let claudeTemp: string | undefined;
   try {
     if (shellDirectory) {
-      claudeTemp = await realpath(await mkdtemp(join(shellDirectory, 'ne-')));
+      // Retain the allocated name until canonicalization succeeds so failure cleanup owns it.
+      claudeTemp = await mkdtemp(join(shellDirectory, 'ne-'));
+      claudeTemp = await realpath(claudeTemp);
       await mkdir(claudeTempPaths(claudeTemp).perUser, { mode: 0o700 });
     }
     const consumer: IConsumer = {

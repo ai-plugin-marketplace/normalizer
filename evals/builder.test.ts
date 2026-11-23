@@ -17,6 +17,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { buildConsumer } from './builder.js';
 import * as runtime from './runtime.js';
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, realpath: vi.fn(actual.realpath) };
+});
+
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>();
   // Model account home placement entirely in owned temporary directories.
@@ -212,4 +217,21 @@ it('removes both owned allocations when consumer preparation fails', async () =>
   }
   await expect(stat(consumer.root)).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(stat(consumer.claudeTemp)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('removes the short shell directory if canonicalization fails', async () => {
+  const source = await fixture();
+  const original = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  let allocated = '';
+  vi.mocked(realpath).mockImplementation(async (path, ...args) => {
+    if (typeof path === 'string' && /\/ne-[^/]+$/.test(path)) {
+      allocated = path;
+      roots.push(path);
+      throw new Error('canonicalization failed');
+    }
+    return original.realpath(path, ...args);
+  });
+  await expect(buildConsumer('claude', source)).rejects.toThrow('canonicalization failed');
+  expect(allocated).not.toBe('');
+  await expect(stat(allocated)).rejects.toMatchObject({ code: 'ENOENT' });
 });
