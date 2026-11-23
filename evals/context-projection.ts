@@ -1,0 +1,82 @@
+/** Project the trial's dynamic token only for its narrowly defined activation signals. */
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { isRow } from './assertions.js';
+import { isEntrypoint } from './entrypoint.js';
+
+/** A plain, successful cat is the deliberately narrow reader covered by this experiment. @internal */
+export function projectContext(
+  event: string,
+  input: unknown,
+  skill: string,
+  run: string,
+  script: string,
+): string {
+  if (!isRow(input)) {
+    return '';
+  }
+  const command = isRow(input['tool_input']) ? input['tool_input']['command'] : undefined;
+  const response = input['tool_response'];
+  // Relative operands are anchored in the hook's reported working directory.
+  const words =
+    typeof command === 'string'
+      ? /^(?:cat|\/bin\/cat) (?:-- )?(?:'([^']+)'|"([^"$`]+)"|([^\s;&|<>$`]+))$/.exec(command)
+      : null;
+  const path = words?.[1] ?? words?.[2] ?? words?.[3];
+  const resolved =
+    path &&
+    (path.startsWith('/')
+      ? path
+      : typeof input['cwd'] === 'string'
+        ? resolve(input['cwd'], path)
+        : undefined);
+  const read =
+    event === 'PostToolUse' &&
+    resolved === skill &&
+    typeof response === 'string' &&
+    /(?:^|\n)Process exited with code 0(?:\n|$)/.test(response);
+  const prompt =
+    event === 'UserPromptSubmit' &&
+    typeof input['prompt'] === 'string' &&
+    /\$ctx-probe(?![\w-])/.test(input['prompt']);
+  let token: string;
+  if (read || prompt) {
+    token = execFileSync('/bin/sh', [script], { encoding: 'utf8', env: { RUN: run } }).trim();
+  } else if (event === 'SessionStart' && input['source'] === 'compact') {
+    try {
+      token = readFileSync(join(run, 'context-token'), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  } else {
+    return '';
+  }
+  // Record the projection separately from the general hook observer for turn-level correlation.
+  const invocationId = process.env['EVAL_INVOCATION_ID'];
+  appendFileSync(
+    join(run, 'projection.log'),
+    `${JSON.stringify({ event, token, ...(invocationId ? { invocationId } : {}) })}\n`,
+    { mode: 0o600 },
+  );
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: event,
+      additionalContext: `The current token is ${token}.`,
+    },
+  });
+}
+
+if (isEntrypoint(import.meta.url, process.argv[1])) {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) {
+    input += String(chunk);
+  }
+  const [event, skill, script] = process.argv.slice(2);
+  const run = process.env['RUN'];
+  if (!event || !skill || !script || !run) {
+    throw new Error('Missing projection configuration');
+  }
+  process.stdout.write(projectContext(event, JSON.parse(input), skill, run, script));
+}

@@ -30,6 +30,9 @@ export interface IRunOptions {
   readonly autoCompactWindow?: number;
   /** A context-only turn cannot refill its history by reading files or invoking skills. */
   readonly contextOnly?: boolean;
+  /** Multi-turn Codex trials require a persisted session. */
+  readonly persistent?: boolean;
+  readonly modelAutoCompactTokenLimit?: number;
   readonly compaction?: ICompactionExpectation;
   readonly requireDynamicActivation?: boolean;
   readonly mcpServer?: string;
@@ -117,7 +120,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     argv = [
       'exec',
       '--json',
-      '--ephemeral',
+      ...(options.persistent ? [] : ['--ephemeral']),
       '-c',
       'default_permissions="eval-trial"',
       '--skip-git-repo-check',
@@ -141,7 +144,16 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
         'mcp_servers.failure.tools.always_error.approval_mode="approve"',
       );
     }
-    argv.push(options.prompt);
+    if (options.modelAutoCompactTokenLimit !== undefined) {
+      argv.push(
+        '-c',
+        `model_auto_compact_token_limit=${String(options.modelAutoCompactTokenLimit)}`,
+      );
+    }
+    if (options.resume) {
+      argv.push('resume', options.resume);
+    }
+    argv.push(options.contextOnly ? '-' : options.prompt);
   }
   return {
     invocationId,
@@ -150,7 +162,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     env,
     cwd: consumer.project,
     timeoutMs: options.limits[host].timeoutMs,
-    ...(host === 'claude' && options.contextOnly ? { stdin: options.prompt } : {}),
+    ...(options.contextOnly ? { stdin: options.prompt } : {}),
   };
 }
 

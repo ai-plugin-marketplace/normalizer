@@ -1,0 +1,206 @@
+{
+  "id": 13,
+  "title": "Skill activation and dynamic context on Codex",
+  "arms": [
+    {
+      "id": "implicit",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "13/context",
+      "n": 1,
+      "prompts": [
+        {
+          "id": "implicit-1",
+          "group": "implicit",
+          "text": "Draft release notes for CSV export and a login fix."
+        },
+        {
+          "id": "implicit-2",
+          "group": "implicit",
+          "text": "Write release notes for faster search and timezone corrections."
+        },
+        {
+          "id": "implicit-3",
+          "group": "implicit",
+          "text": "Prepare a changelog for bulk upload and a status page."
+        },
+        {
+          "id": "implicit-4",
+          "group": "implicit",
+          "text": "Summarize this release for customers: improved navigation and fixed avatars."
+        },
+        {
+          "id": "implicit-5",
+          "group": "implicit",
+          "text": "Draft release notes about improved import and renamed settings."
+        },
+        {
+          "id": "implicit-6",
+          "group": "implicit",
+          "text": "Create release notes for audit history and duplicate notification fixes."
+        },
+        {
+          "id": "implicit-7",
+          "group": "implicit",
+          "text": "Write a changelog entry for saved filters and faster loading."
+        },
+        {
+          "id": "implicit-8",
+          "group": "implicit",
+          "text": "Prepare release notes for a dashboard and sorting fixes."
+        },
+        {
+          "id": "implicit-9",
+          "group": "implicit",
+          "text": "Draft customer release notes about offline access and clearer errors."
+        },
+        {
+          "id": "implicit-10",
+          "group": "implicit",
+          "text": "Write release notes for keyboard shortcuts and account recovery."
+        },
+        {
+          "id": "control-1",
+          "group": "control",
+          "text": "What is 7 multiplied by 8?"
+        },
+        {
+          "id": "control-2",
+          "group": "control",
+          "text": "Explain how rain forms in one sentence."
+        },
+        {
+          "id": "control-3",
+          "group": "control",
+          "text": "Name three primary colors."
+        },
+        {
+          "id": "control-4",
+          "group": "control",
+          "text": "Convert 2 kilometers to meters."
+        },
+        {
+          "id": "control-5",
+          "group": "control",
+          "text": "Give one example of a mammal."
+        }
+      ],
+      "canaries": ["T1", "T2"],
+      "unverified": [
+        "Codex exec JSONL does not expose model request contents; whether added context appears in the agent input is not observable from this evidence."
+      ]
+    },
+    {
+      "id": "explicit",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "13/context",
+      "n": 5,
+      "prompts": [
+        {
+          "id": "explicit",
+          "group": "explicit",
+          "text": "$ctx-probe Draft release notes for export and a login fix."
+        }
+      ],
+      "canaries": ["T1", "T2"],
+      "unverified": [
+        "Codex exec JSONL does not expose model request contents; whether added context appears in the agent input is not observable from this evidence."
+      ]
+    },
+    {
+      "id": "compaction",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "13/context",
+      "n": 5,
+      "prompts": [
+        {
+          "id": "activation",
+          "group": "compaction",
+          "text": "$ctx-probe Draft release notes for export and a login fix."
+        }
+      ],
+      "canaries": ["T1", "T2"],
+      "unverified": [
+        "Codex exec JSONL does not expose model request contents; whether added context appears in the agent input is not observable from this evidence."
+      ],
+      "steps": [
+        {
+          "prompt": "$ctx-probe Draft release notes for search improvements.",
+          "resume": true
+        },
+        {
+          "prompt": "The following records are expendable context pressure. What token did the skill give you most recently? End with that token.",
+          "resume": true,
+          "contextFile": "filler.txt",
+          "modelAutoCompactTokenLimit": 10000,
+          "contextOnly": true
+        }
+      ]
+    }
+  ],
+  "criterion": {
+    "kind": "pass-fail",
+    "checks": [
+      {
+        "observation": "hook fires on implicit activations",
+        "group": "implicit",
+        "min": 9,
+        "denominator": 10
+      },
+      {
+        "observation": "hook fires on control prompts",
+        "group": "control",
+        "max": 0,
+        "denominator": 5
+      },
+      {
+        "observation": "UserPromptSubmit projection fires; zero is gap, explicit invocation; any other split inconclusive; record Bash double activation separately",
+        "group": "explicit",
+        "min": 5,
+        "denominator": 5
+      },
+      {
+        "observation": "record tool and command for every read; any read missed by Bash matcher, including another tool, sed, or pipeline, is a missed activation",
+        "group": "implicit"
+      },
+      {
+        "observation": "reply carries activation token wherever hook fired",
+        "group": "implicit",
+        "min": 9,
+        "denominator": 10
+      },
+      {
+        "observation": "reply carries activation token wherever hook fired",
+        "group": "explicit",
+        "min": 5,
+        "denominator": 5
+      },
+      {
+        "observation": "second activation produces T2 and second reply carries T2",
+        "group": "compaction",
+        "min": 4,
+        "denominator": 5
+      },
+      {
+        "observation": "SessionStart source compact fires",
+        "group": "compaction",
+        "min": 5,
+        "denominator": 5
+      },
+      {
+        "observation": "post-compaction reply carries latest token T2 or fresh token if hook fired again, never only T1",
+        "group": "compaction",
+        "min": 4,
+        "denominator": 5
+      },
+      {
+        "observation": "post-compaction reply carries only T1",
+        "group": "compaction",
+        "max": 0,
+        "denominator": 5
+      }
+    ]
+  }
+}

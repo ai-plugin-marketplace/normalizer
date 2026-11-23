@@ -31,13 +31,13 @@ export async function trial(
   }
   if (
     !id ||
-    !/^(1|2|4|5|11)$/.test(id) ||
+    !/^(1|2|4|5|11|13)$/.test(id) ||
     (host !== 'claude' && host !== 'codex') ||
     !armId ||
     !model
   ) {
     throw new Error(
-      'Usage: trial <1|2|4|5|11> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
+      'Usage: trial <1|2|4|5|11|13> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
     );
   }
   // The dynamic-context fixture requires POSIX sh and an enforced native shell sandbox.
@@ -108,6 +108,10 @@ export async function trial(
           limits,
           dry,
           turn,
+          persistent: manifest.id === 13 && arm.id === 'compaction',
+          ...('modelAutoCompactTokenLimit' in step && step.modelAutoCompactTokenLimit !== undefined
+            ? { modelAutoCompactTokenLimit: step.modelAutoCompactTokenLimit }
+            : {}),
           requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
           requireDynamicActivation: manifest.id === 2 && turn === 0,
           ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),

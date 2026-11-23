@@ -137,6 +137,34 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
     await installRuntime(consumer);
     const recorder = join(consumer.runtime, 'recorder.js');
     const config = hookConfig(host, recorder, join(consumer.runDir, 'hooks.jsonl'));
+    if (host === 'codex' && existsSync(join(fixture, 'skills/ctx-probe/scripts/nonce.sh'))) {
+      const script = join(consumer.project, '.agents/skills/ctx-probe/scripts/nonce.sh');
+      const skill = join(consumer.project, '.agents/skills/ctx-probe/SKILL.md');
+      const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+      for (const [event, matcher] of [
+        ['PostToolUse', '^Bash$'],
+        ['UserPromptSubmit', ''],
+        ['SessionStart', '^compact$'],
+      ] as const) {
+        config.hooks[event]?.push({
+          ...(matcher ? { matcher } : {}),
+          hooks: [
+            {
+              type: 'command',
+              command: [
+                process.execPath,
+                join(consumer.runtime, 'context-projection.js'),
+                event,
+                skill,
+                script,
+              ]
+                .map(quote)
+                .join(' '),
+            },
+          ],
+        });
+      }
+    }
     if (host === 'claude') {
       // Project permission grants are ignored until this exact canonical workspace is trusted.
       await writeFile(
