@@ -66,6 +66,7 @@ const armSchema = z.discriminatedUnion('status', [
               autoCompactPercent: z.number().int().min(1).max(100).optional(),
               autoCompactWindow: z.number().int().min(100000).max(1000000).optional(),
               contextOnly: z.boolean().optional(),
+              modelAutoCompactTokenLimit: z.number().int().positive().optional(),
             })
             .strict(),
         )
@@ -85,7 +86,14 @@ const armSchema = z.discriminatedUnion('status', [
 /** Supported evaluations keep their host comparisons together without enabling unavailable fixtures. */
 const manifestSchema = z
   .object({
-    id: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(5), z.literal(11)]),
+    id: z.union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(4),
+      z.literal(5),
+      z.literal(11),
+      z.literal(13),
+    ]),
     title: z.string().min(1),
     criterion,
     arms: z.array(armSchema).min(1),
@@ -99,7 +107,7 @@ const manifestSchema = z
     for (const arm of value.arms) {
       if (
         (value.id === 2 && arm.host !== 'claude') ||
-        ((value.id === 1 || value.id === 11) && arm.host !== 'codex')
+        ((value.id === 1 || value.id === 11 || value.id === 13) && arm.host !== 'codex')
       ) {
         context.addIssue({ code: 'custom', message: 'Evaluation/host mismatch' });
       }

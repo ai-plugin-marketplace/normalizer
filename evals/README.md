@@ -105,13 +105,14 @@ stdout, stderr and recorder payloads before persistence.
 
 ## Trial inventory
 
-| Evaluation | Host        | Arms                         | Trials                           |
-| ---------- | ----------- | ---------------------------- | -------------------------------- |
-| 1          | Codex       | control, treatment, explicit | 10 + 10 + 3                      |
-| 2          | Claude Code | manual, auto                 | 3 + 3, each with three CLI turns |
-| 4          | Claude Code | table, native                | 40 + 40                          |
-| 5B         | Claude Code | first, last                  | 10 + 10                          |
-| 11         | Codex       | failures                     | 5 tool types × 2                 |
+| Evaluation | Host        | Arms                           | Trials                           |
+| ---------- | ----------- | ------------------------------ | -------------------------------- |
+| 1          | Codex       | control, treatment, explicit   | 10 + 10 + 3                      |
+| 2          | Claude Code | manual, auto                   | 3 + 3, each with three CLI turns |
+| 4          | Claude Code | table, native                  | 40 + 40                          |
+| 5B         | Claude Code | first, last                    | 10 + 10                          |
+| 11         | Codex       | failures                       | 5 tool types × 2                 |
+| 13         | Codex       | implicit, explicit, compaction | 15 + 5 + 5 four-turn sessions    |
 
 Every arm names its host. Codex evaluation 4 (40 trials) and evaluation 5B (20 trials) are
 explicitly pending, with no fixture paths or executable trials. Selecting a pending arm refuses
@@ -199,3 +200,11 @@ inspect the generated launch policy, without claiming to prove host enforcement.
 authorized smoke trial must check the installed versions, plugin discovery, project hook trust,
 recorder invocation, compaction and actual transcript field shapes before interpreting subsequent
 trials.
+
+Evaluation 13 compares implicit skill reads (10 matching prompts and 5 controls), explicit
+invocations (5), and repeated activation followed by compaction (5 four-turn sessions). The
+projection deliberately recognizes only completed plain `cat` reads of the target skill; record
+other readers as missed coverage. Each activation returns a fresh random token carrying its ordinal; compare each reply with the complete token recorded for that activation, not its ordinal alone. Prompt-hook receipts, transcript reads, and reply tokens are
+separate observations. The trial requires exactly one completed compaction after pressure input and before the question sampling request, and none elsewhere. A prompt guard stops the question if the boundary is missing or repeated; later compaction invalidates the trial. Compact-source SessionStart is recorded as a separate observation and may occur in either turn. Codex exec JSONL does not expose model request contents, so the appearance
+of added context in the model input cannot be observed from that stream. The compaction threshold
+and filler require a live host check before the resulting sessions are interpreted.

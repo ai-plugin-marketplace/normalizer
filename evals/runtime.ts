@@ -14,7 +14,16 @@ import type { IConsumer } from './types.js';
  */
 export async function installRuntime(consumer: IConsumer): Promise<void> {
   await mkdir(consumer.runtime, { mode: 0o700 });
-  for (const name of ['recorder', 'entrypoint', 'mcp-error', 'assertions', 'paths']) {
+  for (const name of [
+    'recorder',
+    'entrypoint',
+    'mcp-error',
+    'assertions',
+    'paths',
+    'context-projection',
+    'compaction',
+    'compaction-guard',
+  ]) {
     const source = await readFile(join(assetRoot, `${name}.ts`), 'utf8');
     const compiled = transpileModule(source, {
       compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },

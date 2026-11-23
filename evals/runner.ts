@@ -2,9 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { canaryPresent, parseJsonl, skillLoaded } from './assertions.js';
+import { canaryPresent, isRow, parseJsonl, skillLoaded } from './assertions.js';
 import type { Row } from './assertions.js';
-import { compactionFailure } from './compaction.js';
+import { codexLifecycleFailure, compactionFailure } from './compaction.js';
 import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
 import { claudeTempPaths } from './claude-temp.js';
@@ -30,7 +30,12 @@ export interface IRunOptions {
   readonly autoCompactWindow?: number;
   /** A context-only turn cannot refill its history by reading files or invoking skills. */
   readonly contextOnly?: boolean;
+  /** Multi-turn Codex trials require a persisted session. */
+  readonly persistent?: boolean;
+  readonly modelAutoCompactTokenLimit?: number;
   readonly compaction?: ICompactionExpectation;
+  /** Expected compact-source session starts for this Codex invocation. */
+  readonly codexCompactionPhase?: 'activation' | 'pressure' | 'question';
   readonly requireDynamicActivation?: boolean;
   readonly mcpServer?: string;
   /** Only the MCP failure scenario requires proof that the fixture received a tool call. */
@@ -71,6 +76,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
     EVAL_INVOCATION_ID: invocationId,
+    ...(options.codexCompactionPhase === 'question' ? { EVAL_COMPACTION_GUARD: '1' } : {}),
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
     [credentials[host]]: source[credentials[host]],
   };
@@ -117,7 +123,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     argv = [
       'exec',
       '--json',
-      '--ephemeral',
+      ...(options.persistent ? [] : ['--ephemeral']),
       '-c',
       'default_permissions="eval-trial"',
       '--skip-git-repo-check',
@@ -141,7 +147,16 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
         'mcp_servers.failure.tools.always_error.approval_mode="approve"',
       );
     }
-    argv.push(options.prompt);
+    if (options.modelAutoCompactTokenLimit !== undefined) {
+      argv.push(
+        '-c',
+        `model_auto_compact_token_limit=${String(options.modelAutoCompactTokenLimit)}`,
+      );
+    }
+    if (options.resume) {
+      argv.push('resume', options.resume);
+    }
+    argv.push(options.contextOnly ? '-' : options.prompt);
   }
   return {
     invocationId,
@@ -150,7 +165,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     env,
     cwd: consumer.project,
     timeoutMs: options.limits[host].timeoutMs,
-    ...(host === 'claude' && options.contextOnly ? { stdin: options.prompt } : {}),
+    ...(options.contextOnly ? { stdin: options.prompt } : {}),
   };
 }
 
@@ -267,6 +282,30 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       recorderFailure = evidence.failureReason;
       if (options.compaction) {
         compactionReason = compactionFailure(evidence.hooks, rows, options.compaction);
+      }
+      if (options.codexCompactionPhase === 'activation') {
+        compactionReason = compactionFailure(evidence.hooks, rows, { trigger: 'auto', count: 0 });
+      } else if (options.codexCompactionPhase === 'question') {
+        const pressureResult: unknown = JSON.parse(
+          await readFile(join(options.consumer.runDir, 'turn-2/result.json'), 'utf8'),
+        );
+        const receipt: unknown = JSON.parse(
+          await readFile(join(options.consumer.runDir, 'compaction-guard.json'), 'utf8'),
+        );
+        if (
+          !isRow(pressureResult) ||
+          typeof pressureResult['invocationId'] !== 'string' ||
+          !isRow(receipt) ||
+          receipt['invocationId'] !== plan.invocationId ||
+          receipt['reason'] !== null
+        ) {
+          compactionReason = 'Compaction guard did not accept this question';
+        } else {
+          const pressure = parseJsonl(priorHooks).filter(
+            (row) => row['invocationId'] === pressureResult['invocationId'],
+          );
+          compactionReason = codexLifecycleFailure(pressure, evidence.hooks);
+        }
       }
       metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {
