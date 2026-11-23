@@ -41,10 +41,10 @@ describe('scaffoldKiroFiles', () => {
 
   it('sets schemaVersion to 0.1.0, name, description, and version', () => {
     const fm = parseFrontmatter(powerMdContent('Does a thing')) as Record<string, unknown>;
-    expect(fm.schemaVersion).toBe('0.1.0');
-    expect(fm.name).toBe('my-plugin');
-    expect(fm.description).toBe('Does a thing');
-    expect(fm.version).toBe('0.0.1');
+    expect(fm['schemaVersion']).toBe('0.1.0');
+    expect(fm['name']).toBe('my-plugin');
+    expect(fm['description']).toBe('Does a thing');
+    expect(fm['version']).toBe('0.0.1');
   });
 
   it('quotes descriptions containing YAML-significant characters safely', () => {
@@ -53,6 +53,6 @@ describe('scaffoldKiroFiles', () => {
       string,
       unknown
     >;
-    expect(fm.description).toBe('does: things, and more');
+    expect(fm['description']).toBe('does: things, and more');
   });
 });

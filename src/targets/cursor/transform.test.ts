@@ -29,19 +29,19 @@ import {
 
 describe('CLAUDE_TO_CURSOR_EVENTS', () => {
   it('maps PreToolUse → preToolUse', () => {
-    expect(CLAUDE_TO_CURSOR_EVENTS.PreToolUse).toBe('preToolUse');
+    expect(CLAUDE_TO_CURSOR_EVENTS['PreToolUse']).toBe('preToolUse');
   });
 
   it('maps PostToolUse → postToolUse', () => {
-    expect(CLAUDE_TO_CURSOR_EVENTS.PostToolUse).toBe('postToolUse');
+    expect(CLAUDE_TO_CURSOR_EVENTS['PostToolUse']).toBe('postToolUse');
   });
 
   it('maps Stop → stop', () => {
-    expect(CLAUDE_TO_CURSOR_EVENTS.Stop).toBe('stop');
+    expect(CLAUDE_TO_CURSOR_EVENTS['Stop']).toBe('stop');
   });
 
   it('maps UserPromptSubmit → beforeSubmitPrompt', () => {
-    expect(CLAUDE_TO_CURSOR_EVENTS.UserPromptSubmit).toBe('beforeSubmitPrompt');
+    expect(CLAUDE_TO_CURSOR_EVENTS['UserPromptSubmit']).toBe('beforeSubmitPrompt');
   });
 
   it('contains exactly the four canonical event mappings (no additions, no omissions)', () => {
@@ -60,14 +60,14 @@ describe('CLAUDE_TO_CURSOR_EVENTS', () => {
 
 describe('CLAUDE_TO_CURSOR_TOOLS', () => {
   it('maps Bash → Shell (the one true rename)', () => {
-    expect(CLAUDE_TO_CURSOR_TOOLS.Bash).toBe('Shell');
+    expect(CLAUDE_TO_CURSOR_TOOLS['Bash']).toBe('Shell');
   });
 
   it('maps Read/Write/Edit/Grep to themselves (identity)', () => {
-    expect(CLAUDE_TO_CURSOR_TOOLS.Read).toBe('Read');
-    expect(CLAUDE_TO_CURSOR_TOOLS.Write).toBe('Write');
-    expect(CLAUDE_TO_CURSOR_TOOLS.Edit).toBe('Edit');
-    expect(CLAUDE_TO_CURSOR_TOOLS.Grep).toBe('Grep');
+    expect(CLAUDE_TO_CURSOR_TOOLS['Read']).toBe('Read');
+    expect(CLAUDE_TO_CURSOR_TOOLS['Write']).toBe('Write');
+    expect(CLAUDE_TO_CURSOR_TOOLS['Edit']).toBe('Edit');
+    expect(CLAUDE_TO_CURSOR_TOOLS['Grep']).toBe('Grep');
   });
 
   it('contains exactly the five canonical tool mappings', () => {
@@ -200,7 +200,7 @@ describe('convertClaudeHooksYamlToCursorJson — tool-name translation', () => {
     const doc = convertToDoc(
       'hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./x.sh }\n',
     );
-    expect(doc.hooks.preToolUse?.[0]?.matcher).toBe('Shell');
+    expect(doc.hooks['preToolUse']?.[0]?.matcher).toBe('Shell');
   });
 
   it('keeps Read/Write/Edit/Grep matchers as identity', () => {
@@ -208,7 +208,7 @@ describe('convertClaudeHooksYamlToCursorJson — tool-name translation', () => {
       const doc = convertToDoc(
         `hooks:\n  PreToolUse:\n    - matcher: ${tool}\n      hooks:\n        - { command: ./x.sh }\n`,
       );
-      expect(doc.hooks.preToolUse?.[0]?.matcher).toBe(tool);
+      expect(doc.hooks['preToolUse']?.[0]?.matcher).toBe(tool);
     }
   });
 
@@ -217,7 +217,7 @@ describe('convertClaudeHooksYamlToCursorJson — tool-name translation', () => {
       const doc = convertToDoc(
         `hooks:\n  PreToolUse:\n    - matcher: "${matcher}"\n      hooks:\n        - { command: ./x.sh }\n`,
       );
-      expect(doc.hooks.preToolUse?.[0]?.matcher).toBe(matcher);
+      expect(doc.hooks['preToolUse']?.[0]?.matcher).toBe(matcher);
     }
   });
 });
@@ -230,7 +230,7 @@ describe('convertClaudeHooksYamlToCursorJson — shape adapter through the pipel
     const doc = convertToDoc(
       'hooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./a.sh }\n        - { command: ./b.sh }\n',
     );
-    expect(doc.hooks.postToolUse).toStrictEqual([
+    expect(doc.hooks['postToolUse']).toStrictEqual([
       { command: './a.sh', matcher: 'Shell' },
       { command: './b.sh', matcher: 'Shell' },
     ]);
@@ -240,7 +240,7 @@ describe('convertClaudeHooksYamlToCursorJson — shape adapter through the pipel
     const doc = convertToDoc(
       'hooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./a.sh }\n    - matcher: Read\n      hooks:\n        - { command: ./b.sh }\n',
     );
-    expect(doc.hooks.postToolUse).toStrictEqual([
+    expect(doc.hooks['postToolUse']).toStrictEqual([
       { command: './a.sh', matcher: 'Shell' },
       { command: './b.sh', matcher: 'Read' },
     ]);
@@ -250,7 +250,7 @@ describe('convertClaudeHooksYamlToCursorJson — shape adapter through the pipel
     const doc = convertToDoc(
       'hooks:\n  Stop:\n    - description: drop me\n      hooks:\n        - { command: ./p.sh }\n',
     );
-    expect(doc.hooks.stop).toStrictEqual([{ command: './p.sh' }]);
+    expect(doc.hooks['stop']).toStrictEqual([{ command: './p.sh' }]);
   });
 });
 
@@ -390,7 +390,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     // (shim path anchored to the plugin root — issue #56; handler embedded as a single
     // POSIX-single-quoted token), matcher Bash→Shell, failClosed:true, and NO `type` key
     // (Cursor defaults it to command).
-    expect(doc.hooks.preToolUse).toStrictEqual([
+    expect(doc.hooks['preToolUse']).toStrictEqual([
       {
         command:
           'node "${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs" preToolUse -- \'./gate.sh\'',
@@ -412,7 +412,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     const doc = convertToShimDoc(
       'hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./gate.sh }\n',
     );
-    const command = doc.hooks.preToolUse?.[0]?.command;
+    const command = doc.hooks['preToolUse']?.[0]?.command;
     expect(command?.startsWith('node "${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs" ')).toBe(
       true,
     );
@@ -427,7 +427,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     const doc = convertToShimDoc(
       'hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./gate.sh }\n',
     );
-    const command = doc.hooks.preToolUse?.[0]?.command;
+    const command = doc.hooks['preToolUse']?.[0]?.command;
     expect(command).toContain('"${CLAUDE_PLUGIN_ROOT:-.}/hooks/');
   });
 
@@ -435,7 +435,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     const doc = convertToShimDoc(
       'hooks:\n  UserPromptSubmit:\n    - hooks:\n        - { type: command, command: ./prompt.sh }\n',
     );
-    expect(doc.hooks.beforeSubmitPrompt).toStrictEqual([
+    expect(doc.hooks['beforeSubmitPrompt']).toStrictEqual([
       {
         command:
           'node "${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs" beforeSubmitPrompt -- \'./prompt.sh\'',
@@ -450,10 +450,10 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     );
     // The handler's own args survive verbatim inside a single POSIX-single-quoted token after the
     // `--` sentinel (§3.1), so the shell hands the whole command to the runner as one argument.
-    expect(doc.hooks.preToolUse?.[0]?.command).toBe(
+    expect(doc.hooks['preToolUse']?.[0]?.command).toBe(
       'node "${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs" preToolUse -- \'./gate.sh --strict foo\'',
     );
-    expect(doc.hooks.preToolUse?.[0]?.failClosed).toBe(true);
+    expect(doc.hooks['preToolUse']?.[0]?.failClosed).toBe(true);
   });
 
   it('POSIX-escapes a single quote in the handler command so it round-trips through one token', () => {
@@ -462,7 +462,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     const doc = convertToShimDoc(
       'hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: "./gate.sh --msg \'hi\'" }\n',
     );
-    expect(doc.hooks.preToolUse?.[0]?.command).toBe(
+    expect(doc.hooks['preToolUse']?.[0]?.command).toBe(
       "node \"${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs\" preToolUse -- './gate.sh --msg '\\''hi'\\'''",
     );
   });
@@ -471,7 +471,7 @@ describe('convertClaudeHooksYamlToCursorJson — shimmed gating entries (§3.1)'
     const doc = convertToShimDoc(
       'hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - { command: ./a.sh }\n        - { command: ./b.sh }\n',
     );
-    expect(doc.hooks.preToolUse).toStrictEqual([
+    expect(doc.hooks['preToolUse']).toStrictEqual([
       {
         command: 'node "${CLAUDE_PLUGIN_ROOT:-.}/hooks/cursor-shim.mjs" preToolUse -- \'./a.sh\'',
         matcher: 'Shell',
@@ -491,18 +491,18 @@ describe('convertClaudeHooksYamlToCursorJson — observer events stay byte-ident
     const doc = convertToShimDoc(
       'hooks:\n  PostToolUse:\n    - matcher: Write\n      hooks:\n        - { type: command, command: ./log.sh }\n',
     );
-    expect(doc.hooks.postToolUse).toStrictEqual([
+    expect(doc.hooks['postToolUse']).toStrictEqual([
       { command: './log.sh', type: 'command', matcher: 'Write' },
     ]);
-    expect(doc.hooks.postToolUse?.[0]).not.toHaveProperty('failClosed');
+    expect(doc.hooks['postToolUse']?.[0]).not.toHaveProperty('failClosed');
   });
 
   it('leaves Stop entries un-shimmed', () => {
     const doc = convertToShimDoc(
       'hooks:\n  Stop:\n    - hooks:\n        - { type: command, command: ./cleanup.sh }\n',
     );
-    expect(doc.hooks.stop).toStrictEqual([{ command: './cleanup.sh', type: 'command' }]);
-    expect(doc.hooks.stop?.[0]).not.toHaveProperty('failClosed');
+    expect(doc.hooks['stop']).toStrictEqual([{ command: './cleanup.sh', type: 'command' }]);
+    expect(doc.hooks['stop']?.[0]).not.toHaveProperty('failClosed');
   });
 });
 

@@ -22,7 +22,7 @@
   "scripts": {
     "build": "tsc --build && api-extractor run --local",
     "check": "concurrently --success all --names \"api-report,lint,test,knip,format,typecheck\" --prefix \"[{name}]\" \"pnpm run check:api-report\" \"pnpm run check:lint-ts\" \"pnpm run test\" \"pnpm run check:knip\" \"pnpm run check:format\" \"pnpm run check:typecheck\"",
-    "check:typecheck": "tsc --build && tsc --project evals/tsconfig.json --noEmit && tsc --project test/tsconfig.json",
+    "check:typecheck": "tsc --build && tsc --project tsconfig.test.json && tsc --project evals/tsconfig.json --noEmit && tsc --project test/tsconfig.json",
     "check:lint-ts": "eslint src evals test",
     "check:api-report": "tsc --build && api-extractor run",
     "check:knip": "knip",

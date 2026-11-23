@@ -40,10 +40,10 @@ describe('scaffoldGeminiFiles', () => {
       'gemini-extension.json',
     );
     const manifest = JSON.parse(content) as Record<string, unknown>;
-    expect(manifest.schemaVersion).toBe('0.1.0');
-    expect(manifest.name).toBe('my-plugin');
-    expect(manifest.description).toBe('Does a thing');
-    expect(manifest.contextFileName).toBe('GEMINI.md');
+    expect(manifest['schemaVersion']).toBe('0.1.0');
+    expect(manifest['name']).toBe('my-plugin');
+    expect(manifest['description']).toBe('Does a thing');
+    expect(manifest['contextFileName']).toBe('GEMINI.md');
   });
 
   it('embeds the plugin name and description in GEMINI.md', () => {

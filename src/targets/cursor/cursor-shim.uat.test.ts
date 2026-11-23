@@ -170,7 +170,7 @@ describe.skipIf(!CURSOR_AGENT_AVAILABLE)('cursor-shim UAT — real Cursor enforc
     // module); with the `:-.` fallback it resolves relative to cwd = workspace and passes.
     workspace = createTempDir('aipm-cursor-uat-');
     const { result, marker, hookFiredMarker } = runDenyGateScenario(workspace, workspace, (env) => {
-      delete env.CLAUDE_PLUGIN_ROOT;
+      delete env['CLAUDE_PLUGIN_ROOT'];
     });
 
     // Guard against a spurious pass: if cursor-agent never ran (spawn error) or was killed before
@@ -211,7 +211,7 @@ describe.skipIf(!CURSOR_AGENT_AVAILABLE)('cursor-shim UAT — real Cursor enforc
     const plugin = createTempDir('aipm-cursor-uat-plugin-');
     pluginRoot = plugin;
     const { result, marker, hookFiredMarker } = runDenyGateScenario(workspace, plugin, (env) => {
-      env.CLAUDE_PLUGIN_ROOT = plugin;
+      env['CLAUDE_PLUGIN_ROOT'] = plugin;
     });
 
     expect(result.error).toBeUndefined();
