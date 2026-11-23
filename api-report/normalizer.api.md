@@ -71,6 +71,29 @@ export const CURSOR_SHIM_RUNNER_SOURCE: string;
 // @public
 export function cursorDocHasGatingHook(doc: unknown): boolean;
 
+// @beta
+export type FeatureOutcome = {
+    readonly feature: string;
+    readonly subject: string;
+    readonly host: string;
+    readonly implementation: Extract<Implementation, 'unavailable'>;
+    readonly fidelity: readonly ['omitted'];
+    readonly findings: readonly Finding[];
+} | {
+    readonly feature: string;
+    readonly subject: string;
+    readonly host: string;
+    readonly implementation: Exclude<Implementation, 'unavailable'>;
+    readonly fidelity: readonly Exclude<FidelityOutcome, 'omitted'>[];
+    readonly findings: readonly Finding[];
+};
+
+// @public
+export const FIDELITY_OUTCOMES: readonly ["stricter", "weaker", "late", "widened", "omitted"];
+
+// @public
+export type FidelityOutcome = (typeof FIDELITY_OUTCOMES)[number];
+
 // @public
 export interface Finding {
     code: FindingCode;
@@ -81,7 +104,10 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid';
+
+// @public
+export type Implementation = 'native' | 'projection' | 'unavailable';
 
 // @public
 export const INITIAL_PLUGIN_VERSION = "0.0.1";
@@ -124,6 +150,20 @@ export function scaffoldOpenPluginsFiles(pluginName: string, opts?: TargetScaffo
 
 // @public
 export function scaffoldVercelFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];
+
+// @public
+export type SkillAudience = 'user' | 'agent' | 'both';
+
+// @public
+export type SkillAudienceDeclaration = {
+    readonly audience: 'user' | 'both';
+} | {
+    readonly audience: 'agent';
+    readonly fallback: SkillAudienceFallback;
+};
+
+// @public
+export type SkillAudienceFallback = 'omit' | 'widen';
 
 // @public
 export interface TargetScaffoldOptions {
