@@ -376,6 +376,23 @@ const limitSchema = z
   })
   .strict();
 
+/**
+ * What the host keeps of skill content across compaction (spec sections 5.4 and 7, retention
+ * after compaction): which content, in which situation, and whether it was kept, dropped or
+ * truncated. A numeric cap on what is kept is a {@link limitSchema} entry instead.
+ */
+const retentionSchema = z
+  .object({
+    /** Stable kebab-case name of the retained content, such as `hook-context`. */
+    subject: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    outcome: z.enum(['kept', 'dropped', 'truncated']),
+    /** The content and the compaction it was tested across, such as one automatic compaction. */
+    appliesTo: textSchema,
+    scope: z.enum(SKILL_SCOPES).optional(),
+    evidence: evidenceListSchema,
+  })
+  .strict();
+
 /** Everything the grid records about one host's skills. */
 const skillEntrySchema = z
   .object({
@@ -401,6 +418,7 @@ const skillEntrySchema = z
     invocationForms: z.array(invocationFormSchema),
     frontmatter: frontmatterSchema,
     activation: z.array(activationSchema),
+    retention: z.array(retentionSchema),
     limits: z.array(limitSchema),
   })
   .strict();

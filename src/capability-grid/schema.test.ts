@@ -86,6 +86,7 @@ function hostFile(overrides: Record<string, unknown> = {}): Record<string, unkno
       invocationForms: [],
       frontmatter: { keys: {} },
       activation: [],
+      retention: [],
       limits: [],
     },
     hooks: { moments: {} },
@@ -252,7 +253,7 @@ describe('support', () => {
   });
 });
 
-// R16-09: scope overrides apply to every skill statement, not only audience.
+// Scope overrides apply to every skill statement, not only audience.
 describe('scope overrides', () => {
   it('accepts a project and a plugin override, each with its own evidence', () => {
     const scopes = { project: support({ fidelity: ['weaker'] }), plugin: support() };
@@ -426,7 +427,7 @@ describe('moments', () => {
     expectIssueAt(momentEntrySchema, value, 'powers.observe.granted');
   });
 
-  // R16-08 and spec section 6.4: the build checks need both safety facts wherever a hook runs.
+  // Spec section 6.4: the build checks need both safety facts wherever a hook runs.
   it('rejects a granted block that does not state blocksOnHandlerFailure', () => {
     const powers = { ...OBSERVE_ONLY, block: { granted: true } };
     expectIssueAt(momentEntrySchema, { ...native, powers }, 'powers.block.blocksOnHandlerFailure');
@@ -505,7 +506,7 @@ describe('moments', () => {
   });
 });
 
-// R16-07: tool scopes hold structured entries a matcher can be compared with.
+// Tool scopes hold structured entries a matcher can be compared with.
 describe('tool scopes', () => {
   const afterTool = (toolScope: unknown): Record<string, unknown> =>
     hostFile({
@@ -637,6 +638,26 @@ describe('skill entries', () => {
     const invocationForms = [{ form: '@name', scope: 'plugin', evidence: [DOC] }];
     const file = skillsWith({ invocationForms });
     expectIssueAt(hostFileSchema, file, 'skills.invocationForms.0.form');
+  });
+
+  it('accepts a retention result for one scope', () => {
+    const retention = [
+      {
+        subject: 'hook-context',
+        outcome: 'kept',
+        appliesTo: 'x',
+        scope: 'project',
+        evidence: [DOC],
+      },
+    ];
+    expect(hostFileSchema.safeParse(skillsWith({ retention })).success).toBe(true);
+  });
+
+  it('rejects a retention outcome outside kept, dropped and truncated', () => {
+    const retention = [
+      { subject: 'hook-context', outcome: 'lost', appliesTo: 'x', evidence: [DOC] },
+    ];
+    expectIssueAt(hostFileSchema, skillsWith({ retention }), 'skills.retention.0.outcome');
   });
 
   it('rejects a limit without a positive whole amount', () => {

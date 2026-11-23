@@ -110,7 +110,7 @@ describe('data files', () => {
 });
 
 describe('loadCapabilityGrid', () => {
-  // R16-20: one reader cannot change what another reads.
+  // One reader cannot change what another reads.
   it('returns the same frozen grid each time', () => {
     const grid = loadCapabilityGrid();
     expect(loadCapabilityGrid()).toBe(grid);
@@ -125,7 +125,7 @@ describe('loadCapabilityGrid', () => {
 describe('seeded facts', () => {
   const grid = loadCapabilityGrid();
 
-  // R16-14: results hold per host version and model.
+  // Results hold per host version and model.
   it('names the model on every evaluation: gpt-6.1-sol on Codex, claude-sonnet-5-5 on Claude Code', () => {
     const codex = evaluationsIn(grid.hosts.codex);
     const claudeCode = evaluationsIn(grid.hosts['claude-code']);
@@ -159,7 +159,7 @@ describe('seeded facts', () => {
     );
   });
 
-  // R16-06: a structured selection sends an empty prompt, so no hook sees it.
+  // A structured selection sends an empty prompt, so no hook sees it.
   it('Codex records a structured explicit selection as leaving no signal, from source', () => {
     const none = grid.hosts.codex.skills.activation.find(
       (a) => a.trigger === 'explicit' && a.signal === 'none',
@@ -169,20 +169,28 @@ describe('seeded facts', () => {
     expect(none?.detail).toContain('empty prompt');
   });
 
-  // R16-17: the evaluation 13 compaction arm tested SessionStart, which sits on session-start.
+  // The evaluation 13 compaction arm tested SessionStart, which sits on session-start.
   it('Codex after-compaction activation cites source only', () => {
     const after = grid.hosts.codex.skills.activation.find((a) => a.trigger === 'after-compaction');
     expect(after?.signal).toBe('none');
     expect(after?.evidence.every((e) => e.kind === 'source')).toBe(true);
   });
 
-  // R16-05: Codex qualifies a plugin skill by its namespace.
+  // Codex qualifies a plugin skill by its namespace.
   it('Codex names plugin skills $plugin:name, from source', () => {
     const forms = grid.hosts.codex.skills.invocationForms;
     const plugin = forms.filter((f) => f.scope === 'plugin');
     expect(plugin.map((f) => f.form)).toEqual(['$plugin:name']);
     expect(plugin[0]?.evidence.every((e) => e.kind === 'source')).toBe(true);
     expect(forms.find((f) => f.scope === 'project')?.form).toBe('$name');
+  });
+
+  it('Codex keeps hook-supplied context across one automatic compaction (evaluation 13 control)', () => {
+    const retention = grid.hosts.codex.skills.retention.find((r) => r.subject === 'hook-context');
+    expect(retention).toMatchObject({ outcome: 'kept', scope: 'project' });
+    expect(retention?.evidence).toEqual([
+      expect.objectContaining({ arm: 'compaction-nohook', n: 4, result: 'conclusive' }),
+    ]);
   });
 
   it('Codex caps a plugin skill body at 8,000 bytes on explicit load, from source only', () => {
@@ -197,7 +205,7 @@ describe('seeded facts', () => {
     expect(limits).toContainEqual(expect.objectContaining({ amount: 25000, unit: 'tokens' }));
   });
 
-  // R16-03: evaluation 2's automatic-compaction arm kept the output in 3 of 3 trials.
+  // Evaluation 2's automatic-compaction arm kept the output in 3 of 3 trials.
   it('Claude Code dynamic context survives automatic compaction 3/3 (evaluation 2)', () => {
     const native = grid.hosts['claude-code'].skills.dynamicContext.native;
     expect(native?.evidence).toContainEqual(
@@ -218,7 +226,7 @@ describe('seeded facts', () => {
     }
   });
 
-  // R16-01 and spec section 4: unavailable is always [omitted].
+  // Spec section 4: unavailable is always [omitted].
   it('reports every unavailable skill feature with [omitted]', () => {
     for (const host of HOST_IDS) {
       const { audience, conditionalRead } = grid.hosts[host].skills;
@@ -235,14 +243,14 @@ describe('seeded facts', () => {
     }
   });
 
-  // R16-16: the Cowork page describes typing a task, and `/plugin-name:command` for commands.
+  // The Cowork page describes typing a task, and `/plugin-name:command` for commands.
   it('describes the Cowork both-audience mechanism in Cowork terms', () => {
     const both = grid.hosts['claude-ai-cowork'].skills.audience.both;
     expect(both.mechanism).toContain('/plugin-name:command');
     expect(both.mechanism).not.toBe(grid.hosts['claude-ai-chat'].skills.audience.both.mechanism);
   });
 
-  // R16-19: documentation evidence is the host's own page.
+  // Documentation evidence is the host's own page.
   it('cites the host page, not the open standard, for conditional read', () => {
     for (const host of ['codex', 'claude-ai-chat', 'claude-ai-cowork'] as const) {
       const refs = grid.hosts[host].skills.conditionalRead.evidence.map((e) => e.ref);
@@ -262,12 +270,12 @@ describe('skillSupport', () => {
     });
   });
 
-  // R16-04: the native arm of evaluation 4 did not test that users cannot invoke the skill.
+  // The native arm of evaluation 4 did not test that users cannot invoke the skill.
   it('leaves Claude Code agent-only unverified', () => {
     expect(skillSupport(grid, 'claude-code', 'agentOnly').verified).toBe(false);
   });
 
-  // R16-11: the general statement is more optimistic than the project override.
+  // The general statement is more optimistic than the project override.
   it('refuses to answer for a feature that differs by scope without a scope', () => {
     expect(() => skillSupport(grid, 'codex', 'userOnly')).toThrow(/differs by scope/);
   });
@@ -279,11 +287,14 @@ describe('skillSupport', () => {
     expect(answer.enabledByDefault).toBe(true);
   });
 
-  it('selects the plugin override for a Codex user-only skill', () => {
+  // Evaluation 1 plugin arms: control 10/10, treatment 0/10 loaded and attempted, explicit 3/3.
+  it('selects the plugin override for a Codex user-only skill: full fidelity, verified', () => {
     const answer = skillSupport(grid, 'codex', 'userOnly', 'plugin');
     expect(answer.support.mechanism).toContain('outside the project');
-    expect(answer.support.evidence[0]?.note).toBe(
-      'Not yet evaluated with a plugin-installed skill.',
+    expect(answer.support.fidelity).toEqual([]);
+    expect(answer).toMatchObject({ verified: true, enabledByDefault: true });
+    expect(answer.support.evidence).toContainEqual(
+      expect.objectContaining({ arm: 'plugin-treatment', n: 10, result: 'pass' }),
     );
   });
 
@@ -357,7 +368,7 @@ describe('skillSupport', () => {
   });
 });
 
-// R16-02: hook-based and body-rewrite dynamic context are separate statements on Codex.
+// Hook-based and body-rewrite dynamic context are separate statements on Codex.
 describe('dynamicContextSupport', () => {
   const grid = loadCapabilityGrid();
 
@@ -398,7 +409,7 @@ describe('dynamicContextSupport', () => {
   });
 });
 
-// R16-10: every key gets an answer where the host's rule for unlisted keys is known.
+// Every key gets an answer where the host's rule for unlisted keys is known.
 describe('frontmatterHandling', () => {
   const grid = loadCapabilityGrid();
 
@@ -468,7 +479,7 @@ describe('momentSupport and powerSupport', () => {
     expect(momentSupport(grid, 'codex', 'before-tool')?.enabledByDefault).toBe(true);
   });
 
-  // R16-20 and spec section 7: a synthesized moment is under the evaluation gate.
+  // Spec section 7: a synthesized moment is under the evaluation gate.
   it('enables a synthesized moment only once verified', () => {
     const synthesized = (evidence: Evidence[]): MomentEntry => ({
       implementation: 'projection',
@@ -501,7 +512,7 @@ describe('momentSupport and powerSupport', () => {
     expect(ask && askProceeds(ask)).toBe(true);
   });
 
-  // R16-08: the cited sentence is about managed hooks with cloud orchestration.
+  // The cited sentence is about managed hooks with cloud orchestration.
   it('records that a failing Codex before-tool hook does not block, citing the right section', () => {
     const block = powerSupport(grid, 'codex', 'before-tool', 'block');
     expect(block).toMatchObject({ granted: true, blocksOnHandlerFailure: false });
@@ -547,17 +558,26 @@ describe('momentSupport and powerSupport', () => {
     expect(power?.verified).toBe(false);
   });
 
-  it('uses the power evidence when it cites its own: Codex SessionStart context, evaluation 13', () => {
-    expect(powerSupport(grid, 'codex', 'session-start', 'add-context')).toMatchObject({
+  it('uses the power evidence when it cites its own: Codex PostToolUse context, evaluation 13', () => {
+    expect(powerSupport(grid, 'codex', 'after-tool', 'add-context')).toMatchObject({
       granted: true,
       verified: true,
     });
-    expect(momentSupport(grid, 'codex', 'session-start')?.verified).toBe(false);
+    expect(momentSupport(grid, 'codex', 'after-tool')?.verified).toBe(false);
+  });
+
+  // The evaluation 13 no-hook control attributes the compaction arm's pass to the compaction
+  // summary, so that arm does not verify context added at SessionStart.
+  it('does not verify Codex SessionStart context by the compaction arm', () => {
+    const power = powerSupport(grid, 'codex', 'session-start', 'add-context');
+    expect(power?.granted).toBe(true);
+    expect(power?.verified).toBe(false);
+    expect(evaluationsIn(power?.evidence)).toEqual([]);
   });
 });
 
 describe('safety-fact readings', () => {
-  // R16-08: unknown is read as the unsafe answer.
+  // Unknown is read as the unsafe answer.
   it('reads an unknown blocksOnHandlerFailure as does not block', () => {
     expect(
       blocksOnHandlerFailureByDefault({ granted: true, blocksOnHandlerFailure: 'unknown' }),
@@ -577,7 +597,7 @@ describe('safety-fact readings', () => {
   });
 });
 
-// R16-07: failed-call coverage is per tool entry, matched by exact name or pattern.
+// Failed-call coverage is per tool entry, matched by exact name or pattern.
 describe('failedCallCoverage', () => {
   const grid = loadCapabilityGrid();
 

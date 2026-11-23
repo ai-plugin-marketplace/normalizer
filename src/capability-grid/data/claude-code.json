@@ -255,6 +255,7 @@
         ]
       }
     ],
+    "retention": [],
     "limits": [
       {
         "subject": "retained-body-per-skill",

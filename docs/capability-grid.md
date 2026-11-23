@@ -49,15 +49,16 @@ implementation (spec section 4). This holds for skill features and for moments a
 
 Per host, `skills` holds:
 
-| Field             | Meaning                                                                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1).                                                                                                         |
-| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                |
-| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4), with one statement per mechanism: `native`, `hook` and `bodyRewrite`.             |
-| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name`, `$name` or `$plugin:name`, per scope (section 5.2).                                               |
-| `frontmatter`     | `keys`: per non-floor `SKILL.md` key, `emit`, `relocate` (with a `target`) or `remove` (section 5.3). `unlisted`: the host's rule for every other key.         |
-| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.            |
-| `limits`          | Caps on skill content, such as a body size on explicit load or what is retained after compaction, with an amount and a unit (`bytes`, `characters`, `tokens`). |
+| Field             | Meaning                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audience`        | `userOnly`, `agentOnly` and `both` (spec section 5.1).                                                                                                          |
+| `conditionalRead` | Reaching agent-only content through a table of conditional reads in a skill body (section 5.1).                                                                 |
+| `dynamicContext`  | Running a command on each activation and supplying its output (section 5.4), with one statement per mechanism: `native`, `hook` and `bodyRewrite`.              |
+| `invocationForms` | How text names a skill on the host: `/name`, `/plugin:name`, `$name` or `$plugin:name`, per scope (section 5.2).                                                |
+| `frontmatter`     | `keys`: per non-floor `SKILL.md` key, `emit`, `relocate` (with a `target`) or `remove` (section 5.3). `unlisted`: the host's rule for every other key.          |
+| `activation`      | How an `implicit`, `explicit` or `after-compaction` activation shows up to hooks: `skill-tool`, `file-read`, `shell-read`, `prompt-form` or `none`.             |
+| `retention`       | What the host keeps of skill content across compaction: a `subject`, an `outcome` (`kept`, `dropped`, `truncated`), what it applies to, and optionally a scope. |
+| `limits`          | Caps on skill content, such as a body size on explicit load or what is retained after compaction, with an amount and a unit (`bytes`, `characters`, `tokens`).  |
 
 Each statement of `audience`, `conditionalRead` and `dynamicContext`, and each frontmatter key, may
 carry `scopes`: an override per installation scope (`project`, `plugin`) that replaces the whole
