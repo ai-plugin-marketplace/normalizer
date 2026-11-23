@@ -92,7 +92,7 @@ timestamp, invocation marker and redacted stdin to `run/hooks.jsonl`; it returns
 launcher gives every turn a fresh marker through `EVAL_INVOCATION_ID`. The registrations do not
 filter by matcher. Actual event support is a host-version-dependent observation.
 
-`caps.json` is the single policy file: 130 Claude invocations, 160 Codex invocations, 600 seconds
+`caps.json` is the single policy file: 130 Claude invocations, 200 Codex invocations, 600 seconds
 per invocation, and a $0.50 Claude budget. Codex spending also depends on the separately provisioned
 key's spending limit. `evals/state/counts.json` persists reservations across CLI invocations. Do not
 delete or change that state between trials. Each resumed turn counts as another invocation. A failed

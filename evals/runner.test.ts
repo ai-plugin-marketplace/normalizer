@@ -128,7 +128,7 @@ it('counts both hosts independently and refuses corrupt ledgers', async () => {
 it('loads the approved caps and runtime ceilings from a single config', async () => {
   expect(await readLimits()).toEqual({
     claude: { cap: 130, timeoutMs: 600000, budgetUsd: 0.5 },
-    codex: { cap: 160, timeoutMs: 600000 },
+    codex: { cap: 200, timeoutMs: 600000 },
   });
 });
 it('refuses a live invocation at the cap before probing or spawning the host', async () => {
@@ -148,7 +148,7 @@ it('refuses a live invocation at the cap before probing or spawning the host', a
 it('rejects a corrupt ledger rather than resetting its count', async () => {
   const options = await setup('codex');
   await writeFile(join(options.state, 'counts.json'), '{"codex":-1}');
-  await expect(reserveRun(options.state, 'codex', 160)).rejects.toThrow();
+  await expect(reserveRun(options.state, 'codex', 200)).rejects.toThrow();
   expect(await readFile(join(options.state, 'counts.json'), 'utf8')).toBe('{"codex":-1}');
 });
 it('allows at most one competing reservation when one slot remains', async () => {

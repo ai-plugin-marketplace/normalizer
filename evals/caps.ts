@@ -21,7 +21,7 @@ const limitsSchema = z
       .strict(),
     codex: z
       .object({
-        cap: z.number().int().positive().max(160),
+        cap: z.number().int().positive().max(200),
         timeoutMs: z.number().int().positive().max(600000),
       })
       .strict(),

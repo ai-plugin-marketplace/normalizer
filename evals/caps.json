@@ -1,4 +1,4 @@
 {
   "claude": { "cap": 130, "timeoutMs": 600000, "budgetUsd": 0.5 },
-  "codex": { "cap": 160, "timeoutMs": 600000 }
+  "codex": { "cap": 200, "timeoutMs": 600000 }
 }
