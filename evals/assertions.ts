@@ -221,6 +221,28 @@ export function fileRead(rows: readonly Row[], host: Host, file: string): boolea
         catPaths(call.input['command']).includes(file),
   );
 }
+/**
+ * Codex installs plugins at `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/`, and a
+ * plugin's skills live under its `skills/` directory. Only an absolute path of exactly that shape
+ * identifies an installed plugin skill; relative or deeper paths are other files.
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core-plugins/src/store.rs
+ */
+function installedPluginSkill(path: string, skill: string): boolean {
+  if (!path.startsWith('/')) return false;
+  const tail = path.split('/').slice(-8);
+  const [plugins, cache, marketplace, plugin, version, skills, name, file] = tail;
+  return (
+    tail.length === 8 &&
+    plugins === 'plugins' &&
+    cache === 'cache' &&
+    [marketplace, plugin, version].every(
+      (segment) => segment !== undefined && segment !== '' && segment !== '.' && segment !== '..',
+    ) &&
+    skills === 'skills' &&
+    name === skill &&
+    file === 'SKILL.md'
+  );
+}
 /** Completed native Skill loads or successful exact SKILL.md reads establish selection independently of canaries. @internal */
 export function skillLoaded(rows: readonly Row[], host: Host, skill: string): boolean {
   return toolCalls(rows, host).some((call) => {
@@ -240,10 +262,38 @@ export function skillLoaded(rows: readonly Row[], host: Host, skill: string): bo
       catPaths(call.input['command']).some(
         (path) =>
           path.endsWith(`/.agents/skills/${skill}/SKILL.md`) ||
-          path === `.agents/skills/${skill}/SKILL.md`,
+          path === `.agents/skills/${skill}/SKILL.md` ||
+          installedPluginSkill(path, skill),
       )
     );
   });
+}
+/**
+ * Any sign that a zero-tolerance treatment selected the skill, broader than a completed load:
+ * an output canary, a native Skill call, or any tool call whose input names the skill's
+ * `SKILL.md`, whether or not it succeeded. Denied reads, other readers (`sed`, `head`, `rg`) and
+ * environment-variable forms such as `"$CODEX_HOME/…/SKILL.md"` all count here, while
+ * `skillLoaded` keeps its strict meaning for the control's lower bound. @internal
+ */
+export function skillAttempted(
+  rows: readonly Row[],
+  host: Host,
+  skill: string,
+  canaries: readonly string[],
+): boolean {
+  if (canaries.some((canary) => canaryPresent(rows, canary))) {
+    return true;
+  }
+  const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The skill directory must be a whole path segment: `other-release-notes/` is a different skill.
+  const reference = new RegExp(`(?:^|[^\\w.-])${escaped}/SKILL\\.md(?![\\w.-])`);
+  return toolCalls(rows, host).some(
+    (call) =>
+      (call.name === 'Skill' &&
+        typeof call.input['skill'] === 'string' &&
+        call.input['skill'].split(':').at(-1) === skill) ||
+      Object.values(call.input).some((value) => typeof value === 'string' && reference.test(value)),
+  );
 }
 /** Recorder event identity is independent of transcript text. @internal */
 export function eventFired(rows: readonly Row[], event: string): boolean {

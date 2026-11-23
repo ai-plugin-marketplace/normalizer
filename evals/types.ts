@@ -17,6 +17,28 @@ export interface IConsumer {
   readonly claudeTemp?: string;
   /** Only this exact dynamic-context command may be preapproved for Claude. */
   readonly nonceScript?: string;
+  /**
+   * Directory the host discovers the fixture's skills from. It is inside `project` for Codex
+   * project skills and outside it for plugin installations, so dry runs can state which applies.
+   */
+  readonly skills: string;
+}
+
+/**
+ * Where a Codex trial exposes the fixture's skills. `project` places them in the workspace's
+ * `.agents/skills/`; `plugin` installs them as a Codex plugin in the trial's isolated host home,
+ * where workspace search cannot reach them. @internal
+ */
+type SkillInstallation = 'project' | 'plugin';
+
+/** Arm-level choices that change what the builder installs, never how evidence is judged. @internal */
+export interface IConsumerOptions {
+  readonly installation?: SkillInstallation;
+  /**
+   * Dynamic-context fixtures re-surface the latest activation token on compact-source
+   * `SessionStart` unless this is false. Activation projection is unaffected.
+   */
+  readonly restoreAfterCompaction?: boolean;
 }
 
 /** Hard runtime ceilings; Codex spending is bounded by its separately provisioned API key. @internal */

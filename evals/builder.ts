@@ -17,7 +17,7 @@ import { claudePolicy, codexProfile } from './permissions.js';
 import { installRuntime } from './runtime.js';
 import { hookConfig } from './hooks.js';
 import { claudeTempPaths } from './claude-temp.js';
-import type { Host, IConsumer } from './types.js';
+import type { Host, IConsumer, IConsumerOptions } from './types.js';
 
 /** Reject links and special files before copying, so fixtures cannot borrow machine state. */
 async function checkTree(path: string): Promise<void> {
@@ -74,12 +74,68 @@ async function isolatedTempDirectory(path = tmpdir()): Promise<string> {
 }
 
 /**
+ * Identity of the Codex plugin that carries a fixture's skills in plugin installations. Codex
+ * qualifies plugin skills as `<plugin>:<skill>`, so explicit prompts name `$eval-fixture:<skill>`.
+ * The marketplace name only scopes the installed cache entry; Codex loads an installed, enabled
+ * plugin from its cache without consulting a registered marketplace.
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core-plugins/src/loader.rs
+ */
+const codexFixturePlugin = { name: 'eval-fixture', marketplace: 'eval-local' } as const;
+
+/** Installed root of the fixture plugin inside an isolated Codex home. */
+function codexPluginRoot(hostHome: string): string {
+  return join(
+    hostHome,
+    'plugins/cache',
+    codexFixturePlugin.marketplace,
+    codexFixturePlugin.name,
+    'local',
+  );
+}
+
+/**
+ * Install fixture skills the way `codex plugin add` leaves a local plugin in Codex 0.171.0: the
+ * plugin source is copied to `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/`, where
+ * a manifest without `version` installs as `local`, and `[plugins."<plugin>@<marketplace>"]` is
+ * enabled in the user configuration. The fixture carries only `skills/`, so the legacy
+ * `.codex-plugin/plugin.json` manifest Codex requires is generated here, naming the plugin and
+ * leaving skill discovery at its default `skills/` directory. Returns the installed plugin root.
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core-plugins/src/store.rs
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core-plugin-common/src/installed.rs
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/config/src/plugin_edit.rs
+ */
+async function installCodexPlugin(fixture: string, hostHome: string): Promise<string> {
+  const root = codexPluginRoot(hostHome);
+  await mkdir(join(root, '.codex-plugin'), { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(root, '.codex-plugin/plugin.json'),
+    JSON.stringify({
+      name: codexFixturePlugin.name,
+      description: 'Evaluation fixture skills installed outside the trial workspace.',
+    }),
+  );
+  await cp(join(fixture, 'skills'), join(root, 'skills'), { recursive: true });
+  return root;
+}
+
+/** TOML table enabling the installed fixture plugin, as Codex's install step records it. */
+const codexPluginConfig = `\n[plugins.${JSON.stringify(`${codexFixturePlugin.name}@${codexFixturePlugin.marketplace}`)}]\nenabled = true\n`;
+
+/**
  * Safe ancestry plus separate workspace, plugin and home paths bound host discovery to the trial.
  * Codex gets a repository boundary so ancestor skill/rule discovery cannot reach the real home.
  * Runtime scripts are compiled by build:evals before executable use.
  * @internal
  */
-export async function buildConsumer(host: Host, fixture: string): Promise<IConsumer> {
+export async function buildConsumer(
+  host: Host,
+  fixture: string,
+  options: IConsumerOptions = {},
+): Promise<IConsumer> {
+  const installation = options.installation ?? 'project';
+  if (installation === 'plugin' && host !== 'codex') {
+    throw new Error('Plugin installation is defined only for Codex trials');
+  }
   await checkTree(fixture);
   const directory = await isolatedTempDirectory();
   // Validate both ancestries before allocating; the short root must not inherit another checkout or home.
@@ -104,6 +160,12 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
       hostHome: join(root, 'host-home'),
       runDir: join(root, 'run'),
       runtime: join(root, 'project/.eval-runtime'),
+      skills:
+        host === 'claude'
+          ? join(root, 'plugin/skills')
+          : installation === 'plugin'
+            ? join(codexPluginRoot(join(root, 'host-home')), 'skills')
+            : join(root, 'project/.agents/skills'),
       ...(claudeTemp ? { claudeTemp } : {}),
       ...(existsSync(join(fixture, 'skills/dynamic-token/scripts/nonce.sh'))
         ? { nonceScript: join(root, 'plugin/skills/dynamic-token/scripts/nonce.sh') }
@@ -148,14 +210,20 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
           },
         ],
       });
-      const script = join(consumer.project, '.agents/skills/ctx-probe/scripts/nonce.sh');
-      const skill = join(consumer.project, '.agents/skills/ctx-probe/SKILL.md');
+      const script = join(consumer.skills, 'ctx-probe/scripts/nonce.sh');
+      const skill = join(consumer.skills, 'ctx-probe/SKILL.md');
       const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-      for (const [event, matcher] of [
+      // Activation projection always runs. The compact-source SessionStart registration is the only
+      // path that re-injects a stored token after compaction; omitting it leaves only the host's
+      // compaction summary, or a fresh activation, to supply a token afterwards.
+      const projections: readonly (readonly [string, string])[] = [
         ['PostToolUse', '^Bash$'],
         ['UserPromptSubmit', ''],
-        ['SessionStart', '^compact$'],
-      ] as const) {
+        ...(options.restoreAfterCompaction === false
+          ? []
+          : ([['SessionStart', '^compact$']] as const)),
+      ];
+      for (const [event, matcher] of projections) {
         config.hooks[event]?.push({
           ...(matcher ? { matcher } : {}),
           hooks: [
@@ -193,15 +261,21 @@ export async function buildConsumer(host: Host, fixture: string): Promise<IConsu
         mode: 0o600,
       });
     } else {
-      await mkdir(join(consumer.project, '.agents'), { recursive: true });
-      await cp(join(fixture, 'skills'), join(consumer.project, '.agents/skills'), {
-        recursive: true,
-      });
+      // A plugin installation leaves no copy of the skills in the workspace; the shell may read
+      // only the installed plugin root beyond the workspace, so a selected skill stays loadable.
+      const pluginRoot =
+        installation === 'plugin'
+          ? await installCodexPlugin(fixture, consumer.hostHome)
+          : undefined;
+      if (!pluginRoot) {
+        await mkdir(join(consumer.project, '.agents'), { recursive: true });
+        await cp(join(fixture, 'skills'), consumer.skills, { recursive: true });
+      }
       await mkdir(join(consumer.project, '.codex'));
       // Hook discovery reads persisted trust before applying invocation-level overrides.
       await writeFile(
         join(consumer.hostHome, 'config.toml'),
-        `${codexProfile}\n[features]\nhooks = true\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n`,
+        `${codexProfile(pluginRoot ? [pluginRoot] : [])}\n[features]\nhooks = true\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n${pluginRoot ? codexPluginConfig : ''}`,
         { mode: 0o600 },
       );
       await writeFile(join(consumer.project, '.codex/hooks.json'), JSON.stringify(config));
