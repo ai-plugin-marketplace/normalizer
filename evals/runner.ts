@@ -71,8 +71,6 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
     EVAL_INVOCATION_ID: invocationId,
-    EVAL_NONCE_SCRIPT: join(consumer.runtime, 'nonce.js'),
-    EVAL_NODE_BINARY: process.execPath,
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
     [credentials[host]]: source[credentials[host]],
   };

@@ -1,4 +1,4 @@
-/** Materialize only the fixed hook, dynamic-context and MCP runtime dependencies inside a trial. */
+/** Materialize only the fixed hook and MCP runtime dependencies inside a trial. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ModuleKind, ScriptTarget, transpileModule } from 'typescript';
@@ -14,7 +14,7 @@ import type { IConsumer } from './types.js';
  */
 export async function installRuntime(consumer: IConsumer): Promise<void> {
   await mkdir(consumer.runtime, { mode: 0o700 });
-  for (const name of ['recorder', 'entrypoint', 'nonce', 'mcp-error', 'assertions', 'paths']) {
+  for (const name of ['recorder', 'entrypoint', 'mcp-error', 'assertions', 'paths']) {
     const source = await readFile(join(assetRoot, `${name}.ts`), 'utf8');
     const compiled = transpileModule(source, {
       compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
