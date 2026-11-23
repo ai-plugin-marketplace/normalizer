@@ -12,7 +12,8 @@
  */
 
 /**
- * Stable codes for the classes of host-level problem a validator can report.
+ * Stable codes for the classes of problem a finding can report, about a plugin's content on one host
+ * or about the authored source.
  *
  * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
  *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
@@ -22,9 +23,11 @@
  *   does not define this restriction.
  * - `open-plugins-conformance` — the plugin breaks an Open Plugins rule that the host-specific
  *   schemas do not themselves enforce (name grammar).
- * - `skill-audience-invalid` — a skill's `audience` or `audience-fallback` frontmatter is not a valid
- *   declaration. An unrecognised value is `hard`, since the intended audience is unknown; a fallback
- *   stated for an audience other than `agent` is `soft`, since it is ignored.
+ * - `skill-audience-invalid` — a skill's `audience` or `audience-fallback` frontmatter is not a
+ *   usable declaration. The one code covers both cases: an unrecognised value is `hard`, since the
+ *   intended audience is unknown; an `audience-fallback` stated for an audience other than `agent` is
+ *   `soft`, since it is ignored. Treating the second case as an ignored key is provisional: the
+ *   unified model leaves open whether it is an error, a warning or silently ignored.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -39,12 +42,17 @@ export type FindingCode =
   | 'skill-audience-invalid';
 
 /**
- * A single problem found while validating a plugin's content against one host.
+ * A single problem found in a plugin's content: either as one host sees it, or in what the author
+ * declared in the source, independent of any host.
  *
  * @public
  */
 export interface Finding {
-  /** `hard` findings make the content unusable on the host; `soft` findings degrade it. */
+  /**
+   * `hard` findings make the content unusable: on the host, or, for a finding about the authored
+   * source, wherever the affected declaration applies. `soft` findings degrade it, for example by
+   * ignoring a key.
+   */
   severity: 'hard' | 'soft';
   /** The class of problem. */
   code: FindingCode;

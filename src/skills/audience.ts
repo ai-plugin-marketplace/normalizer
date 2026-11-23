@@ -5,9 +5,11 @@
  * The declaration is read from two keys in the source `SKILL.md` frontmatter:
  *
  * - `audience: user | agent | both` (default `both`): who may invoke the skill.
- * - `audience-fallback: omit | widen` (default `omit`): meaningful only with `audience: agent`.
- *   `omit` leaves the skill out of a host that cannot hide it; `widen` keeps it there under the
- *   `agent-only-` prefix, which signals the intended audience without enforcing it.
+ * - `audience-fallback: omit | widen` (default `omit`): meaningful only with `audience: agent`, and
+ *   chooses what is built on a host that cannot hide the skill from users. `omit` never widens: the
+ *   skill is reached through the conditional-read projection where that is enabled for the host, and
+ *   is omitted otherwise. `widen` selects the `agent-only-` prefix fallback, which signals the
+ *   intended audience without enforcing it.
  *
  * These keys belong to the authored source, not to any host. This module only interprets them; it
  * reads no other frontmatter key and changes nothing. Projecting the declaration onto each host, and
@@ -38,13 +40,19 @@ export type SkillAudience = 'user' | 'agent' | 'both';
 /**
  * What to build for an agent-only skill on a host that cannot hide it from users.
  *
- * - `omit`: leave the skill out of that host's output and warn, naming the skill and host. The
- *   default, because an absent skill is the safe direction.
- * - `widen`: keep the skill on that host with the `agent-only-` prefix. Users can still invoke it
- *   there, so the outcome is reported as widened.
+ * - `omit`: never widens. Where the conditional-read projection is enabled for the host, the skill
+ *   is reached through it. Otherwise the skill is left out of that host's output, and the build
+ *   warns, naming the skill and host. The default.
+ * - `widen`: selects the `agent-only-` prefix fallback on a host that cannot hide the skill,
+ *   including the build failures that fallback can raise (an overlong or colliding prefixed name).
+ *   Users can still invoke the prefixed skill there, so that host's fidelity list includes
+ *   `widened`.
  *
  * @public
  */
+// TODO: whether `widen` or the conditional-read projection applies on a host where the projection
+// is enabled is an open question in the unified model (section 9); `widen` must not be documented as
+// taking precedence until that is settled.
 export type SkillAudienceFallback = 'omit' | 'widen';
 
 /**
@@ -70,9 +78,11 @@ export interface SkillAudienceContext {
 /**
  * The result of reading a skill's audience declaration.
  *
- * `declaration` is absent exactly when a `hard` finding was reported: an unrecognised value leaves
- * the author's intent unknown, and guessing could widen the skill's audience. `soft` findings
- * describe keys that were ignored while the declaration itself is still usable.
+ * `declaration` is absent when the audience is unrecognised, or when the audience is `agent` and the
+ * fallback is unrecognised: the author's intent is then unknown, and guessing could widen the skill's
+ * audience. An unrecognised fallback on any other audience is still a `hard` finding, but the
+ * fallback has nothing to apply to, so the declared audience is returned. `soft` findings describe
+ * keys that were ignored while the declaration itself is still usable.
  */
 export interface SkillAudienceParseResult {
   readonly declaration: SkillAudienceDeclaration | undefined;
@@ -86,23 +96,32 @@ function isOneOf<T extends string>(allowed: readonly T[], value: unknown): value
   return typeof value === 'string' && (allowed as readonly string[]).includes(value);
 }
 
-/** Renders an authored value for a diagnostic, keeping non-string values recognisable. */
+/**
+ * Renders an authored value for a diagnostic. Never throws: values are described by kind rather than
+ * serialised, since parsed YAML can be cyclic (through an alias) or hold a `bigint`.
+ */
 function describeValue(value: unknown): string {
   if (typeof value === 'string') return `"${value}"`;
-  // `JSON.stringify` yields undefined for values JSON cannot represent, such as `undefined` itself.
-  const json = JSON.stringify(value) as string | undefined;
-  return json ?? String(value);
+  if (value === null || value === undefined) return 'empty';
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'bigint') {
+    return `${typeof value} ${String(value)}`;
+  }
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object') return 'a mapping';
+  return `a ${typeof value}`;
 }
 
 /**
  * Reads the audience declaration from a skill's parsed frontmatter.
  *
  * A key that is absent takes its default. A key that is present must hold one of its allowed
- * values; anything else, including an empty value, is a `hard` finding and yields no declaration.
- * `audience-fallback` alongside an audience other than `agent` is a `soft` finding: the fallback
- * has nothing to apply to, so it is ignored and the declared audience stands.
+ * values; anything else, including an empty value, is a `hard` finding, and the declaration is then
+ * withheld as {@link SkillAudienceParseResult} describes. `audience-fallback` alongside an audience
+ * other than `agent` is a `soft` finding: the fallback has nothing to apply to, so it is ignored and
+ * the declared audience stands.
  *
- * Only the two audience keys are read, and `frontmatter` is not modified.
+ * Only the two audience keys are read, and `frontmatter` is not modified. Duplicate keys are the
+ * caller's concern: the YAML parser rejects them before the frontmatter reaches this reader.
  */
 export function parseSkillAudienceDeclaration(
   frontmatter: Readonly<Record<string, unknown>>,
@@ -131,7 +150,7 @@ export function parseSkillAudienceDeclaration(
       findings.push(
         finding(
           'hard',
-          `${AUDIENCE_KEY} ${describeValue(rawAudience)} is not a recognised audience`,
+          `${AUDIENCE_KEY} is ${describeValue(rawAudience)}, which is not a recognised audience`,
           `set ${AUDIENCE_KEY} to one of ${AUDIENCES.join(', ')}, or remove it to allow both`,
         ),
       );
@@ -147,8 +166,8 @@ export function parseSkillAudienceDeclaration(
       findings.push(
         finding(
           'hard',
-          `${FALLBACK_KEY} ${describeValue(rawFallback)} is not a recognised fallback`,
-          `set ${FALLBACK_KEY} to one of ${FALLBACKS.join(', ')}, or remove it to omit the skill where it cannot be hidden`,
+          `${FALLBACK_KEY} is ${describeValue(rawFallback)}, which is not a recognised fallback`,
+          `set ${FALLBACK_KEY} to one of ${FALLBACKS.join(', ')}, or remove it to use the default, omit`,
         ),
       );
     }

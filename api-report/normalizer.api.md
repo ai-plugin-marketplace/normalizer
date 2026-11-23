@@ -71,15 +71,22 @@ export const CURSOR_SHIM_RUNNER_SOURCE: string;
 // @public
 export function cursorDocHasGatingHook(doc: unknown): boolean;
 
-// @public
-export interface FeatureOutcome {
+// @beta
+export type FeatureOutcome = {
     readonly feature: string;
-    readonly fidelity: readonly FidelityOutcome[];
-    readonly findings: readonly Finding[];
-    readonly host: string;
-    readonly implementation: Implementation;
     readonly subject: string;
-}
+    readonly host: string;
+    readonly implementation: Extract<Implementation, 'unavailable'>;
+    readonly fidelity: readonly ['omitted'];
+    readonly findings: readonly Finding[];
+} | {
+    readonly feature: string;
+    readonly subject: string;
+    readonly host: string;
+    readonly implementation: Exclude<Implementation, 'unavailable'>;
+    readonly fidelity: readonly Exclude<FidelityOutcome, 'omitted'>[];
+    readonly findings: readonly Finding[];
+};
 
 // @public
 export const FIDELITY_OUTCOMES: readonly ["stricter", "weaker", "late", "widened", "omitted"];
