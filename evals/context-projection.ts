@@ -20,7 +20,7 @@ function mentionsSkill(text: string, skill: string, cwd: unknown): boolean {
   return /\$ctx-probe(?![\w:-])/.test(text.replace(links, ' '));
 }
 
-/** A plain, successful cat is the deliberately narrow reader covered by this experiment. @internal */
+/** Project context for the experiment's narrow skill-read and explicit-mention signals. @internal */
 export function projectContext(
   event: string,
   input: unknown,
@@ -42,15 +42,17 @@ export function projectContext(
   const resolved =
     path &&
     (path.startsWith('/')
-      ? path
+      ? resolve(path)
       : typeof input['cwd'] === 'string'
         ? resolve(input['cwd'], path)
         : undefined);
   const read =
     event === 'PostToolUse' &&
+    input['tool_name'] === 'Bash' &&
     resolved === skill &&
     typeof response === 'string' &&
-    /(?:^|\n)Process exited with code 0(?:\n|$)/.test(response);
+    // The skill's frontmatter distinguishes its content from failed reads and other files.
+    response.startsWith('---\nname: ctx-probe\n');
   const prompt =
     event === 'UserPromptSubmit' &&
     typeof input['prompt'] === 'string' &&

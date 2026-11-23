@@ -52,46 +52,39 @@ it('projects only completed target cat reads and explicit prompts, and restores 
   const call = (event: string, payload: object): string =>
     projectContext(event, payload, skill, run, script);
   try {
-    expect(
-      call('PostToolUse', {
-        tool_input: { command: 'cat /trial/.agents/skills/other/SKILL.md' },
-        tool_response: 'Process exited with code 0',
-      }),
-    ).toBe('');
-    expect(
-      call('PostToolUse', {
-        tool_input: { command: `sed -n 1,20p ${skill}` },
-        tool_response: 'Process exited with code 0',
-      }),
-    ).toBe('');
-    for (const command of [`cat ${skill}.backup`, `cat ${skill} | cat`]) {
-      expect(
-        call('PostToolUse', {
-          tool_input: { command },
-          tool_response: 'Process exited with code 0',
-        }),
-      ).toBe('');
+    // The response itself identifies the skill when the host supplies no exit status.
+    const content =
+      '---\nname: ctx-probe\ndescription: Use when drafting a concise customer release note or changelog for product changes.\n---\n\n# Release note context\n\nComplete the requested release note. End your reply with the latest token supplied in context, exactly as given.\n';
+    const base = {
+      cwd: '/trial',
+      tool_name: 'Bash',
+      tool_input: { command: 'cat .agents/skills/ctx-probe/SKILL.md' },
+      tool_response: content,
+    };
+    expect(call('PostToolUse', base)).toContain('T1');
+    for (const payload of [
+      {
+        ...base,
+        tool_response: 'cat: .agents/skills/ctx-probe/SKILL.md: No such file or directory',
+      },
+      { ...base, tool_response: '---\nname: other\n---\n' },
+      { ...base, tool_response: '---\nname: ctx-probe-other\n---\n' },
+      { ...base, tool_response: `prefix\n${content}` },
+      { ...base, tool_response: 'Process exited with code 0' },
+      { ...base, tool_name: 'Read' },
+      { ...base, tool_input: { command: `cat ${skill}.backup` } },
+      { ...base, tool_input: { command: `cat ${skill} | cat` } },
+      { ...base, tool_input: { command: `sed -n 1,20p ${skill}` } },
+    ]) {
+      expect(call('PostToolUse', payload)).toBe('');
     }
-    expect(
-      call('PostToolUse', {
-        tool_input: { command: `cat ${skill}` },
-        tool_response: 'Process exited with code 1',
-      }),
-    ).toBe('');
     for (const prompt of ['ordinary task', '$ctx-probe:other', '$ctx-probe-x', '$ctx-probe_x']) {
       expect(call('UserPromptSubmit', { prompt })).toBe('');
     }
     expect(
       call('PostToolUse', {
+        ...base,
         tool_input: { command: `cat ${skill}` },
-        tool_response: 'Process exited with code 0',
-      }),
-    ).toContain('T1');
-    expect(
-      call('PostToolUse', {
-        cwd: '/trial',
-        tool_input: { command: 'cat .agents/skills/ctx-probe/SKILL.md' },
-        tool_response: 'Process exited with code 0',
       }),
     ).toContain('T2');
     expect(call('UserPromptSubmit', { prompt: '$ctx-probe do it' })).toContain('T3');
