@@ -100,10 +100,13 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
  * A deny-root profile restricts command reads as well as writes. No legacy sandbox setting may
  * accompany it: those settings select the older policy system instead of this profile.
  * System runtime exceptions come from Codex's documented :minimal set; temporary siblings stay denied.
+ * `readRoots` are absolute directories outside the workspace that a trial must still be able to
+ * read, such as an installed plugin's root; every other path outside the workspace stays denied.
  * @see https://learn.chatgpt.com/docs/permissions.md#file-access-limited-to-workspace
  * @internal
  */
-export const codexProfile = `default_permissions = "eval-trial"
+export function codexProfile(readRoots: readonly string[] = []): string {
+  return `default_permissions = "eval-trial"
 
 [permissions.eval-trial]
 extends = ":read-only"
@@ -113,10 +116,11 @@ extends = ":read-only"
 ":minimal" = "read"
 ":tmpdir" = "deny"
 ":slash_tmp" = "deny"
-
+${readRoots.map((root) => `${JSON.stringify(root)} = "read"\n`).join('')}
 [permissions.eval-trial.filesystem.":workspace_roots"]
 "." = "read"
 
 [permissions.eval-trial.network]
 enabled = false
 `;
+}

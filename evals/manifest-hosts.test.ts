@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { loadManifest, validateManifest } from './manifest.js';
 
 it.each([
-  [1, { claude: { ready: 0, pending: 0 }, codex: { ready: 23, pending: 0 } }],
+  [1, { claude: { ready: 0, pending: 0 }, codex: { ready: 46, pending: 0 } }],
   [2, { claude: { ready: 6, pending: 0 }, codex: { ready: 0, pending: 0 } }],
   [4, { claude: { ready: 80, pending: 0 }, codex: { ready: 0, pending: 40 } }],
   [5, { claude: { ready: 20, pending: 0 }, codex: { ready: 0, pending: 20 } }],

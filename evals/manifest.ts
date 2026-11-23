@@ -72,6 +72,12 @@ const armSchema = z.discriminatedUnion('status', [
         )
         .optional(),
       mcp: z.boolean().optional(),
+      // Codex arms may install the fixture as a plugin outside the workspace instead of as
+      // project skills; the trial and its criterion are otherwise unchanged.
+      installation: z.enum(['project', 'plugin']).optional(),
+      // False keeps activation projection but registers nothing that re-injects context after
+      // compaction, isolating what the host's own compaction summary retains.
+      restoreAfterCompaction: z.boolean().optional(),
       unverified: z.array(z.string()).optional(),
     })
     .strict(),
@@ -110,6 +116,19 @@ const manifestSchema = z
         ((value.id === 1 || value.id === 11 || value.id === 13) && arm.host !== 'codex')
       ) {
         context.addIssue({ code: 'custom', message: 'Evaluation/host mismatch' });
+      }
+      if (arm.status === 'ready' && arm.installation === 'plugin' && arm.host !== 'codex') {
+        context.addIssue({ code: 'custom', message: 'Plugin installation is Codex-only' });
+      }
+      if (
+        arm.status === 'ready' &&
+        arm.restoreAfterCompaction !== undefined &&
+        !arm.steps?.some((step) => step.modelAutoCompactTokenLimit !== undefined)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'restoreAfterCompaction requires a compaction step',
+        });
       }
       if (
         arm.status === 'ready' &&
