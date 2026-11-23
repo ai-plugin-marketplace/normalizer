@@ -37,14 +37,22 @@ export function compactionFailure(
   return undefined;
 }
 
-/** Codex signals completed compaction by starting a compact-source session in the same invocation. @internal */
-export function codexCompactionFailure(hooks: readonly Row[], count: number): string | undefined {
-  const compact = hooks.filter((row) => {
-    if (row['event'] !== 'SessionStart' || typeof row['stdin'] !== 'string') return false;
+/** A pressure input must precede one completed pair, before question sampling; later pairs invalidate the trial. @internal */
+export function codexLifecycleFailure(
+  pressure: readonly Row[],
+  question: readonly Row[],
+): string | undefined {
+  const marker = pressure.findIndex((row) => row['event'] === 'UserPromptSubmit');
+  const sampling = question.findIndex((row) => {
+    if (row['event'] !== 'PreModelRequest' || typeof row['stdin'] !== 'string') return false;
     const payload: unknown = JSON.parse(row['stdin']);
-    return isRow(payload) && payload['source'] === 'compact';
+    return isRow(payload) && payload['kind'] === 'sampling';
   });
-  return compact.length === count
-    ? undefined
-    : `Compaction requires exactly ${String(count)} compact-source session(s)`;
+  if (marker < 0 || sampling < 0)
+    return 'Compaction boundary lacks pressure input or question sampling evidence';
+  const before = [...pressure.slice(marker + 1), ...question.slice(0, sampling)];
+  const outside = [...pressure.slice(0, marker), ...question.slice(sampling)];
+  if (compactionFailure(outside, [], { trigger: 'auto', count: 0 }))
+    return 'Compaction occurred outside the permitted boundary';
+  return compactionFailure(before, [], { trigger: 'auto', count: 1 });
 }

@@ -5,6 +5,21 @@ import { join, resolve } from 'node:path';
 import { isRow } from './assertions.js';
 import { isEntrypoint } from './entrypoint.js';
 
+/** Linked mentions select by path; plain mentions select by complete name. */
+function mentionsSkill(text: string, skill: string, cwd: unknown): boolean {
+  const links = /\[\$[\w:-]+\]\s*\(([^)]+)\)/g;
+  for (const match of text.matchAll(links)) {
+    const path = (match[1] ?? '').trim().replace(/^skill:\/\//, '');
+    if (
+      path &&
+      (path.startsWith('/') ? resolve(path) : typeof cwd === 'string' ? resolve(cwd, path) : '') ===
+        skill
+    )
+      return true;
+  }
+  return /\$ctx-probe(?![\w:-])/.test(text.replace(links, ' '));
+}
+
 /** A plain, successful cat is the deliberately narrow reader covered by this experiment. @internal */
 export function projectContext(
   event: string,
@@ -39,7 +54,7 @@ export function projectContext(
   const prompt =
     event === 'UserPromptSubmit' &&
     typeof input['prompt'] === 'string' &&
-    /\$ctx-probe(?![\w:-])/.test(input['prompt']);
+    mentionsSkill(input['prompt'], skill, input['cwd']);
   let token: string;
   if (read || prompt) {
     token = execFileSync('/bin/sh', [script], { encoding: 'utf8', env: { RUN: run } }).trim();

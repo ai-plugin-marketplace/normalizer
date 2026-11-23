@@ -21,6 +21,8 @@ export async function installRuntime(consumer: IConsumer): Promise<void> {
     'assertions',
     'paths',
     'context-projection',
+    'compaction',
+    'compaction-guard',
   ]) {
     const source = await readFile(join(assetRoot, `${name}.ts`), 'utf8');
     const compiled = transpileModule(source, {

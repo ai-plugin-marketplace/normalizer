@@ -113,7 +113,14 @@ export async function trial(
             ? { modelAutoCompactTokenLimit: step.modelAutoCompactTokenLimit }
             : {}),
           ...(manifest.id === 13 && arm.id === 'compaction'
-            ? { codexCompactionCount: turn === 2 ? 1 : 0 }
+            ? {
+                codexCompactionPhase:
+                  turn < 2
+                    ? ('activation' as const)
+                    : turn === 2
+                      ? ('pressure' as const)
+                      : ('question' as const),
+              }
             : {}),
           requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
           requireDynamicActivation: manifest.id === 2 && turn === 0,

@@ -1,5 +1,5 @@
 /** Evaluation 13 fixes its trial counts and exercises context projection without a host. */
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -160,24 +160,11 @@ it('registers scoped projection hooks alongside the unfiltered recorder', async 
       undefined,
       '^Bash$',
     ]);
-    expect(config.hooks['UserPromptSubmit']).toHaveLength(2);
+    expect(config.hooks['UserPromptSubmit']).toHaveLength(3);
     expect(config.hooks['SessionStart']?.[1]?.matcher).toBe('^compact$');
   } finally {
     await rm(consumer.root, { recursive: true, force: true });
   }
-});
-
-it('requires exactly one compact-source restoration in the pressure turn', async () => {
-  const { codexCompactionFailure } = await import('./compaction.js');
-  const hook = (source: string): { event: string; stdin: string } => ({
-    event: 'SessionStart',
-    stdin: JSON.stringify({ source }),
-  });
-  expect(codexCompactionFailure([], 1)).toBeDefined();
-  expect(codexCompactionFailure([hook('compact')], 1)).toBeUndefined();
-  expect(codexCompactionFailure([hook('compact'), hook('compact')], 1)).toBeDefined();
-  expect(codexCompactionFailure([hook('compact')], 0)).toBeDefined();
-  expect(codexCompactionFailure([hook('startup')], 0)).toBeUndefined();
 });
 
 it('generates an unpredictable full token on every activation', async () => {
@@ -198,27 +185,92 @@ it('generates an unpredictable full token on every activation', async () => {
   }
 });
 
-it('requires compact evidence before launching the scored question', async () => {
+it('uses linked resource identity instead of the mention label', async () => {
+  const run = await mkdtemp(join(tmpdir(), 'eval13-links-'));
+  const script = new URL('./fixtures/13/context/skills/ctx-probe/scripts/nonce.sh', import.meta.url)
+    .pathname;
+  const skill = '/trial/.agents/skills/ctx-probe/SKILL.md';
+  try {
+    expect(
+      projectContext(
+        'UserPromptSubmit',
+        { prompt: '[$ctx-probe](/trial/.agents/skills/other/SKILL.md)' },
+        skill,
+        run,
+        script,
+      ),
+    ).toBe('');
+    expect(
+      projectContext('UserPromptSubmit', { prompt: `[$ctx-probe](${skill})` }, skill, run, script),
+    ).toMatch(/T1-[a-f0-9]{32}/);
+  } finally {
+    await rm(run, { recursive: true, force: true });
+  }
+});
+
+it('validates completed compaction while allowing a deferred start', async () => {
+  const { codexLifecycleFailure } = await import('./compaction.js');
+  const row = (event: string, payload: object = {}): { event: string; stdin: string } => ({
+    event,
+    stdin: JSON.stringify(payload),
+  });
+  const prompt = row('UserPromptSubmit');
+  const pre = row('PreCompact', { trigger: 'auto' });
+  const post = row('PostCompact', { trigger: 'auto' });
+  const start = row('SessionStart', { source: 'compact' });
+  const request = row('PreModelRequest', { kind: 'sampling' });
+  expect(codexLifecycleFailure([prompt, pre, post], [start, request])).toBeUndefined();
+  expect(codexLifecycleFailure([prompt, pre, post, pre, post], [start, request])).toBeDefined();
+  expect(codexLifecycleFailure([prompt], [request])).toBeDefined();
+  expect(codexLifecycleFailure([prompt], [pre, post, start, request])).toBeUndefined();
+  expect(codexLifecycleFailure([prompt], [request, pre, post])).toBeDefined();
+});
+
+it('guards the question using the pressure and question invocation evidence', async () => {
+  const { guardCompaction } = await import('./compaction-guard.js');
+  const run = await mkdtemp(join(tmpdir(), 'eval13-guard-'));
+  const row = (invocationId: string, event: string, payload: object = {}): string =>
+    JSON.stringify({ invocationId, event, stdin: JSON.stringify(payload) });
+  try {
+    await mkdir(join(run, 'turn-2'));
+    await writeFile(
+      join(run, 'turn-2/result.json'),
+      JSON.stringify({ invocationId: 'pressure', failed: false }),
+    );
+    const prompt = row('pressure', 'UserPromptSubmit');
+    const pair = [
+      row('pressure', 'PreCompact', { trigger: 'auto' }),
+      row('pressure', 'PostCompact', { trigger: 'auto' }),
+    ];
+    await writeFile(
+      join(run, 'hooks.jsonl'),
+      [prompt, ...pair, row('question', 'SessionStart', { source: 'compact' })].join('\n'),
+    );
+    expect(guardCompaction(run, 'question')).toBeUndefined();
+    await writeFile(join(run, 'hooks.jsonl'), [prompt, ...pair, ...pair].join('\n'));
+    expect(guardCompaction(run, 'question')).toBeDefined();
+    await writeFile(join(run, 'hooks.jsonl'), prompt);
+    expect(guardCompaction(run, 'question')).toBeDefined();
+  } finally {
+    await rm(run, { recursive: true, force: true });
+  }
+});
+
+it('assigns compaction boundaries to all four turns', async () => {
   const { vi } = await import('vitest');
   const runner = await import('./runner.js');
-  const builder = await import('./builder.js');
   const { trial } = await import('./cli.js');
-  const build = vi.spyOn(builder, 'buildConsumer');
-  const spy = vi
-    .spyOn(runner, 'run')
-    .mockResolvedValueOnce('session')
-    .mockResolvedValueOnce('session')
-    .mockRejectedValueOnce(new Error('Compaction missing'));
+  const spy = vi.spyOn(runner, 'run').mockResolvedValue('session');
+  const result = await trial(['13', 'codex', 'compaction', '0', '0', 'test'], {});
   try {
-    await expect(trial(['13', 'codex', 'compaction', '0', '0', 'test'], {})).rejects.toThrow(
-      /Compaction/,
-    );
-    expect(spy.mock.calls.map(([options]) => options.codexCompactionCount)).toEqual([0, 0, 1]);
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy.mock.calls.map(([options]) => options.codexCompactionPhase)).toEqual([
+      'activation',
+      'activation',
+      'pressure',
+      'question',
+    ]);
   } finally {
-    const created = build.mock.results[0];
-    if (created?.type === 'return')
-      await rm((await created.value).root, { recursive: true, force: true });
     vi.restoreAllMocks();
+    await rm(result.root, { recursive: true, force: true });
   }
 });

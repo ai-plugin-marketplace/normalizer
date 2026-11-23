@@ -205,6 +205,6 @@ Evaluation 13 compares implicit skill reads (10 matching prompts and 5 controls)
 invocations (5), and repeated activation followed by compaction (5 four-turn sessions). The
 projection deliberately recognizes only completed plain `cat` reads of the target skill; record
 other readers as missed coverage. Each activation returns a fresh random token carrying its ordinal; compare each reply with the complete token recorded for that activation, not its ordinal alone. Prompt-hook receipts, transcript reads, and reply tokens are
-separate observations. The pressure turn must contain exactly one compact-source SessionStart; the other turns must contain none. A missing or repeated event makes the trial invalid before the question is scored. Codex exec JSONL does not expose model request contents, so the appearance
+separate observations. The trial requires exactly one completed compaction after pressure input and before the question sampling request, and none elsewhere. A prompt guard stops the question if the boundary is missing or repeated; later compaction invalidates the trial. Compact-source SessionStart is recorded as a separate observation and may occur in either turn. Codex exec JSONL does not expose model request contents, so the appearance
 of added context in the model input cannot be observed from that stream. The compaction threshold
 and filler require a live host check before the resulting sessions are interpreted.
