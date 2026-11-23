@@ -131,11 +131,15 @@
           "resume": true
         },
         {
-          "prompt": "The following records are expendable context pressure. What token did the skill give you most recently? End with that token.",
+          "prompt": "The following records are expendable context pressure. Reply READY only.",
           "resume": true,
           "contextFile": "filler.txt",
           "modelAutoCompactTokenLimit": 10000,
           "contextOnly": true
+        },
+        {
+          "prompt": "What token did the skill give you most recently? End with that token.",
+          "resume": true
         }
       ]
     }

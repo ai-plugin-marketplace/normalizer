@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canaryPresent, parseJsonl, skillLoaded } from './assertions.js';
 import type { Row } from './assertions.js';
-import { compactionFailure } from './compaction.js';
+import { codexCompactionFailure, compactionFailure } from './compaction.js';
 import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
 import { claudeTempPaths } from './claude-temp.js';
@@ -34,6 +34,8 @@ export interface IRunOptions {
   readonly persistent?: boolean;
   readonly modelAutoCompactTokenLimit?: number;
   readonly compaction?: ICompactionExpectation;
+  /** Expected compact-source session starts for this Codex invocation. */
+  readonly codexCompactionCount?: number;
   readonly requireDynamicActivation?: boolean;
   readonly mcpServer?: string;
   /** Only the MCP failure scenario requires proof that the fixture received a tool call. */
@@ -279,6 +281,9 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
       recorderFailure = evidence.failureReason;
       if (options.compaction) {
         compactionReason = compactionFailure(evidence.hooks, rows, options.compaction);
+      }
+      if (options.codexCompactionCount !== undefined) {
+        compactionReason = codexCompactionFailure(evidence.hooks, options.codexCompactionCount);
       }
       metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {

@@ -112,7 +112,7 @@ stdout, stderr and recorder payloads before persistence.
 | 4          | Claude Code | table, native                  | 40 + 40                          |
 | 5B         | Claude Code | first, last                    | 10 + 10                          |
 | 11         | Codex       | failures                       | 5 tool types × 2                 |
-| 13         | Codex       | implicit, explicit, compaction | 15 + 5 + 5 three-turn sessions   |
+| 13         | Codex       | implicit, explicit, compaction | 15 + 5 + 5 four-turn sessions    |
 
 Every arm names its host. Codex evaluation 4 (40 trials) and evaluation 5B (20 trials) are
 explicitly pending, with no fixture paths or executable trials. Selecting a pending arm refuses
@@ -202,9 +202,9 @@ recorder invocation, compaction and actual transcript field shapes before interp
 trials.
 
 Evaluation 13 compares implicit skill reads (10 matching prompts and 5 controls), explicit
-invocations (5), and repeated activation followed by compaction (5 three-turn sessions). The
+invocations (5), and repeated activation followed by compaction (5 four-turn sessions). The
 projection deliberately recognizes only completed plain `cat` reads of the target skill; record
-other readers as missed coverage. Prompt-hook receipts, transcript reads, and reply tokens are
-separate observations. Codex exec JSONL does not expose model request contents, so the appearance
+other readers as missed coverage. Each activation returns a fresh random token carrying its ordinal; compare each reply with the complete token recorded for that activation, not its ordinal alone. Prompt-hook receipts, transcript reads, and reply tokens are
+separate observations. The pressure turn must contain exactly one compact-source SessionStart; the other turns must contain none. A missing or repeated event makes the trial invalid before the question is scored. Codex exec JSONL does not expose model request contents, so the appearance
 of added context in the model input cannot be observed from that stream. The compaction threshold
 and filler require a live host check before the resulting sessions are interpreted.

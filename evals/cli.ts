@@ -112,6 +112,9 @@ export async function trial(
           ...('modelAutoCompactTokenLimit' in step && step.modelAutoCompactTokenLimit !== undefined
             ? { modelAutoCompactTokenLimit: step.modelAutoCompactTokenLimit }
             : {}),
+          ...(manifest.id === 13 && arm.id === 'compaction'
+            ? { codexCompactionCount: turn === 2 ? 1 : 0 }
+            : {}),
           requireMcpFailure: manifest.id === 11 && prompt.group === 'mcp',
           requireDynamicActivation: manifest.id === 2 && turn === 0,
           ...(step.resume ? { resume: session ?? '<session-id-from-first-turn>' } : {}),

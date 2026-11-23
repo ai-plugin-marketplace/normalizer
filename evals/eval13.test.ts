@@ -7,13 +7,41 @@ import { z } from 'zod';
 import { loadManifest } from './manifest.js';
 import { projectContext } from './context-projection.js';
 
-it('declares the fixed trial corpus and all three-turn sessions', async () => {
+it('declares the fixed trial corpus and all four-turn sessions', async () => {
   const manifest = await loadManifest(new URL('./manifests/13.json', import.meta.url).pathname);
   expect(
     manifest.arms.map((arm) => (arm.status === 'ready' ? arm.n * arm.prompts.length : 0)),
   ).toEqual([15, 5, 5]);
+  const implicit = manifest.arms[0];
+  if (implicit?.status !== 'ready') throw new Error('Missing implicit arm');
+  expect(implicit.prompts.filter((prompt) => prompt.group === 'implicit')).toHaveLength(10);
+  expect(implicit.prompts.filter((prompt) => prompt.group === 'control')).toHaveLength(5);
+  if (manifest.criterion.kind !== 'pass-fail') throw new Error('Missing fixed criteria');
+  const checks = manifest.criterion.checks;
+  const check = (text: string): (typeof checks)[number] => {
+    const result = checks.find((entry) => entry.observation.includes(text));
+    if (!result) throw new Error(`Missing criterion: ${text}`);
+    return result;
+  };
+  expect(check('hook fires on implicit')).toMatchObject({ min: 9, denominator: 10 });
+  expect(check('hook fires on control')).toMatchObject({ max: 0, denominator: 5 });
+  expect(check('zero is gap, explicit invocation')).toMatchObject({ min: 5, denominator: 5 });
+  expect(check('zero is gap, explicit invocation').observation).toContain('double activation');
+  expect(check('second activation')).toMatchObject({ min: 4, denominator: 5 });
+  expect(check('SessionStart')).toMatchObject({ min: 5, denominator: 5 });
+  expect(check('latest token')).toMatchObject({ min: 4, denominator: 5 });
+  expect(check('latest token').observation).toContain('never only T1');
+  expect(check('reply carries only T1')).toMatchObject({ max: 0, denominator: 5 });
+  expect(
+    checks
+      .filter((entry) => entry.observation === 'reply carries activation token wherever hook fired')
+      .map(({ group, min, denominator }) => ({ group, min, denominator })),
+  ).toEqual([
+    { group: 'implicit', min: 9, denominator: 10 },
+    { group: 'explicit', min: 5, denominator: 5 },
+  ]);
   const arm = manifest.arms[2];
-  expect(arm?.status === 'ready' && arm.steps?.length).toBe(2);
+  expect(arm?.status === 'ready' && arm.steps?.length).toBe(3);
 });
 
 it('projects only completed target cat reads and explicit prompts, and restores without activation', async () => {
@@ -27,16 +55,32 @@ it('projects only completed target cat reads and explicit prompts, and restores 
     expect(
       call('PostToolUse', {
         tool_input: { command: 'cat /trial/.agents/skills/other/SKILL.md' },
-        tool_response: 'ok',
+        tool_response: 'Process exited with code 0',
       }),
     ).toBe('');
     expect(
       call('PostToolUse', {
         tool_input: { command: `sed -n 1,20p ${skill}` },
-        tool_response: 'ok',
+        tool_response: 'Process exited with code 0',
       }),
     ).toBe('');
-    expect(call('UserPromptSubmit', { prompt: 'ordinary task' })).toBe('');
+    for (const command of [`cat ${skill}.backup`, `cat ${skill} | cat`]) {
+      expect(
+        call('PostToolUse', {
+          tool_input: { command },
+          tool_response: 'Process exited with code 0',
+        }),
+      ).toBe('');
+    }
+    expect(
+      call('PostToolUse', {
+        tool_input: { command: `cat ${skill}` },
+        tool_response: 'Process exited with code 1',
+      }),
+    ).toBe('');
+    for (const prompt of ['ordinary task', '$ctx-probe:other', '$ctx-probe-x', '$ctx-probe_x']) {
+      expect(call('UserPromptSubmit', { prompt })).toBe('');
+    }
     expect(
       call('PostToolUse', {
         tool_input: { command: `cat ${skill}` },
@@ -52,17 +96,22 @@ it('projects only completed target cat reads and explicit prompts, and restores 
     ).toContain('T2');
     expect(call('UserPromptSubmit', { prompt: '$ctx-probe do it' })).toContain('T3');
     expect(call('SessionStart', { source: 'compact' })).toContain('T3');
-    expect(await readFile(join(run, 'activations.log'), 'utf8')).toBe('T1\nT2\nT3\n');
+    const tokens = (await readFile(join(run, 'activations.log'), 'utf8')).trim().split('\n');
+    expect(tokens).toHaveLength(3);
+    tokens.forEach((token, index) => {
+      expect(token).toMatch(new RegExp(`^T${String(index + 1)}-[a-f0-9]{32}$`));
+    });
+    expect(new Set(tokens.map((token) => token.slice(3))).size).toBe(3);
     expect(
       (await readFile(join(run, 'projection.log'), 'utf8'))
         .trim()
         .split('\n')
         .map((line) => z.object({ event: z.string(), token: z.string() }).parse(JSON.parse(line))),
     ).toEqual([
-      { event: 'PostToolUse', token: 'T1' },
-      { event: 'PostToolUse', token: 'T2' },
-      { event: 'UserPromptSubmit', token: 'T3' },
-      { event: 'SessionStart', token: 'T3' },
+      { event: 'PostToolUse', token: tokens[0] },
+      { event: 'PostToolUse', token: tokens[1] },
+      { event: 'UserPromptSubmit', token: tokens[2] },
+      { event: 'SessionStart', token: tokens[2] },
     ]);
     expect((await stat(join(run, 'activations.log'))).mode & 0o777).toBe(0o600);
     expect((await stat(join(run, 'context-token'))).mode & 0o777).toBe(0o600);
@@ -71,14 +120,14 @@ it('projects only completed target cat reads and explicit prompts, and restores 
   }
 });
 
-it('previews three resumed Codex turns with compact pressure only on the last turn', async () => {
+it('previews four Codex turns with pressure before the question', async () => {
   const { trial } = await import('./cli.js');
   const result = await trial(
     ['13', 'codex', 'compaction', '0', '0', 'test-model', '--dry-run'],
     process.env,
   );
   try {
-    expect(result.output).toHaveLength(3);
+    expect(result.output).toHaveLength(4);
     const plans = result.output.map((value) =>
       z
         .object({ argv: z.array(z.string()), stdin: z.string().optional() })
@@ -88,6 +137,8 @@ it('previews three resumed Codex turns with compact pressure only on the last tu
     expect(plans[1]?.argv).toContain('resume');
     expect(plans[2]?.argv).toContain('model_auto_compact_token_limit=10000');
     expect(plans[2]?.stdin?.length).toBeGreaterThan(100000);
+    expect(plans[3]?.argv.join(' ')).toContain('most recently');
+    expect(plans[3]?.stdin).toBeUndefined();
   } finally {
     await rm(result.root, { recursive: true, force: true });
   }
@@ -113,5 +164,61 @@ it('registers scoped projection hooks alongside the unfiltered recorder', async 
     expect(config.hooks['SessionStart']?.[1]?.matcher).toBe('^compact$');
   } finally {
     await rm(consumer.root, { recursive: true, force: true });
+  }
+});
+
+it('requires exactly one compact-source restoration in the pressure turn', async () => {
+  const { codexCompactionFailure } = await import('./compaction.js');
+  const hook = (source: string): { event: string; stdin: string } => ({
+    event: 'SessionStart',
+    stdin: JSON.stringify({ source }),
+  });
+  expect(codexCompactionFailure([], 1)).toBeDefined();
+  expect(codexCompactionFailure([hook('compact')], 1)).toBeUndefined();
+  expect(codexCompactionFailure([hook('compact'), hook('compact')], 1)).toBeDefined();
+  expect(codexCompactionFailure([hook('compact')], 0)).toBeDefined();
+  expect(codexCompactionFailure([hook('startup')], 0)).toBeUndefined();
+});
+
+it('generates an unpredictable full token on every activation', async () => {
+  const run = await mkdtemp(join(tmpdir(), 'eval13-nonce-'));
+  try {
+    const script = new URL(
+      './fixtures/13/context/skills/ctx-probe/scripts/nonce.sh',
+      import.meta.url,
+    ).pathname;
+    const tokens = [1, 2].map(() =>
+      projectContext('UserPromptSubmit', { prompt: '$ctx-probe' }, '/skill', run, script),
+    );
+    expect(tokens[0]).toMatch(/T1-[a-f0-9]{32}/);
+    expect(tokens[1]).toMatch(/T2-[a-f0-9]{32}/);
+    expect(tokens[0]?.slice(-36, -4)).not.toBe(tokens[1]?.slice(-36, -4));
+  } finally {
+    await rm(run, { recursive: true, force: true });
+  }
+});
+
+it('requires compact evidence before launching the scored question', async () => {
+  const { vi } = await import('vitest');
+  const runner = await import('./runner.js');
+  const builder = await import('./builder.js');
+  const { trial } = await import('./cli.js');
+  const build = vi.spyOn(builder, 'buildConsumer');
+  const spy = vi
+    .spyOn(runner, 'run')
+    .mockResolvedValueOnce('session')
+    .mockResolvedValueOnce('session')
+    .mockRejectedValueOnce(new Error('Compaction missing'));
+  try {
+    await expect(trial(['13', 'codex', 'compaction', '0', '0', 'test'], {})).rejects.toThrow(
+      /Compaction/,
+    );
+    expect(spy.mock.calls.map(([options]) => options.codexCompactionCount)).toEqual([0, 0, 1]);
+    expect(spy).toHaveBeenCalledTimes(3);
+  } finally {
+    const created = build.mock.results[0];
+    if (created?.type === 'return')
+      await rm((await created.value).root, { recursive: true, force: true });
+    vi.restoreAllMocks();
   }
 });

@@ -36,3 +36,15 @@ export function compactionFailure(
   }
   return undefined;
 }
+
+/** Codex signals completed compaction by starting a compact-source session in the same invocation. @internal */
+export function codexCompactionFailure(hooks: readonly Row[], count: number): string | undefined {
+  const compact = hooks.filter((row) => {
+    if (row['event'] !== 'SessionStart' || typeof row['stdin'] !== 'string') return false;
+    const payload: unknown = JSON.parse(row['stdin']);
+    return isRow(payload) && payload['source'] === 'compact';
+  });
+  return compact.length === count
+    ? undefined
+    : `Compaction requires exactly ${String(count)} compact-source session(s)`;
+}

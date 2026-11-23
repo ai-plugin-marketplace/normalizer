@@ -39,7 +39,7 @@ export function projectContext(
   const prompt =
     event === 'UserPromptSubmit' &&
     typeof input['prompt'] === 'string' &&
-    /\$ctx-probe(?![\w-])/.test(input['prompt']);
+    /\$ctx-probe(?![\w:-])/.test(input['prompt']);
   let token: string;
   if (read || prompt) {
     token = execFileSync('/bin/sh', [script], { encoding: 'utf8', env: { RUN: run } }).trim();
