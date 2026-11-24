@@ -102,6 +102,13 @@ Each moment entry has one of three shapes:
   fidelity always includes `late` and `weaker` (spec section 6.5);
 - `unavailable`, reported with `[omitted]`, which grants no power.
 
+A moment may carry `invocationDeadline`, a positive finite number of seconds for the host's hook
+invocation deadline, backed by documentation evidence. Absence means the deadline is unknown.
+A moment may also carry `contextLimit`, an object `{ amount, unit }`: `amount` is a positive finite
+number and `unit` is a string naming the host's counting unit for the combined context limit.
+Absence means no known limit. These fields govern the front door's budget and context handling
+(spec section 6.7).
+
 Every entry states all six powers (`observe`, `add-context`, `block`, `change-input`, `ask-user`,
 `change-output`), so "not granted" is never confused with "not recorded". On a `native` or
 `projection` moment, two safety facts used by the build checks of spec section 6.4 are required,
