@@ -19,7 +19,9 @@
  *
  * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
  *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
- *   severity when the host can continue loading the rest of the plugin.
+ *   severity when the host can continue loading the rest of the plugin, as does a frontmatter key
+ *   whose value is not of the documented type and is therefore kept without being carried to the
+ *   host's own form.
  * - `name-consistency` — two places a host reads the plugin's name from disagree.
  * - `metadata-dir-isolation` — reserved legacy code for metadata-directory isolation. Agent Plugins 1.0.0
  *   does not define this restriction.
@@ -52,10 +54,10 @@
  *   handles the feature as on a host without that form. The message names the grid statement,
  *   the host and each failed evaluation. Always `soft`.
  * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
- *   `user-invocable`) restricts a skill differently from its declared audience. Authored host keys
- *   are passed through unchanged. Reported on the targeted host where it has an effect: where the
- *   key and the declaration together leave nobody able to invoke the skill, or where a restriction
- *   another targeted host applies is absent. Always `soft`.
+ *   `user-invocable`) restricts a skill differently from its declared audience. Reported on the
+ *   targeted host where it has an effect: where the key and the declaration together leave nobody
+ *   able to invoke the skill, or where the key is kept but a restriction another targeted host
+ *   applies through it is absent. Always `soft`.
  * - `skill-name-duplicate` — two or more skills of one plugin state the same name. Always `hard`:
  *   hosts load one of them, and reports about them could not be told apart.
  * - `skill-location-unsupported` — a `SKILL.md` outside `skills/<name>/` states an audience. Only
@@ -71,6 +73,14 @@
  * - `skill-audience-prefix-invalid` — the `agent-only-` prefix fallback cannot be built for one
  *   host: the prefixed name is not a valid skill name, is longer than 64 characters, or is already
  *   the name of something else under that host's `skills/`. Always `hard`: the build fails for that host.
+ * - `skill-frontmatter-removed` — a frontmatter key an author wrote is taken out of one host's
+ *   `SKILL.md`, because that host does not accept it. `soft` for a key that only configures the
+ *   skill. `hard` for a key that restricts the skill (`allowed-tools`, `disallowed-tools`, `paths`,
+ *   `disable-model-invocation`, `user-invocable`): taking it out lifts the restriction on that
+ *   host, which the author has not chosen, so the build fails for that host.
+ * - `skill-frontmatter-unrecorded` — a frontmatter key is kept as written on one host, although
+ *   what that host does with a key it is not known to read is not established. Reported once per
+ *   key and host. Always `soft`.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -93,7 +103,9 @@ export type FindingCode =
   | 'source-unreadable'
   | 'skill-audience-prefix-invalid'
   | 'native-form-refuted'
-  | 'projection-not-implemented';
+  | 'projection-not-implemented'
+  | 'skill-frontmatter-removed'
+  | 'skill-frontmatter-unrecorded';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author

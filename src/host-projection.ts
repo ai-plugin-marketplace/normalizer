@@ -7,8 +7,8 @@
  * and the findings behind any loss. It reads the plugin's source and writes nothing, so a build can
  * apply the changes and a freshness check can compare against them from the same result.
  *
- * The features it projects today are the skill audience declarations (unified model, section 5.1).
- * Further features of the model (other skill features, hooks) are added behind this same call: they
+ * The features it projects today are the skill audience declarations (unified model, section 5.1)
+ * and the other frontmatter keys of a skill (section 5.3). Further features of the model (other skill features, hooks) are added behind this same call: they
  * contribute more changes, outcomes and findings to the same result, which is why the input and the
  * result are objects that can gain fields.
  *
@@ -26,8 +26,9 @@ import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
-import { AUTHORED_RESTRICTIONS_HOST, projectAudienceForHost } from './skills/audience-transform.js';
+import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
 import type { AudienceHost } from './skills/audience-transform.js';
+import { projectSkillsForHost } from './skills/skill-projection.js';
 import { readSourceSkills } from './skills/source-skills.js';
 
 /**
@@ -66,6 +67,8 @@ export type HostTarget =
  * `source-installed` target, where a restricted skill is kept with a warning that the restriction
  * cannot be honoured there. The capability grid records that gap, with its evidence, in its section
  * for targets that are not hosts; the warning quotes it from there.
+ *
+ * The other frontmatter keys of a skill are left as written on all of these targets.
  */
 const AUDIENCE_HOSTS: Readonly<Record<HostTarget, TargetModel>> = {
   claude: { kind: 'grid', id: 'claude-code' },
@@ -168,10 +171,12 @@ export interface HostProjection {
    */
   readonly changes: readonly HostFileChange[];
   /**
-   * One outcome per authored feature and subject: today, one per skill that states a usable
-   * audience, including the default. Empty for a target the model does not cover yet; for those,
-   * `changes` leaves out restricted skills and removes source-only keys, and `findings` reports
-   * each skill left out.
+   * One outcome per authored feature and subject. Today: one per skill that states a usable
+   * audience, including the default, with the feature `skills.audience`; and one per frontmatter
+   * key that is removed or relocated on this host, with the feature `skills.frontmatter.<key>`.
+   * The subject is the skill's name. A frontmatter key that stays in `SKILL.md` has no outcome.
+   * Empty for a target the model does not cover yet; for those, `changes` leaves out restricted
+   * skills and removes source-only keys, and `findings` reports each skill left out.
    */
   readonly outcomes: readonly FeatureOutcome[];
   /**
@@ -236,13 +241,28 @@ export interface PluginProjection {
  *   skill cannot be left out there; it stays, with a warning that its restriction cannot be
  *   honoured on Vercel.
  *
+ * **Other frontmatter keys** (unified model, section 5.3). On a host the model covers, each key an
+ * author wrote is kept, removed or relocated as that host requires:
+ *
+ * - Claude Code keeps every key.
+ * - Codex keeps every key but `disable-model-invocation`, which it does not read. `true` is
+ *   carried to `agents/openai.yaml` beside the skill as `policy.allow_implicit_invocation: false`,
+ *   and the key is taken out of `SKILL.md`; `false` is only taken out. An existing
+ *   `agents/openai.yaml` keeps its other content, and is written once when the declared audience
+ *   changes it too. A file that cannot be edited fails the build for Codex.
+ * - A key a host does not accept is removed with a warning. When the key restricts the skill
+ *   (`allowed-tools`, `disallowed-tools`, `paths`, `disable-model-invocation`, `user-invocable`),
+ *   removing it would lift the restriction, so the build fails for that host instead. No host this
+ *   package targets removes a key today.
+ * - On a target the model does not cover yet, the keys are left as written.
+ *
  * **Limitations.**
  *
- * - Only the declared audience is projected. Host keys an author writes by hand, such as
- *   `disable-model-invocation` or `user-invocable`, are passed through to every target unchanged.
- *   One that disagrees with the declared audience is a warning on the targeted host where that
- *   matters: on Claude Code when the two together leave nobody able to invoke the skill, and on
- *   another target when Claude Code is targeted too and restricts a skill that target does not.
+ * - A key a host keeps but does not act on restricts nothing there. This is reported only for
+ *   `disable-model-invocation` and `user-invocable`: one that disagrees with the declared audience
+ *   is a warning on the targeted host where that matters, which is Claude Code when the two
+ *   together leave nobody able to invoke the skill, and another target when Claude Code is
+ *   targeted too and restricts a skill that target does not.
  * - A skill that is renamed or left out on a host may still be referred to there: by name in other
  *   skills' text or its own, and in relative paths such as `../review/scripts/check.sh`. Those
  *   references are not rewritten or reported.
@@ -250,6 +270,9 @@ export interface PluginProjection {
  *
  * @throws If `pluginDir` is not an existing directory, or a target is not one of
  *   {@link HostTarget}.
+ * @throws If the capability grid records a relocation of a frontmatter key that this package cannot
+ *   write. The grid shipped with this package records none.
+ *
  * @beta
  */
 // TODO: render invocation references per host and report broken ones (unified model section 5.2),
@@ -272,7 +295,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
 
   const hosts = targets.map((target): HostProjection => {
     const audienceHost = audienceHostFor(grid, target);
-    const audience = projectAudienceForHost(
+    const projected = projectSkillsForHost(
       grid,
       audienceHost,
       skills,
@@ -281,7 +304,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
       restrictingHostTargeted,
     );
     const host = hostForTarget(target);
-    return { target, ...(host === undefined ? {} : { host }), ...audience };
+    return { target, ...(host === undefined ? {} : { host }), ...projected };
   });
 
   return { hosts, findings };

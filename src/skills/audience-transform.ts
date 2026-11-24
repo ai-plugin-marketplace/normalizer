@@ -22,9 +22,10 @@
  * where a skill cannot be left out, so the skill is kept with a warning that its restriction cannot
  * be honoured there.
  *
- * Only the declared audience is projected. Host keys an author writes by hand, such as
- * `disable-model-invocation`, are passed through unchanged; one that disagrees with the declaration
- * is reported.
+ * Only the declared audience is decided here. What a host does with the other frontmatter keys an
+ * author writes, such as `disable-model-invocation`, belongs to the frontmatter transform, which
+ * runs first: the skills this transform receives may already carry its edits, and the files written
+ * here hold both. A hand-written key that disagrees with the declaration is reported.
  *
  * The transform is pure: it takes parsed skills and returns the changes, outcomes and findings for
  * one host. Reading the plugin from disk belongs to the caller.
@@ -57,13 +58,13 @@ import type { SkillFile } from './skill-file.js';
 const SKILL_AUDIENCE_FEATURE = 'skills.audience';
 
 /** The source-only frontmatter keys, removed from every host's output (spec section 5.3). */
-const SOURCE_KEYS = ['audience', 'audience-fallback'] as const;
+export const SOURCE_KEYS = ['audience', 'audience-fallback'] as const;
 
 /**
  * The scope every lookup uses. This package emits plugins, so a skill it emits is always one
  * installed with a plugin; some host facts differ for a skill that lives in a project.
  */
-const EMITTED_SKILL_SCOPE: SkillScope = 'plugin';
+export const EMITTED_SKILL_SCOPE: SkillScope = 'plugin';
 
 /** The prefix a widened agent-only skill is emitted under, for its name and its directory. */
 const AGENT_ONLY_PREFIX = 'agent-only-';
@@ -86,7 +87,7 @@ const PREFIX_FALLBACK_REPORT = {
 } as const satisfies Pick<FeatureOutcome, 'implementation' | 'fidelity'>;
 
 /** How each host is named in a diagnostic. */
-const HOST_LABELS: Readonly<Record<HostId, string>> = {
+export const HOST_LABELS: Readonly<Record<HostId, string>> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   'claude-ai-chat': 'Claude.ai Chat',
@@ -296,14 +297,16 @@ function describeEvaluation(evaluation: EvaluationEvidence): string {
  * A skill's existing `agents/openai.yaml`, as far as the reader could establish it.
  *
  * - `absent`: there is none, and one can be generated at that path.
- * - `file`: a regular file inside the plugin, with its text.
+ * - `file`: a regular file inside the plugin, with its text. `edited` is set once a transform has
+ *   changed that text, or has created the file, in memory: the text then differs from what is on
+ *   disk and has to be written.
  * - `unusable`: something is at or on the way to that path that cannot be edited or replaced
  *   safely (a directory, a link, an unreadable file); `problem` completes the sentence
  *   "`<path>` ...".
  */
 export type CodexPolicyFileSource =
   | { readonly kind: 'absent' }
-  | { readonly kind: 'file'; readonly content: string }
+  | { readonly kind: 'file'; readonly content: string; readonly edited?: boolean }
   | { readonly kind: 'unusable'; readonly problem: string };
 
 /** One authored skill, as the transform needs it. */
@@ -317,6 +320,11 @@ export interface SourceSkill {
   readonly name: string;
   /** The parsed `SKILL.md`. */
   readonly file: SkillFile;
+  /**
+   * Whether `file` differs from the `SKILL.md` on disk because an earlier transform edited it for
+   * this host, so that it has to be written even when the audience changes nothing in it.
+   */
+  readonly fileEdited?: boolean;
   /** The declared audience, or `undefined` when the declaration cannot be used as written. */
   readonly declaration: SkillAudienceDeclaration | undefined;
   /** The skill's existing `agents/openai.yaml`. */
@@ -357,6 +365,8 @@ export interface HostAudienceResult {
   readonly changes: readonly HostFileChange[];
   readonly outcomes: readonly FeatureOutcome[];
   readonly findings: readonly Finding[];
+  /** The directories of the skills that are not part of this host's output. */
+  readonly leftOut: readonly string[];
 }
 
 /** What is built for one skill on one host, before names are checked against each other. */
@@ -429,7 +439,7 @@ function statesSourceKey(skill: SourceSkill): boolean {
  * says so, and a problem when the existing file cannot be edited safely. A `policy` key with no
  * value is an empty mapping waiting to be filled.
  */
-function codexPolicyFileContent(
+export function codexPolicyFileContent(
   existing: string | undefined,
 ): { readonly content: string | undefined } | { readonly problem: string } {
   const document = parseDocument(existing ?? '');
@@ -479,9 +489,10 @@ const AUTHORED_RESTRICTIONS = [
  * Reports, for one targeted host, hand-written Claude Code invocation keys that disagree with the
  * skill's declared audience.
  *
- * Host keys an author writes by hand are passed through unchanged; only the declared audience is
- * projected. Where a hand-written key restricts the skill differently from the declaration, the
- * outcome report, which describes the declared audience, would overstate what a host delivers.
+ * A host key an author writes by hand stays in the skill wherever the host keeps it; this transform
+ * projects the declared audience. Where a hand-written key restricts the skill differently from the
+ * declaration, the audience outcome, which describes the declared audience, would overstate what a
+ * host delivers.
  * Reports are scoped to targeted hosts (spec section 4.1), so each case belongs to the host where
  * it has an effect:
  *
@@ -492,12 +503,13 @@ const AUTHORED_RESTRICTIONS = [
  *   does not, so a restriction the author wrote is not carried here (spec section 3). A plugin
  *   built for Claude Code alone uses the key as documented and gets no finding.
  *
+ *   A host that carries the key in its own form is not such a host: the frontmatter transform has
+ *   then already moved the key out of the skill this function sees (Codex, for
+ *   `disable-model-invocation`), and nothing is reported.
+ *
  * Findings are `soft`. A skill whose declaration cannot be used is reported by the declaration's
  * reader instead.
  */
-// TODO: the grid records `disable-model-invocation` on Codex as relocated to `agents/openai.yaml`.
-// Once non-floor frontmatter is handled per host (unified model section 5.3), Codex should honour
-// the hand-written key instead of being warned about here.
 function authoredRestrictionFindings(
   skill: SourceSkill,
   audienceHost: AudienceHost,
@@ -664,6 +676,7 @@ export function projectAudienceForHost(
       ],
       outcomes: [],
       findings: [...projected.flatMap((item) => item.findings), ...conflicts],
+      leftOut: changes.flatMap((change) => (change.kind === 'remove' ? [change.path] : [])),
     };
   }
 
@@ -841,6 +854,7 @@ export function projectAudienceForHost(
     changes: orderedChanges(plans),
     outcomes,
     findings: [...outcomes.flatMap((outcome) => outcome.findings), ...conflicts],
+    leftOut: plans.filter((plan) => !plan.emitted).map((plan) => plan.skill.dir),
   };
 }
 
@@ -964,7 +978,7 @@ function checkPrefixedNames(
  * The changes that carry every planned skill into a host's output, in an order that can be applied
  * one change at a time: removals first, so that a left-out skill's path is free; then moves, each
  * directory moved away before another is moved onto its path; then writes, at the paths the moves
- * produced.
+ * produced. Each file is written at most once, with everything every transform changed in it.
  */
 function orderedChanges(plans: readonly SkillPlan[]): HostFileChange[] {
   const removes: HostFileChange[] = [];
@@ -986,14 +1000,26 @@ function orderedChanges(plans: readonly SkillPlan[]): HostFileChange[] {
       ...(plan.prefixed ? { name: plan.outputName } : {}),
       ...(plan.frontmatterKey !== undefined ? { key: plan.frontmatterKey } : {}),
     });
-    if (plan.prefixed || plan.frontmatterKey !== undefined || statesSourceKey(skill)) {
+    if (
+      plan.prefixed ||
+      plan.frontmatterKey !== undefined ||
+      statesSourceKey(skill) ||
+      skill.fileEdited === true
+    ) {
       writes.push({ kind: 'write', path: `${dir}/SKILL.md`, content });
     }
-    if (plan.policyFileContent !== undefined) {
+    // One write holds every edit to the policy file: the audience's own is computed from the text
+    // an earlier transform left, and that text is written as it stands when the audience adds
+    // nothing to it.
+    const policyFile = skill.codexPolicyFile;
+    const policyFileContent =
+      plan.policyFileContent ??
+      (policyFile.kind === 'file' && policyFile.edited === true ? policyFile.content : undefined);
+    if (policyFileContent !== undefined) {
       writes.push({
         kind: 'write',
         path: `${dir}/${CODEX_POLICY_FILE}`,
-        content: plan.policyFileContent,
+        content: policyFileContent,
       });
     }
   }

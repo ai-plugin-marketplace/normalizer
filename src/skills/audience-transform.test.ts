@@ -654,7 +654,19 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
       changes: [],
       outcomes: [],
       findings: [],
+      leftOut: [],
     });
+  });
+
+  // §3: a restricted skill is left out there; the result names the skills that are not emitted.
+  it('names the directories of the skills it leaves out', () => {
+    const result = projectAudience(
+      GRID,
+      undefined,
+      [named('plain'), named('deploy', 'audience: user\n'), named('triage', 'audience: agent\n')],
+      PLUGIN,
+    );
+    expect(result.leftOut).toEqual(['skills/deploy', 'skills/triage']);
   });
 });
 
