@@ -18,7 +18,7 @@
  */
 
 import { isMap, isScalar, parseDocument } from 'yaml';
-import type { Document } from 'yaml';
+import type { Document, Pair } from 'yaml';
 
 /** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
 const BOM = '﻿';
@@ -92,7 +92,9 @@ export function parseSkillFile(content: string): SkillFileParseResult {
     }
     return { ok: true, file: { frontmatter: undefined, body: content, bom: false, eol: '\n' } };
   }
-  const frontmatter = parseDocument(match[2] ?? '');
+  // Problems are returned to the caller. The YAML library would otherwise also print a process
+  // warning when plain values are read from a document with an unusual key.
+  const frontmatter = parseDocument(match[2] ?? '', { logLevel: 'error' });
   const firstError = frontmatter.errors[0];
   if (firstError !== undefined) {
     return { ok: false, problem: `frontmatter is not valid YAML: ${firstError.message}` };
@@ -128,7 +130,21 @@ export function frontmatterValues(file: SkillFile): Readonly<Record<string, unkn
 export function removeFrontmatterKey(frontmatter: Document, key: string): void {
   const map = frontmatter.contents;
   if (!isMap(map)) return;
-  const index = map.items.findIndex((pair) => isScalar(pair.key) && pair.key.value === key);
+  removeFrontmatterPair(
+    frontmatter,
+    map.items.find((pair) => isScalar(pair.key) && pair.key.value === key),
+  );
+}
+
+/**
+ * Removes one top-level entry from a frontmatter document, whatever its key is (a key need not be
+ * a plain string). A comment written above the entry is kept as {@link removeFrontmatterKey}
+ * describes. An entry that is not in the document, or `undefined`, changes nothing.
+ */
+export function removeFrontmatterPair(frontmatter: Document, pair: Pair | undefined): void {
+  const map = frontmatter.contents;
+  if (!isMap(map) || pair === undefined) return;
+  const index = map.items.indexOf(pair);
   const removed = map.items[index];
   if (removed === undefined) return;
   const comment = isScalar(removed.key) ? removed.key.commentBefore : undefined;

@@ -499,11 +499,43 @@ describe('frontmatterHandling', () => {
     });
   });
 
+  // Claude Code: "Claude Code ignores a field it doesn't recognize without reporting an error."
   it('emits an unlisted key on Claude Code', () => {
-    expect(frontmatterHandling(grid, 'claude-code', 'paths')).toMatchObject({
+    expect(frontmatterHandling(grid, 'claude-code', 'x-team-owner')).toMatchObject({
       handling: 'emit',
       basis: 'unlisted',
     });
+  });
+
+  it('lists every key of the Claude Code frontmatter reference as emitted', () => {
+    // https://code.claude.com/docs/en/skills.md#frontmatter-reference
+    for (const key of [
+      'name',
+      'description',
+      'when_to_use',
+      'argument-hint',
+      'arguments',
+      'disable-model-invocation',
+      'user-invocable',
+      'allowed-tools',
+      'disallowed-tools',
+      'model',
+      'effort',
+      'context',
+      'agent',
+      'background',
+      'hooks',
+      'paths',
+      'shell',
+      'metadata',
+      'license',
+      'compatibility',
+    ]) {
+      expect(frontmatterHandling(grid, 'claude-code', key), key).toMatchObject({
+        handling: 'emit',
+        basis: 'listed',
+      });
+    }
   });
 
   it('relocates disable-model-invocation on Codex', () => {
@@ -513,12 +545,36 @@ describe('frontmatterHandling', () => {
     });
   });
 
-  it('gives no answer on Codex for an unlisted key, whose treatment is not established', () => {
-    expect(frontmatterHandling(grid, 'codex', 'paths')).toBeUndefined();
+  // Codex deserializes `name`, `description` and `metadata` and skips every other key.
+  it('emits the keys Codex reads, as listed keys', () => {
+    for (const key of ['name', 'description', 'metadata']) {
+      expect(frontmatterHandling(grid, 'codex', key), key).toMatchObject({
+        handling: 'emit',
+        basis: 'listed',
+      });
+    }
+  });
+
+  it('emits a key Codex does not read, by the rule for unlisted keys', () => {
+    expect(frontmatterHandling(grid, 'codex', 'paths')).toMatchObject({
+      handling: 'emit',
+      basis: 'unlisted',
+    });
+  });
+
+  it('gives no answer for an unlisted key where the rule for unlisted keys is not established', () => {
+    const unestablished = editedGrid((g) => {
+      delete g.hosts.codex.skills.frontmatter.unlisted;
+    });
+    expect(frontmatterHandling(unestablished, 'codex', 'paths')).toBeUndefined();
   });
 
   it('does not treat inherited object properties as listed keys', () => {
-    expect(frontmatterHandling(grid, 'codex', 'toString')).toBeUndefined();
+    expect(frontmatterHandling(grid, 'codex', 'toString')).toMatchObject({ basis: 'unlisted' });
+    const unestablished = editedGrid((g) => {
+      delete g.hosts.codex.skills.frontmatter.unlisted;
+    });
+    expect(frontmatterHandling(unestablished, 'codex', 'toString')).toBeUndefined();
   });
 
   it('selects a per-scope override and requires the scope', () => {

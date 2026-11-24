@@ -138,7 +138,7 @@
     "frontmatter": {
       "unlisted": {
         "handling": "emit",
-        "detail": "Claude Code reads the keys in its frontmatter reference, which extends the Agent Skills fields; the build keeps keys the grid does not list.",
+        "detail": "Claude Code reads the keys in its frontmatter reference, which extends the Agent Skills fields, and ignores a key it does not recognise without reporting an error; the build keeps keys the grid does not list.",
         "evidence": [
           {
             "kind": "documentation",
@@ -199,6 +199,146 @@
           ]
         },
         "context": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "name": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "description": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "when_to_use": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "arguments": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "disallowed-tools": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "effort": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "agent": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "background": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "hooks": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "paths": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "shell": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "metadata": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "license": {
+          "handling": "emit",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/skills.md#frontmatter-reference",
+              "date": "2026-11-23"
+            }
+          ]
+        },
+        "compatibility": {
           "handling": "emit",
           "evidence": [
             {

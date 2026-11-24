@@ -515,7 +515,25 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     expect(hostFor(hosts, 'claude').findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'skill-audience-conflict'],
     ]);
-    expect(hostFor(hosts, 'codex').findings).toEqual([]);
+    // Codex does not read the key: the user, whom it would keep out, can invoke the skill there.
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+    expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.findings[0]?.message).toContain('"user-invocable"');
+  });
+
+  it('reports that contradiction on Codex when Codex is the only target', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\nuser-invocable: false\n'),
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(hostFor(hosts, 'codex').findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
   });
 
   describe('a hand-written disable-model-invocation: true with no audience (§4.1)', () => {
@@ -543,23 +561,20 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
       expect(hosts.map((host) => host.findings)).toEqual([[], []]);
     });
 
-    it('is reported on each other targeted host, naming it, when Claude Code is targeted too', () => {
+    it('is reported on another targeted host that does not carry it, when Claude Code is targeted too', () => {
       const { hosts, findings } = projectPluginForHosts({
         pluginDir,
         targets: ['claude', 'codex', 'gemini'],
       });
       expect(findings).toEqual([]);
       expect(hostFor(hosts, 'claude').findings).toEqual([]);
-      for (const [target, label] of [
-        ['codex', 'Codex'],
-        ['gemini', 'Gemini CLI'],
-      ] as const) {
-        const host = hostFor(hosts, target);
-        expect(host.findings.map((f) => [f.severity, f.code])).toEqual([
-          ['soft', 'skill-audience-conflict'],
-        ]);
-        expect(host.findings[0]?.message).toContain(`"deploy" on ${label}`);
-      }
+      const gemini = hostFor(hosts, 'gemini');
+      expect(gemini.findings.map((f) => [f.severity, f.code])).toEqual([
+        ['soft', 'skill-audience-conflict'],
+      ]);
+      expect(gemini.findings[0]?.message).toContain('"deploy" on Gemini CLI');
+      // Codex carries the key in its own form (§5.3), so the restriction holds there too.
+      expect(hostFor(hosts, 'codex').findings).toEqual([]);
     });
   });
 
@@ -822,5 +837,164 @@ describe('hostForTarget', () => {
 
   it('rejects a target that is not a HostTarget', () => {
     expect(() => hostForTarget('windsurf' as HostTarget)).toThrow('Unknown host target: windsurf');
+  });
+});
+
+// §5.3: each frontmatter key is kept, relocated or removed per host. Codex reads its invocation
+// policy from `agents/openai.yaml` beside the skill, not from `SKILL.md`; Claude Code accepts every
+// key of its frontmatter reference.
+describe('projectPluginForHosts: hand-written frontmatter keys per host (§5.3)', () => {
+  const MANUAL =
+    'disable-model-invocation: true\nallowed-tools: Bash(git *)\nmodel: inherit\nx-owner: ops\n';
+
+  it('Codex gets the invocation policy in agents/openai.yaml; Claude Code keeps the source', () => {
+    write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', MANUAL));
+    write(pluginDir, 'skills/deploy/agents/openai.yaml', 'interface:\n  display_name: Deploy\n');
+    write(pluginDir, 'skills/plain/SKILL.md', skillMd('plain'));
+    const { hosts, findings } = projectPluginForHosts({
+      pluginDir,
+      targets: ['claude', 'codex', 'cursor'],
+    });
+    expect(findings).toEqual([]);
+
+    const claude = hostFor(hosts, 'claude');
+    expect(claude.changes).toEqual([]);
+    expect(claude.findings).toEqual([]);
+    expect(claude.outcomes.map((o) => o.feature)).toEqual(['skills.audience', 'skills.audience']);
+
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings).toEqual([]);
+    expect(codex.outcomes.map((o) => [o.feature, o.subject, o.host, o.implementation])).toEqual([
+      ['skills.audience', 'deploy', 'codex', 'native'],
+      ['skills.audience', 'plain', 'codex', 'native'],
+      ['skills.frontmatter', 'deploy#disable-model-invocation', 'codex', 'native'],
+    ]);
+    const out = applyTo(codex);
+    expect(tree(out)).toEqual(tree(pluginDir));
+    expect(read(out, 'skills/deploy/SKILL.md')).toBe(
+      skillMd('deploy', 'allowed-tools: Bash(git *)\nmodel: inherit\nx-owner: ops\n'),
+    );
+    expect(read(out, 'skills/deploy/agents/openai.yaml')).toBe(
+      'interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n',
+    );
+    expect(read(out, 'skills/plain/SKILL.md')).toBe(skillMd('plain'));
+
+    // A target the model does not cover: the keys are left as written, and the restriction that
+    // Claude Code applies and Cursor does not is a warning there.
+    const cursor = hostFor(hosts, 'cursor');
+    expect(cursor.changes).toEqual([]);
+    expect(cursor.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+  });
+
+  it('a user-only audience beside the hand-written key gives Codex one write per file', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\ndisable-model-invocation: true\n'),
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.changes.map((c) => (c.kind === 'move' ? c.to : c.path))).toEqual([
+      'skills/deploy/SKILL.md',
+      'skills/deploy/agents/openai.yaml',
+    ]);
+    const out = applyTo(codex);
+    expect(read(out, 'skills/deploy/SKILL.md')).toBe(skillMd('deploy'));
+    expect(read(out, 'skills/deploy/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
+    expect(read(applyTo(hostFor(hosts, 'claude')), 'skills/deploy/SKILL.md')).toBe(
+      skillMd('deploy', 'disable-model-invocation: true\n'),
+    );
+  });
+
+  it('leaves the skill out of Codex, without throwing, when the policy cannot be written (§3)', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: true\n'),
+    );
+    write(pluginDir, 'skills/deploy/agents/openai.yaml/keep.txt', 'a directory, not a file\n');
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['hard', 'source-unreadable'],
+    ]);
+    expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.outcomes.map((o) => [o.feature, o.subject, o.implementation, o.fidelity])).toEqual(
+      [
+        ['skills.audience', 'deploy', 'unavailable', ['omitted']],
+        ['skills.frontmatter', 'deploy#disable-model-invocation', 'unavailable', ['omitted']],
+      ],
+    );
+    expect(codex.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(fs.existsSync(path.join(applyTo(codex), 'skills', 'deploy'))).toBe(false);
+  });
+});
+
+// Claude Code reads `yes`, `on` and `1` as true. Codex does not read `paths`, `disallowed-tools` or
+// `user-invocable` at all, and a hand-written `agents/openai.yaml` is the statement about Codex.
+describe('projectPluginForHosts: restrictions written by hand, on Codex alone (§3, §5.3)', () => {
+  it('carries a boolean written as yes, and warns about restricting keys Codex does not read', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: yes\npaths: "infra/**"\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-frontmatter-unenforced'],
+    ]);
+    expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.findings[0]?.message).toContain('"paths"');
+    const out = applyTo(codex);
+    expect(read(out, 'skills/deploy/SKILL.md')).toBe(skillMd('deploy', 'paths: "infra/**"\n'));
+    expect(read(out, 'skills/deploy/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
+  });
+
+  it('keeps a hand-written agents/openai.yaml that allows implicit invocation, with a warning', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: true\n'),
+    );
+    write(
+      pluginDir,
+      'skills/deploy/agents/openai.yaml',
+      'policy:\n  allow_implicit_invocation: true\n',
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.changes).toEqual([]);
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+  });
+
+  it('warns that an agent-only skill kept under the prefix can only be invoked by the user', () => {
+    write(
+      pluginDir,
+      'skills/triage/SKILL.md',
+      skillMd(
+        'triage',
+        'audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n',
+      ),
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-widened'],
+      ['soft', 'skill-audience-conflict'],
+    ]);
+    expect(read(applyTo(codex), 'skills/agent-only-triage/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
   });
 });

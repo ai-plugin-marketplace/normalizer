@@ -44,9 +44,10 @@ const cursorHooksJson = convertClaudeHooksYamlToCursorJson(hooksYamlSource);
 const findings: Finding[] = validateClaudePlugin('/path/to/plugin');
 ```
 
-To carry a plugin's skill audience declarations (`audience` and `audience-fallback` in `SKILL.md`
-frontmatter) to each host it targets, call `projectPluginForHosts`. It writes nothing: it returns the
-file changes that produce each host's form, one outcome per skill and host, and the findings.
+To carry a plugin's skills to each host it targets, call `projectPluginForHosts`. It projects the
+skill audience declarations (`audience` and `audience-fallback` in `SKILL.md` frontmatter) and the
+other frontmatter keys. It writes nothing: it returns the file changes that produce each host's form,
+the outcome of each feature per skill and host, and the findings.
 
 ```ts
 import { projectPluginForHosts } from '@ai-plugin-marketplace/normalizer';
@@ -58,7 +59,7 @@ const { hosts, findings } = projectPluginForHosts({
 
 for (const host of hosts) {
   // host.changes: ordered `write`, `remove` and `move` changes, relative to the plugin's root.
-  // host.outcomes: how each skill's audience is delivered on this host.
+  // host.outcomes: how each skill's audience, and each key the host does not keep, is delivered.
   // host.findings: a `hard` finding fails the build for this host; `soft` findings are warnings.
 }
 ```
@@ -68,6 +69,44 @@ a target to that name, use `hostForTarget('claude')` (returns `'claude-code'`); 
 `undefined` for a target the model does not cover yet, such as `cursor` or `vercel`. On those
 targets a skill restricted to the user or to the agent is left out with a warning, except on Vercel
 Skills, which installs from the authored source and so keeps the skill with a warning instead.
+
+### Skill frontmatter per host
+
+Hosts read different `SKILL.md` frontmatter keys. For Claude Code and Codex, the projection keeps,
+relocates or removes each key an author wrote, as the host requires:
+
+| Key                               | Claude Code | Codex                                                                         |
+| --------------------------------- | ----------- | ----------------------------------------------------------------------------- |
+| `audience`, `audience-fallback`   | removed     | removed                                                                       |
+| `disable-model-invocation: true`  | kept        | moved to `agents/openai.yaml` as `policy.allow_implicit_invocation: false`    |
+| `disable-model-invocation: false` | kept        | kept; it states the Codex default, and Codex ignores the key                  |
+| every other key                   | kept        | kept; Codex reads `name`, `description` and `metadata` and ignores the others |
+
+- An existing `agents/openai.yaml` keeps its other content. Each file is written at most once per
+  host, also when the declared audience changes it too.
+- `disable-model-invocation` is read as Claude Code reads a boolean field: `yes`, `on` and `1` state
+  true, `no`, `off` and `0` state false, in any letter case. Any other value, including another
+  spelling of those numbers such as `1.0`, is kept with a warning.
+- If the existing `agents/openai.yaml` itself states `policy.allow_implicit_invocation: true`, that
+  file is the statement about Codex: it is kept, `disable-model-invocation` is not carried over, and
+  a `skill-audience-conflict` warning names both. A declared `audience: user` overrides the file.
+- A relocated or removed key is reported as an outcome with the feature `skills.frontmatter` and
+  the subject `<skill>#<key>`.
+- A key that a host does not accept is removed with a warning (`skill-frontmatter-removed`).
+- A key that restricts the skill (`disallowed-tools`, `paths`, `disable-model-invocation`,
+  `user-invocable`) is never lost silently:
+  - where a host does not accept it, or `agents/openai.yaml` cannot be edited to carry it, the skill
+    is left out of that host and the build fails for it with a `hard` finding;
+  - where a host keeps the key but does not read it, the restriction does not apply there, and a
+    `skill-frontmatter-unenforced` warning says so. On Codex that is `paths`, `disallowed-tools` and
+    `user-invocable: false`. A `paths` or `disallowed-tools` key with no value or an empty list
+    restricts nothing and is not reported;
+  - where a skill also declares an `audience` of `user` or `agent`, the host is built from that
+    declaration. An invocation key the host does not read is then not reported when it restricts
+    the skill to the declared audience, and is a `skill-audience-conflict` warning when it restricts
+    it to the other one (`audience: user` with `user-invocable: false` on Codex).
+- No host this package builds for removes a key today.
+- For Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills, the keys are left as written.
 
 The full public surface is recorded in [`api-report/normalizer.api.md`](api-report/normalizer.api.md).
 
