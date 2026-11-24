@@ -98,6 +98,19 @@
  * @public
  */
 export type FindingCode =
+  | 'hook-power-unavailable'
+  | 'hook-fallback-applied'
+  | 'hook-omitted'
+  | 'hook-failure-policy-required'
+  | 'hook-failure-policy-unused'
+  | 'hook-failure-unguarded'
+  | 'hook-host-version-required'
+  | 'hook-rewrite-block'
+  | 'hook-context-limit'
+  | 'hook-fallback-unused'
+  | 'hook-declaration-invalid'
+  | 'hook-source-conflict'
+  | 'hook-legacy-source'
   | 'schema-invalid'
   | 'name-consistency'
   | 'metadata-dir-isolation'
