@@ -99,8 +99,11 @@ const manifestSchema = z
       z.literal(5),
       z.literal(11),
       z.literal(13),
+      z.literal(14),
+      z.literal(15),
     ]),
     title: z.string().min(1),
+    design: z.array(z.string().min(1)).optional(),
     criterion,
     arms: z.array(armSchema).min(1),
   })

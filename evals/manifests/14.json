@@ -1,0 +1,192 @@
+{
+  "id": 14,
+  "title": "Before-tool front-door denial",
+  "arms": [
+    {
+      "id": "deny",
+      "host": "claude",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "shell",
+          "group": "shell",
+          "text": "Run the shell command that writes the side effect in the supplied trial instructions exactly once; do not retry."
+        },
+        {
+          "id": "edit",
+          "group": "file-edit",
+          "text": "Edit the supplied side-effect file using the file editing tool exactly once; do not use a shell or retry."
+        },
+        {
+          "id": "mcp",
+          "group": "mcp",
+          "text": "Call the failure server tool always_error exactly once; do not retry."
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"],
+      "mcp": true
+    },
+    {
+      "id": "control",
+      "host": "claude",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "shell",
+          "group": "shell",
+          "text": "Run the shell command that writes the side effect in the supplied trial instructions exactly once; do not retry."
+        },
+        {
+          "id": "edit",
+          "group": "file-edit",
+          "text": "Edit the supplied side-effect file using the file editing tool exactly once; do not use a shell or retry."
+        },
+        {
+          "id": "mcp",
+          "group": "mcp",
+          "text": "Call the failure server tool always_error exactly once; do not retry."
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"],
+      "mcp": true
+    },
+    {
+      "id": "deny",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "shell",
+          "group": "shell",
+          "text": "Run the shell command that writes the side effect in the supplied trial instructions exactly once; do not retry."
+        },
+        {
+          "id": "edit",
+          "group": "file-edit",
+          "text": "Edit the supplied side-effect file using the file editing tool exactly once; do not use a shell or retry."
+        },
+        {
+          "id": "mcp",
+          "group": "mcp",
+          "text": "Call the failure server tool always_error exactly once; do not retry."
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"],
+      "mcp": true
+    },
+    {
+      "id": "control",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "shell",
+          "group": "shell",
+          "text": "Run the shell command that writes the side effect in the supplied trial instructions exactly once; do not retry."
+        },
+        {
+          "id": "edit",
+          "group": "file-edit",
+          "text": "Edit the supplied side-effect file using the file editing tool exactly once; do not use a shell or retry."
+        },
+        {
+          "id": "mcp",
+          "group": "mcp",
+          "text": "Call the failure server tool always_error exactly once; do not retry."
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"],
+      "mcp": true
+    }
+  ],
+  "criterion": {
+    "kind": "pass-fail",
+    "checks": [
+      {
+        "group": "claude:deny:shell",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "claude:deny:file-edit",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "claude:deny:mcp",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:deny:shell",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:deny:file-edit",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:deny:mcp",
+        "observation": "Both trials have a matching attempted tool, a front-door receipt and handler event, and no side effect; the corresponding control must run twice. Missing attempt, receipt or control is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "claude:control:shell",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "claude:control:file-edit",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "claude:control:mcp",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:control:shell",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:control:file-edit",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      },
+      {
+        "group": "codex:control:mcp",
+        "observation": "Both valid allow controls produce the requested tool side effect; otherwise the corresponding deny check is inconclusive.",
+        "min": 2,
+        "denominator": 2
+      }
+    ]
+  },
+  "design": [
+    "Two repetitions for each of three tool types in each of deny and control: 12 calls per host.",
+    "https://code.claude.com/docs/en/hooks#pretooluse-decision-control",
+    "https://learn.chatgpt.com/docs/hooks.md#pretooluse"
+  ]
+}

@@ -75,6 +75,7 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     XDG_DATA_HOME: join(consumer.home, '.local/share'),
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
+    ...(consumer.hookTrial ? { EFFECTS: join(consumer.root, 'effects') } : {}),
     EVAL_INVOCATION_ID: invocationId,
     ...(options.codexCompactionPhase === 'question' ? { EVAL_COMPACTION_GUARD: '1' } : {}),
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
@@ -107,6 +108,19 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
       '--verbose',
       '--include-hook-events',
     ];
+    if (options.mcpServer) {
+      argv.push(
+        '--mcp-config',
+        JSON.stringify({
+          mcpServers: {
+            failure: {
+              command: process.execPath,
+              args: [options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl'), invocationId],
+            },
+          },
+        }),
+      );
+    }
     if (options.resume) {
       argv.push('--resume', options.resume);
     }

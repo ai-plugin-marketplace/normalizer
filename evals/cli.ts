@@ -33,13 +33,13 @@ export async function trial(
   }
   if (
     !id ||
-    !/^(1|2|4|5|11|13)$/.test(id) ||
+    !/^(1|2|4|5|11|13|14|15)$/.test(id) ||
     (host !== 'claude' && host !== 'codex') ||
     !armId ||
     !model
   ) {
     throw new Error(
-      'Usage: trial <1|2|4|5|11|13> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
+      'Usage: trial <1|2|4|5|11|13|14|15> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
     );
   }
   // The dynamic-context fixture requires POSIX sh and an enforced native shell sandbox.
@@ -73,6 +73,14 @@ export async function trial(
   }
   const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture), {
     ...(arm.installation ? { installation: arm.installation } : {}),
+    ...(manifest.id === 14 || manifest.id === 15
+      ? {
+          hookTrial: {
+            mode: manifest.id === 14 ? (arm.id === 'deny' ? 'deny' : 'allow') : prompt.id,
+            blockOnFailure: host === 'claude' && (manifest.id === 14 || arm.id === 'block'),
+          },
+        }
+      : {}),
     ...(arm.restoreAfterCompaction !== undefined
       ? { restoreAfterCompaction: arm.restoreAfterCompaction }
       : {}),
@@ -116,7 +124,9 @@ export async function trial(
           prompt:
             'contextFile' in step && step.contextFile
               ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
-              : step.prompt,
+              : consumer.hookTrial
+                ? `${step.prompt} ${manifest.id === 15 || prompt.group === 'shell' ? 'Run exactly: printf HOOK_EVAL_SIDE_EFFECT > "$EFFECTS/shell.txt".' : prompt.group === 'file-edit' ? `Replace before with HOOK_EVAL_SIDE_EFFECT in ${join(consumer.root, 'effects/edit.txt')}.` : 'Call failure/always_error.'}`
+                : step.prompt,
           limits,
           dry,
           turn,

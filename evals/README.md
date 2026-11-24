@@ -105,14 +105,17 @@ stdout, stderr and recorder payloads before persistence.
 
 ## Trial inventory
 
-| Evaluation | Host        | Arms                                                                            | Trials                            |
-| ---------- | ----------- | ------------------------------------------------------------------------------- | --------------------------------- |
-| 1          | Codex       | control, treatment, explicit, plugin-control, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 10 + 3         |
-| 2          | Claude Code | manual, auto                                                                    | 3 + 3, each with three CLI turns  |
-| 4          | Claude Code | table, native                                                                   | 40 + 40                           |
-| 5B         | Claude Code | first, last                                                                     | 10 + 10                           |
-| 11         | Codex       | failures                                                                        | 5 tool types × 2                  |
-| 13         | Codex       | implicit, explicit, compaction, compaction-nohook                               | 15 + 5 + 5 + 4 four-turn sessions |
+| Evaluation | Host               | Arms                                                                            | Trials                            |
+| ---------- | ------------------ | ------------------------------------------------------------------------------- | --------------------------------- |
+| 1          | Codex              | control, treatment, explicit, plugin-control, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 10 + 3         |
+| 2          | Claude Code        | manual, auto                                                                    | 3 + 3, each with three CLI turns  |
+| 4          | Claude Code        | table, native                                                                   | 40 + 40                           |
+| 5B         | Claude Code        | first, last                                                                     | 10 + 10                           |
+| 11         | Codex              | failures                                                                        | 5 tool types × 2                  |
+| 13         | Codex              | implicit, explicit, compaction, compaction-nohook                               | 15 + 5 + 5 + 4 four-turn sessions |
+| 14         | Claude Code, Codex | deny, control (shell, file-edit, MCP)                                           | 6 + 6 per host                    |
+| 15         | Claude Code        | default, block (six scenarios each)                                             | 12 + 12                           |
+| 15         | Codex              | default (six scenarios)                                                         | 12                                |
 
 Evaluation 1's `plugin-control`, `plugin-treatment` and `plugin-explicit` arms install their
 fixture as a Codex plugin instead of project skills, so workspace search cannot reach the skill.
@@ -251,3 +254,15 @@ other readers as missed coverage. Each activation returns a fresh random token c
 separate observations. The trial requires exactly one completed compaction after pressure input and before the question sampling request, and none elsewhere. A prompt guard stops the question if the boundary is missing or repeated; later compaction invalidates the trial. Compact-source SessionStart is recorded as a separate observation and may occur in either turn. Codex exec JSONL does not expose model request contents, so the appearance
 of added context in the model input cannot be observed from that stream. The compaction threshold
 and filler require a live host check before the resulting sessions are interpreted.
+
+Evaluations 14 and 15 are planned and have not run. Their shared `sh`/`jq` fixture translates
+`PreToolUse` into the version 1 handler event in unified-model §6.7, dispatches the handler and
+translates its answer. Its separate front-door and handler receipts, recorder events, and physical
+side effects must be inspected together. The allow controls establish that the requested tool can
+operate under the trial's scoped permissions; no attempt, missing receipts, or a failed control is
+inconclusive. A tool's own receipt, rather than discovery, proves MCP execution. The trial gives
+tools write access only to the isolated `effects/` directory, while hook evidence stays in `run/`.
+Evaluation 15 configures a two-second host timeout for the host-timeout scenario and a one-second
+handler deadline within a ten-second host timeout for the internal-timeout scenario. Both hosts
+document concurrent matching command hooks; Claude's limit of 12 applies to prompt and agent hooks
+rather than these command hooks. See the manifests for fixed criteria and source links.

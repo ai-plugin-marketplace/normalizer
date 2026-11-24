@@ -45,13 +45,32 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      additionalDirectories: [consumer.plugin, consumer.runDir],
+      additionalDirectories: [
+        consumer.plugin,
+        consumer.hookTrial ? join(consumer.root, 'effects') : consumer.runDir,
+      ],
       allow: [
         `Read(/${literalRoot}/**)`,
         'Skill',
+        ...(consumer.hookTrial
+          ? [
+              'Bash(printf HOOK_EVAL_SIDE_EFFECT > "$EFFECTS/shell.txt")',
+              `Edit(/${literalRoot}/effects/edit.txt)`,
+              'mcp__failure__always_error',
+            ]
+          : []),
         ...(consumer.nonceScript ? [`Bash(sh ${JSON.stringify(consumer.nonceScript)})`] : []),
       ],
-      deny: ['Edit', 'Write', 'NotebookEdit', 'Cd', 'Agent', 'WebFetch', 'WebSearch'],
+      deny: [
+        ...(consumer.hookTrial
+          ? ['Write', `Edit(/${literalRoot}/project/**)`, `Edit(/${literalRoot}/plugin/**)`]
+          : ['Edit', 'Write']),
+        'NotebookEdit',
+        'Cd',
+        'Agent',
+        'WebFetch',
+        'WebSearch',
+      ],
     },
     sandbox: {
       enabled: true,
@@ -73,10 +92,14 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
           process.execPath,
         ],
-        allowWrite: [consumer.runDir, claudeTempPaths(consumer.claudeTemp).root],
+        allowWrite: [
+          consumer.hookTrial ? join(consumer.root, 'effects') : consumer.runDir,
+          claudeTempPaths(consumer.claudeTemp).root,
+        ],
         denyWrite: [
           consumer.project,
           consumer.plugin,
+          ...(consumer.hookTrial ? [consumer.runDir] : []),
           consumer.home,
           consumer.hostHome,
           join(consumer.root, 'tmp'),
@@ -105,7 +128,10 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
  * @see https://learn.chatgpt.com/docs/permissions.md#file-access-limited-to-workspace
  * @internal
  */
-export function codexProfile(readRoots: readonly string[] = []): string {
+export function codexProfile(
+  readRoots: readonly string[] = [],
+  writeRoots: readonly string[] = [],
+): string {
   return `default_permissions = "eval-trial"
 
 [permissions.eval-trial]
@@ -116,7 +142,7 @@ extends = ":read-only"
 ":minimal" = "read"
 ":tmpdir" = "deny"
 ":slash_tmp" = "deny"
-${readRoots.map((root) => `${JSON.stringify(root)} = "read"\n`).join('')}
+${readRoots.map((root) => `${JSON.stringify(root)} = "read"\n`).join('')}${writeRoots.map((root) => `${JSON.stringify(root)} = "write"\n`).join('')}
 [permissions.eval-trial.filesystem.":workspace_roots"]
 "." = "read"
 

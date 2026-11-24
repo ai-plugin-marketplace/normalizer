@@ -22,6 +22,8 @@ export interface IConsumer {
    * project skills and outside it for plugin installations, so dry runs can state which applies.
    */
   readonly skills: string;
+  /** Isolated side effects and hook configuration for before-tool trials. */
+  readonly hookTrial?: { readonly mode: string; readonly blockOnFailure: boolean };
 }
 
 /**
@@ -34,6 +36,8 @@ type SkillInstallation = 'project' | 'plugin';
 /** Arm-level choices that change what the builder installs, never how evidence is judged. @internal */
 export interface IConsumerOptions {
   readonly installation?: SkillInstallation;
+  /** Explicit experiment treatment; other consumer isolation remains unchanged. */
+  readonly hookTrial?: { readonly mode: string; readonly blockOnFailure: boolean };
   /**
    * Dynamic-context fixtures re-surface the latest activation token on compact-source
    * `SessionStart` unless this is false. Activation projection is unaffected.

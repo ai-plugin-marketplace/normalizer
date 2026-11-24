@@ -70,7 +70,13 @@ export function hookConfig(
   recorder: string,
   log: string,
 ): {
-  hooks: Record<string, { matcher?: string; hooks: { type: 'command'; command: string }[] }[]>;
+  hooks: Record<
+    string,
+    {
+      matcher?: string;
+      hooks: { type: 'command'; command: string; timeout?: number; onFailure?: 'block' }[];
+    }[]
+  >;
 } {
   return {
     hooks: Object.fromEntries(
