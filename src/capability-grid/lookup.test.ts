@@ -311,7 +311,7 @@ describe('skillSupport', () => {
     expect(answer.verified).toBe(false);
     expect(answer.enabledByDefault).toBe(false);
     expect(answer.failedEvaluations).toEqual([
-      expect.objectContaining({ ref: 'evals/manifests/1.json', arm: 'treatment', result: 'fail' }),
+      expect.objectContaining({ ref: 'evals/results/1.md', arm: 'treatment', result: 'fail' }),
     ]);
   });
 
