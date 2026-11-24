@@ -125,7 +125,10 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
  * System runtime exceptions come from Codex's documented :minimal set; temporary siblings stay denied.
  * `readRoots` are absolute directories outside the workspace that a trial must still be able to
  * read, such as an installed plugin's root; every other path outside the workspace stays denied.
+ * Shell tools must not inherit credentials even when the host authenticates from its environment.
  * @see https://learn.chatgpt.com/docs/permissions.md#file-access-limited-to-workspace
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/protocol/src/config_types.rs
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/features/src/lib.rs
  * @internal
  */
 export function codexProfile(
@@ -133,6 +136,10 @@ export function codexProfile(
   writeRoots: readonly string[] = [],
 ): string {
   return `default_permissions = "eval-trial"
+
+[shell_environment_policy]
+ignore_default_excludes = false
+exclude = ["*KEY*", "*TOKEN*", "*SECRET*"]
 
 [permissions.eval-trial]
 extends = ":read-only"

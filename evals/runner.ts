@@ -83,7 +83,9 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     EVAL_INVOCATION_ID: invocationId,
     ...(options.codexCompactionPhase === 'question' ? { EVAL_COMPACTION_GUARD: '1' } : {}),
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
-    [credentials[host]]: source[credentials[host]],
+    ...(host === 'codex' && consumer.hookTrial
+      ? {}
+      : { [credentials[host]]: source[credentials[host]] }),
   };
   let argv: string[];
   if (host === 'claude') {
@@ -217,12 +219,15 @@ async function observerText(file: string): Promise<string> {
 }
 
 /** Serialize redacted launch input and environment names; never serialize a launch plan directly. @internal */
-export function dryRun(plan: ILaunchPlan): string {
-  const secrets = Object.values(plan.env).filter(
-    (value): value is string =>
-      typeof value === 'string' &&
-      (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
-  );
+export function dryRun(plan: ILaunchPlan, additionalSecrets: readonly string[] = []): string {
+  const secrets = [
+    ...additionalSecrets,
+    ...Object.values(plan.env).filter(
+      (value): value is string =>
+        typeof value === 'string' &&
+        (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
+    ),
+  ];
   return JSON.stringify(
     {
       binary: plan.binary,
@@ -245,7 +250,7 @@ export function dryRun(plan: ILaunchPlan): string {
 export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Promise<string> {
   const plan = launchPlan(options, source);
   if (options.dry) {
-    return dryRun(plan);
+    return dryRun(plan, [source[credentials[options.host]] ?? '']);
   }
   const credential = source[credentials[options.host]];
   if (!credential?.trim()) {
@@ -257,6 +262,11 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   const secrets = [credential];
   // JSONL may encode a credential's control characters rather than its literal bytes.
   const appSecrets = [credential, JSON.stringify(credential).slice(1, -1)];
+  // Redact values before JSON encoding, preserving valid evidence even for punctuation in credentials.
+  const serializeEvidence = (value: unknown): string =>
+    JSON.stringify(value, (_key: string, item: unknown) =>
+      typeof item === 'string' ? redact(item, appSecrets) : item,
+    );
   // Prompts, paths and model selectors must not smuggle credentials into persisted launch metadata.
   if (
     plan.argv.some((arg) => arg.includes(credential)) ||
@@ -268,7 +278,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
   await reserveRun(options.state, options.host, options.limits[options.host].cap);
   const dir = join(options.consumer.runDir, `turn-${String(options.turn ?? 0)}`);
   await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'launch.json'), dryRun(plan), { mode: 0o600 });
+  await writeFile(join(dir, 'launch.json'), dryRun(plan, [credential]), { mode: 0o600 });
   let hostVersion = 'unavailable';
   let resultWritten = false;
   try {
@@ -462,7 +472,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     const failureReason = redact(reasons.join('; '), secrets);
     await writeFile(
       join(dir, 'result.json'),
-      JSON.stringify({
+      serializeEvidence({
         host: options.host,
         hostVersion,
         invocationId: plan.invocationId,
@@ -482,12 +492,12 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     if (failureReason) {
       throw new Error(failureReason);
     }
-    return metadata.sessionId ?? '';
+    return redact(metadata.sessionId ?? '', appSecrets);
   } catch (error) {
     if (!resultWritten) {
       await writeFile(
         join(dir, 'result.json'),
-        JSON.stringify({
+        serializeEvidence({
           host: options.host,
           hostVersion,
           invocationId: plan.invocationId,
@@ -502,18 +512,21 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     }
     await writeFile(
       join(dir, 'failure.json'),
-      JSON.stringify({
+      serializeEvidence({
         host: options.host,
         hostVersion,
         invocationId: plan.invocationId,
         modelId: options.model,
         modelIdSource: 'requested',
-        error: redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets),
+        error: error instanceof Error ? error.message : 'Unknown launch failure',
       }),
       { mode: 0o600 },
     );
     throw new Error(
-      `Invocation failed: ${redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets)}; retained evidence in ${dir}`,
+      redact(
+        `Invocation failed: ${error instanceof Error ? error.message : 'Unknown launch failure'}; retained evidence in ${dir}`,
+        appSecrets,
+      ),
     );
   }
 }

@@ -243,3 +243,34 @@ it('subtracts every non-evidence trial tree from implicit shell write grants on 
     });
   }
 });
+
+it.each(['exec', 'app-server'] as const)(
+  'isolates credentials from Codex %s tool environments and snapshots',
+  async (transport) => {
+    const options = await setup('codex');
+    const consumer =
+      transport === 'app-server'
+        ? await buildConsumer('codex', new URL('./fixtures/hooks', import.meta.url).pathname, {
+            hookTrial: { mode: 'allow', blockOnFailure: false },
+          })
+        : options.consumer;
+    if (transport === 'app-server') roots.push(consumer.root);
+    const profile = await readFile(join(consumer.hostHome, 'config.toml'), 'utf8');
+    expect(profile).toContain('[shell_environment_policy]');
+    expect(profile).toContain('ignore_default_excludes = false');
+    expect(profile).toContain('exclude = ["*KEY*", "*TOKEN*", "*SECRET*"]');
+    expect(profile).toContain('shell_snapshot = false');
+    expect(profile).toContain('shell_snapshot_v2 = false');
+    const plan = launchPlan(
+      { ...options, consumer },
+      {
+        CODEX_API_KEY: 'synthetic-key',
+        OPENAI_API_KEY: 'other-key',
+        CLAUDE_CODE_OAUTH_TOKEN: 'other-token',
+      },
+    );
+    expect(plan.env['CODEX_API_KEY']).toBe(transport === 'exec' ? 'synthetic-key' : undefined);
+    expect(plan.env['OPENAI_API_KEY']).toBeUndefined();
+    expect(plan.env['CLAUDE_CODE_OAUTH_TOKEN']).toBeUndefined();
+  },
+);

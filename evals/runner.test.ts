@@ -1006,3 +1006,131 @@ it('retains app-server notifications and turn identity in the isolated evidence 
   expect(captured).not.toContain('synthetic\\nkey');
   expect(await readFile(join(dir, 'transcript.jsonl'), 'utf8')).not.toContain('synthetic\\nkey');
 });
+
+it('keeps app-server credentials out of version and host process environments', async () => {
+  const app = await import('./codex-app-transport.js');
+  const { CodexAppSession } = await import('./codex-app-server.js');
+  const options = await setup('codex');
+  const consumer = { ...options.consumer, hookTrial: { mode: 'allow', blockOnFailure: false } };
+  const version = vi.spyOn(transport, 'executeProcess').mockResolvedValue({
+    stdout: 'version',
+    stderr: '',
+    exitCode: 0,
+    timedOut: false,
+    outputLimit: false,
+  });
+  const server = vi
+    .spyOn(app, 'executeCodexApp')
+    .mockImplementation((_binary, _argv, plan, settings) => {
+      expect(settings.apiKey).toBe('synthetic-key');
+      expect(plan.env['CODEX_API_KEY']).toBeUndefined();
+      expect(plan.env['OPENAI_API_KEY']).toBeUndefined();
+      expect(plan.env['CLAUDE_CODE_OAUTH_TOKEN']).toBeUndefined();
+      const session = new CodexAppSession(settings);
+      return Promise.resolve({
+        stdout: '',
+        stderr: '',
+        exitCode: 1,
+        timedOut: false,
+        outputLimit: false,
+        protocolError: 'synthetic failure',
+        session,
+      });
+    });
+  await expect(
+    run(
+      { ...options, consumer, dry: false },
+      {
+        EVALS_LIVE: '1',
+        CODEX_API_KEY: 'synthetic-key',
+        OPENAI_API_KEY: 'other-key',
+        CLAUDE_CODE_OAUTH_TOKEN: 'other-token',
+      },
+    ),
+  ).rejects.toThrow();
+  expect(server).toHaveBeenCalledOnce();
+  const probe = version.mock.calls[0]?.[2];
+  expect(probe?.env['CODEX_API_KEY']).toBeUndefined();
+  expect(probe?.env['OPENAI_API_KEY']).toBeUndefined();
+  expect(probe?.env['CLAUDE_CODE_OAUTH_TOKEN']).toBeUndefined();
+  expect(
+    await run(
+      { ...options, consumer, prompt: 'synthetic-key', dry: true },
+      { CODEX_API_KEY: 'synthetic-key' },
+    ),
+  ).not.toContain('synthetic-key');
+});
+
+it.each(['success', 'protocol-error', 'thrown'] as const)(
+  'redacts host-derived identifiers and errors in %s result artifacts',
+  async (mode) => {
+    const app = await import('./codex-app-transport.js');
+    const { CodexAppSession } = await import('./codex-app-server.js');
+    const options = await setup('codex');
+    const consumer = { ...options.consumer, hookTrial: { mode: 'allow', blockOnFailure: false } };
+    const secret = 'synthetic\nkey';
+    const identity = `echo-${secret}`;
+    vi.spyOn(transport, 'executeProcess').mockResolvedValue({
+      stdout: `version-${secret}`,
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      outputLimit: false,
+    });
+    vi.spyOn(app, 'executeCodexApp').mockImplementation(async (_binary, _argv, plan, settings) => {
+      if (mode === 'thrown') throw new Error(`error-${secret}`);
+      await appendFile(
+        join(consumer.runDir, 'hooks.jsonl'),
+        JSON.stringify({
+          event: 'SessionStart',
+          ts: new Date().toISOString(),
+          invocationId: plan.env['EVAL_INVOCATION_ID'],
+          stdin: JSON.stringify({ cwd: consumer.project, session_id: identity }),
+        }) + '\n',
+      );
+      const session = new CodexAppSession(settings);
+      session.start();
+      session.receive({ id: 1, result: { userAgent: 'test', codexHome: consumer.hostHome } });
+      session.receive({ id: 2, result: { type: 'apiKey' } });
+      session.receive({
+        id: 3,
+        result: {
+          thread: { id: identity },
+          model: identity,
+          cwd: consumer.project,
+          approvalPolicy: 'never',
+          activePermissionProfile: { id: 'eval-trial' },
+        },
+      });
+      session.receive({ id: 4, result: { turn: { id: identity, status: 'inProgress' } } });
+      session.receive({
+        method: 'turn/completed',
+        params: { threadId: identity, turn: { id: identity, status: 'completed', error: null } },
+      });
+      return {
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        outputLimit: false,
+        session,
+        ...(mode === 'protocol-error' ? { protocolError: `error-${secret}` } : {}),
+      };
+    });
+    const result = run(
+      { ...options, consumer, dry: false },
+      { EVALS_LIVE: '1', CODEX_API_KEY: secret },
+    );
+    if (mode === 'success') await expect(result).resolves.toBeDefined();
+    else {
+      const error: unknown = await result.catch((e: unknown) => e);
+      expect(String(error)).not.toContain(secret);
+    }
+    const dir = join(consumer.runDir, 'turn-0');
+    for (const file of mode === 'success' ? ['result.json'] : ['result.json', 'failure.json']) {
+      const contents = await readFile(join(dir, file), 'utf8');
+      expect(contents).not.toContain('synthetic\\nkey');
+      expect(JSON.parse(contents)).toBeDefined();
+    }
+  },
+);

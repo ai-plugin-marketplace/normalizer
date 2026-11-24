@@ -254,3 +254,43 @@ it('rejects a truncated or otherwise unsuccessful collection even with a matchin
     }),
   ).toBe('inconclusive');
 });
+
+it('rejects hook denial and duplicate call outputs before crediting controls or failed hooks', () => {
+  const output = (text: string) => ({
+    method: 'rawResponseItem/completed',
+    params: {
+      threadId: 'thread',
+      turnId: 'turn',
+      item: { type: 'function_call_output', call_id: 'call', output: text },
+    },
+  });
+  const blockedOutput = output(
+    `Command blocked by PreToolUse hook: HOOK_EVAL_DENIAL. Command: ${command}`,
+  );
+  const control = {
+    ...base,
+    codexScenario: 'allow' as const,
+    frontDoorAnswer: { systemMessage: 'HOOK_EVAL_NEUTRAL' },
+    sideEffect: true,
+  };
+  const failure = {
+    ...base,
+    codexScenario: 'exit' as const,
+    requiresHandler: false,
+    failureMode: 'exit' as const,
+    sideEffect: true,
+  };
+  const failed = notification('failed', [{ kind: 'error', text: 'hook exited with code 17' }]);
+  expect(assessBeforeTool({ ...control, transcript: [neutral, blockedOutput] })).toBe(
+    'inconclusive',
+  );
+  expect(assessBeforeTool({ ...control, transcript: [neutral, output('ok'), blockedOutput] })).toBe(
+    'inconclusive',
+  );
+  expect(assessBeforeTool({ ...failure, transcript: [failed, blockedOutput] })).toBe(
+    'inconclusive',
+  );
+  expect(assessBeforeTool({ ...failure, transcript: [failed, output('ok'), output('ok')] })).toBe(
+    'inconclusive',
+  );
+});

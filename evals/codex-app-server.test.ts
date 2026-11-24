@@ -1,4 +1,5 @@
 /** The app-server conversation is exercised with hand-written protocol messages, without a host. */
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { CodexAppSession } from './codex-app-server.js';
 
@@ -226,4 +227,50 @@ it('marks truncated and timed-out subprocess exchanges unsuccessful', async () =
   );
   expect(timed.timedOut).toBe(true);
   expect(timed.session.done).toBe(false);
+});
+
+it.each(['success', 'truncated'] as const)('terminates descendants after %s EOF', async (mode) => {
+  if (process.platform === 'win32') return;
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { executeCodexApp } = await import('./codex-app-transport.js');
+  const root = await mkdtemp(join(tmpdir(), 'eval-child-'));
+  const marker = join(root, 'survived');
+  const childScript = `process.send('ready');setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 500)`;
+  const createChild = `const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(childScript)}],{stdio:['ignore','ignore','ignore','ipc']});console.error(c.pid);c.once('message',()=>{c.disconnect();c.unref();finish();});`;
+  const script =
+    mode === 'truncated'
+      ? `process.stdin.once('data',()=>{const finish=()=>process.stdout.write('{',()=>process.exit(0));${createChild}});`
+      : `const r=require('node:readline').createInterface({input:process.stdin});r.on('line',l=>{const m=JSON.parse(l);const emit=x=>console.log(JSON.stringify(x));if(m.id===1)emit({id:1,result:{userAgent:'test',codexHome:'/trial/home'}});if(m.id===2)emit({id:2,result:{type:'apiKey'}});if(m.id===3)emit({id:3,result:{thread:{id:'t'},model:'m',cwd:'/trial',approvalPolicy:'never',activePermissionProfile:{id:'eval-trial'}}});if(m.id===4){const finish=()=>{emit({id:4,result:{turn:{id:'u',status:'inProgress'}}});emit({method:'turn/completed',params:{threadId:'t',turn:{id:'u',status:'completed',error:null}}});};${createChild}}});r.on('close',()=>process.exit(0));`;
+  let pid = 0;
+  try {
+    const result = await executeCodexApp(
+      process.execPath,
+      ['-e', script],
+      { cwd: root, env: {}, timeoutMs: 5000 },
+      {
+        cwd: '/trial',
+        home: '/trial/home',
+        model: 'm',
+        prompt: 'p',
+        version: '1',
+        apiKey: 'test-key',
+      },
+    );
+    pid = Number(result.stderr.trim());
+    expect(pid).toBeGreaterThan(0);
+    expect(result.protocolError).toBe(
+      mode === 'truncated' ? 'Truncated app-server message' : undefined,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    if (pid)
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        /* Already terminated. */
+      }
+    await rm(root, { recursive: true, force: true });
+  }
 });

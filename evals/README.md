@@ -39,7 +39,8 @@ the limit but supplies no evidence about descriptions with many triggers. Subage
 Executing a trial requires `--execute`, `EVALS_LIVE=1`, and the selected host's credential in the
 calling environment: `CLAUDE_CODE_OAUTH_TOKEN` or `CODEX_API_KEY`. Supply an explicit model selector
 after the host, arm, prompt index and repetition. A missing credential refuses before any host
-process starts. No login or credential discovery is performed by the harness.
+process starts. The harness never discovers credentials from the account home; Codex app-server
+trials authenticate using the supplied key over stdin.
 
 Each independent trial creates a fresh project, home, host-state directory, temporary directory and
 run directory. `TMPDIR` must resolve outside every Git checkout and the account's real home directory.
@@ -66,10 +67,11 @@ approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a 
 boundary and a trusted path persisted in the isolated home before project hook discovery. Hooks are
 explicitly enabled in that configuration. Its `eval-trial` permission profile
 denies root reads, permits workspace reads and the documented minimal system runtime, and denies
-unrelated temporary directories. No legacy `--sandbox` option is passed. Its credential store is
-file-only in the fresh `CODEX_HOME`; it cannot use a saved account. Only the selected credential and
-a small explicit environment reach the host. No caller settings, provider overrides, shell startup
-overrides or alternative credential variables are inherited.
+unrelated temporary directories. No legacy `--sandbox` option is passed. Codex exec receives the
+selected credential in its environment; app-server receives it only over stdin and keeps it in process
+memory. Both use fresh host state, exclude credential variables from shell tool environments, and
+disable shell snapshots. No caller settings, provider overrides, shell startup overrides or alternative
+credential variables are inherited.
 
 The recorder and MCP scripts, their Node-only dependencies and package metadata are copied
 into `.eval-runtime/` in the consumer project. They need no general repository read grant. The

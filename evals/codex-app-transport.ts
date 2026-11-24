@@ -103,17 +103,19 @@ export async function executeCodexApp(
     });
     child.on('error', () => {
       clearTimeout(timer);
+      kill('SIGKILL');
       if (escalation) clearTimeout(escalation);
       reject(new Error('Unable to start subprocess'));
     });
     child.on('close', (exitCode) => {
       clearTimeout(timer);
-      if (timedOut || outputLimit || protocolError) kill('SIGKILL');
-      if (escalation) clearTimeout(escalation);
       stdout += stdoutDecoder.end();
       stderr += stderrDecoder.end();
       if (pending.trim()) protocolError ??= 'Truncated app-server message';
       if (!session.done) protocolError ??= 'App-server ended before a successful turn';
+      // The host owns its process group; descendants must not outlive either valid or invalid EOF.
+      kill('SIGKILL');
+      if (escalation) clearTimeout(escalation);
       resolve({
         stdout,
         stderr,

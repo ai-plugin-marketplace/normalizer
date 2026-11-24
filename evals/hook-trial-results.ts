@@ -298,6 +298,7 @@ function assessCodex(
       ),
   );
   if (
+    outputs.length > 1 ||
     outputs.some((row) => {
       if (!isRow(row['params']) || !isRow(row['params']['item'])) return true;
       const output = row['params']['item']['output'];
@@ -307,6 +308,15 @@ function assessCodex(
       );
     })
   )
+    return 'inconclusive';
+  const hookDenial = outputs.some(
+    (row) =>
+      isRow(row['params']) &&
+      isRow(row['params']['item']) &&
+      typeof row['params']['item']['output'] === 'string' &&
+      /^(Command|Tool call) blocked by PreToolUse hook:/.test(row['params']['item']['output']),
+  );
+  if (hookDenial && (evidence.codexScenario === 'allow' || evidence.requiresHandler === false))
     return 'inconclusive';
   if (evidence.requiresHandler === false) {
     if (evidence.codexScenario !== evidence.failureMode) return 'inconclusive';

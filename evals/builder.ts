@@ -305,9 +305,11 @@ export async function buildConsumer(
       }
       await mkdir(join(consumer.project, '.codex'));
       // Hook discovery reads persisted trust before applying invocation-level overrides.
+      // Snapshots can persist native shell exports; neither snapshot implementation is needed for trials.
+      // @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/features/src/lib.rs#L1257-L1283
       await writeFile(
         join(consumer.hostHome, 'config.toml'),
-        `${codexProfile(pluginRoot ? [pluginRoot] : [], options.hookTrial ? [join(root, 'effects')] : [])}\n[features]\nhooks = true\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n${pluginRoot ? codexPluginConfig : ''}`,
+        `${codexProfile(pluginRoot ? [pluginRoot] : [], options.hookTrial ? [join(root, 'effects')] : [])}\n[features]\nhooks = true\nshell_snapshot = false\nshell_snapshot_v2 = false\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n${pluginRoot ? codexPluginConfig : ''}`,
         { mode: 0o600 },
       );
       await writeFile(join(consumer.project, '.codex/hooks.json'), JSON.stringify(config));
