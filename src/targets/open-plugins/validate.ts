@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import type { Finding } from '../../findings.js';
-import { isContainedPackagePath, mcpServerProblem } from './mcp.js';
+import { isContainedPackagePath, mcpServerProblem } from '../agent-plugins-mcp.js';
 import {
   isJsonObject,
   openPluginsManifestSchema,

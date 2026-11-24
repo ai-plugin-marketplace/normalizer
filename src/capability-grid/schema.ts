@@ -851,11 +851,33 @@ const targetGapSchema = z
 /** One known gap of a build target outside the grid's hosts; see {@link targetGapSchema}. */
 export type TargetGap = z.infer<typeof targetGapSchema>;
 
-/** What the grid records about one build target outside its hosts: its known gaps, one per feature. */
+/** A build target’s known gaps and documented questions that remain unverified. */
 const targetEntrySchema = z
-  .object({ gaps: z.array(targetGapSchema).min(1) })
+  .object({
+    gaps: z.array(targetGapSchema),
+    /** Documented questions whose runtime behavior has not yet been established. */
+    unverified: z
+      .array(
+        z
+          .object({
+            feature: z.literal('mcp.remote'),
+            detail: textSchema,
+            evidence: evidenceListSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
+  })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.gaps.length === 0 && value.unverified === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['gaps'],
+        message: 'a target must record a gap or an unverified feature',
+      });
+    }
     const seen = new Set<string>();
     value.gaps.forEach((gap, index) => {
       if (seen.has(gap.feature)) {

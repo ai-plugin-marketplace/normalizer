@@ -19,7 +19,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Finding } from '../../findings.js';
 import { TEMPLATE_REPO, TEMPLATE_REPO_AVAILABLE } from '../../test-support/template-repo.js';
-import { validateKiroPlugin } from './validate.js';
+import { validateKiroPlugin as validateWithMigrationWarning } from './validate.js';
+
+/** Other validation assertions exclude the separately tested legacy migration warning. */
+function validateKiroPlugin(dir: string): Finding[] {
+  return validateWithMigrationWarning(dir).filter(
+    (finding) => !finding.message.includes('uses the legacy Kiro power format'),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Template repo path (for the parity test)

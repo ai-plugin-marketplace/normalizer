@@ -57,3 +57,20 @@ describe('data.generated.ts', () => {
     ).toBe(true);
   });
 });
+
+it('records Kiro Agent Plugins remote transports as unverified', () => {
+  const data = JSON.parse(
+    readFileSync(new URL('./data/targets.json', import.meta.url), 'utf8'),
+  ) as {
+    targets: {
+      kiro: { unverified: { feature: string; detail: string; evidence: { ref: string }[] }[] };
+    };
+  };
+  const remote = data.targets.kiro.unverified.find((entry) => entry.feature === 'mcp.remote');
+  expect(remote?.detail).toContain('streamable-http');
+  expect(remote?.detail).toContain('sse');
+  expect(remote?.detail).toContain('stdio');
+  expect(
+    remote?.evidence.some((entry) => entry.ref === 'https://kiro.dev/docs/powers/create/'),
+  ).toBe(true);
+});

@@ -1,26 +1,9 @@
-/**
- * Per-target validators for the Kiro target.
- *
- * Responsibilities (v0.1.0):
- *   1. POWER.md frontmatter — parse YAML and validate against
- *      `kiroPowerMdFrontmatterSchema`. Missing block or missing required fields
- *      → hard `schema-invalid`.
- *   2. POWER.md name-consistency — frontmatter `name` must match
- *      `path.basename(pluginDir)` → hard `name-consistency`.
- *   3. mcp.json schema — parse JSON and validate against `kiroMcpConfigSchema`
- *      → hard `schema-invalid`.
- *   4. Agent tool-name warnings — for each `.md` under `agents/` (one level),
- *      each tool not in `CLAUDE_TO_KIRO_TOOLS` → soft `schema-invalid`.
- *
- * What NOT validated here:
- *   - `.kiro/agents/<name>.json` (generated output — validated at bundle time)
- *   - Envelope adherence, marketplace registration, cross-target consistency
- *   - Shared agent .md shape beyond tool names (Claude validator owns frontmatter)
- *
- * Cross-target imports are forbidden per §3.4 of the architecture spec.
- *
- * @see docs/specs/architecture.md §10 (validation contract), §8.1 (Finding types)
- * @see docs/specs/architecture.md §12.5 (internal module shape), §3.4 (target isolation)
+/** Validate the selected Kiro power format and agent tool translations.
+ * The normalizer selects plugin.json when present, without fallback. This policy extends Kiro’s
+ * documented metadata preference to validation and bundling; loader precedence is unverified.
+ * POWER.md retains its legacy validation and migration warning.
+ * @see https://kiro.dev/docs/powers/installation/
+ * @see https://kiro.dev/docs/powers/create/
  */
 
 import * as fs from 'node:fs';
@@ -29,8 +12,14 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
+import { mcpServerProblem } from '../agent-plugins-mcp.js';
+import { openPluginsMcpSchema } from '../agent-plugins-schemas.js';
 import { CLAUDE_TO_KIRO_TOOLS } from './transform.js';
-import { kiroMcpConfigSchema, kiroPowerMdFrontmatterSchema } from './schemas.js';
+import {
+  kiroMcpConfigSchema,
+  kiroPluginManifestSchema,
+  kiroPowerMdFrontmatterSchema,
+} from './schemas.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -157,10 +146,10 @@ function validatePowerMd(pluginDir: string, pluginName: string): Finding[] {
 // ---------------------------------------------------------------------------
 
 /**
- * If `mcp.json` exists, parse JSON and validate against `kiroMcpConfigSchema`.
+ * If `mcp.json` exists, validate it against the selected power format.
  * Missing file → no finding (envelope-adherence owns that check).
  */
-function validateMcpJson(pluginDir: string, pluginName: string): Finding[] {
+function validateMcpJson(pluginDir: string, pluginName: string, portable: boolean): Finding[] {
   const mcpPath = path.join(pluginDir, 'mcp.json');
   if (!fs.existsSync(mcpPath)) return [];
 
@@ -177,7 +166,7 @@ function validateMcpJson(pluginDir: string, pluginName: string): Finding[] {
     ];
   }
 
-  const result = kiroMcpConfigSchema.safeParse(raw);
+  const result = (portable ? openPluginsMcpSchema : kiroMcpConfigSchema).safeParse(raw);
   if (!result.success) {
     const issues = result.error.issues
       .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
@@ -186,11 +175,30 @@ function validateMcpJson(pluginDir: string, pluginName: string): Finding[] {
       hardSchemaFinding(
         pluginName,
         `mcp.json does not match the Kiro MCP config schema — ${issues}`,
-        `ensure each entry in mcpServers is either a local server ({ command, args?, env? }) or a remote server ({ url, headers?, env?, oauth?, oauthScopes? }), using only the options Kiro documents (disabled, autoApprove, disabledTools, timeout, timeoutMs); see https://kiro.dev/docs/mcp/configuration/`,
+        portable
+          ? `use the Agent Plugins mcp.json schema: https://agent-plugins.org/schemas/1.0.0/mcp.schema.json`
+          : `ensure each entry in mcpServers is either a local server ({ command, args?, env? }) or a remote server ({ url, headers?, env?, oauth?, oauthScopes? }), using only the options Kiro documents (disabled, autoApprove, disabledTools, timeout, timeoutMs); see https://kiro.dev/docs/mcp/configuration/`,
       ),
     ];
   }
 
+  if (portable) {
+    // The shared Agent Plugins schema checks shape; these checks cover static transport semantics.
+    const parsed = openPluginsMcpSchema.safeParse(raw);
+    if (parsed.success) {
+      return Object.entries(parsed.data.mcpServers).flatMap(([name, server]) => {
+        const problem = mcpServerProblem(pluginDir, server);
+        return problem === undefined
+          ? []
+          : [
+              softSchemaFinding(
+                pluginName,
+                `mcp.json server ${JSON.stringify(name)} is invalid: ${problem}`,
+              ),
+            ];
+      });
+    }
+  }
   return [];
 }
 
@@ -284,9 +292,40 @@ function validateAgentToolNames(pluginDir: string, pluginName: string): Finding[
 export function validateKiroPlugin(pluginDir: string): Finding[] {
   const pluginName = path.basename(pluginDir);
 
+  // The normalizer applies the documented metadata preference to the entire output format.
+  const portable = fs.existsSync(path.join(pluginDir, 'plugin.json'));
+  const manifestFindings: Finding[] = [];
+  if (portable) {
+    try {
+      const parsed = kiroPluginManifestSchema.safeParse(
+        JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')) as unknown,
+      );
+      if (!parsed.success) {
+        manifestFindings.push(
+          hardSchemaFinding(
+            pluginName,
+            `plugin.json does not match the Agent Plugins schema — ${parsed.error.message}`,
+          ),
+        );
+      }
+    } catch {
+      manifestFindings.push(
+        hardSchemaFinding(pluginName, 'plugin.json is not valid JSON or could not be read'),
+      );
+    }
+  } else if (fs.existsSync(path.join(pluginDir, 'POWER.md'))) {
+    manifestFindings.push(...validatePowerMd(pluginDir, pluginName));
+    manifestFindings.push(
+      softSchemaFinding(
+        pluginName,
+        'POWER.md uses the legacy Kiro power format; migrate to plugin.json and Agent Plugins mcp.json',
+        'see https://kiro.dev/docs/powers/create/',
+      ),
+    );
+  }
   return [
-    ...validatePowerMd(pluginDir, pluginName),
-    ...validateMcpJson(pluginDir, pluginName),
+    ...manifestFindings,
+    ...validateMcpJson(pluginDir, pluginName, portable),
     ...validateAgentToolNames(pluginDir, pluginName),
   ];
 }

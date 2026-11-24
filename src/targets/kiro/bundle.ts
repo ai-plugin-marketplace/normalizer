@@ -68,7 +68,7 @@ export interface BundleKiroPluginResult {
  * generates `.kiro/agents/<name>.json` from any agent `.md` files found in
  * `pluginDir/agents/`. Clears `destDir` before writing.
  *
- * Files copied (if present): `POWER.md`, `mcp.json`. README.md/LICENSE are deliberately NOT
+ * Files copied (if present): the preferred `plugin.json` or legacy `POWER.md`, and `mcp.json`. README.md/LICENSE are deliberately NOT
  * copied — the template repo (commit d2d9923, "adopt generated registries and repo-root
  * Gemini/Kiro emission") moved them from per-plugin source to the repo ROOT, where they are
  * canonical, author-owned, SHARED artifacts backing the single Kiro power by virtue of already
@@ -92,7 +92,9 @@ export function bundleKiroPlugin(pluginDir: string, destDir: string): BundleKiro
   const agentsGenerated: string[] = [];
 
   // Canonical files (README.md/LICENSE are intentionally excluded — see module doc above)
-  const files: string[] = ['POWER.md', 'mcp.json'];
+  // Apply the normalizer's format policy, based on Kiro's documented metadata preference.
+  const manifest = fs.existsSync(path.join(pluginDir, 'plugin.json')) ? 'plugin.json' : 'POWER.md';
+  const files: string[] = [manifest, 'mcp.json'];
   for (const file of files) {
     if (copyIfExists(path.join(pluginDir, file), path.join(destDir, file))) {
       emitted.push(file);
