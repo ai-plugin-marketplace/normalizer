@@ -1,8 +1,8 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.4.0
-**Last updated:** 2026-11-23
+**Spec version:** 0.5.0
+**Last updated:** 2026-11-24
 **Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
 
@@ -220,6 +220,15 @@ every build, independent of any projection.
 The `audience` and `audience-fallback` keys (§5.1) exist only in the source. The normalizer reads
 them and removes them from every host's output.
 
+For each authored key whose grid entry has `honoured: false`, the build emits a soft
+`skill-frontmatter-unenforced` warning per skill, key and host: the host does not honour the
+key’s meaning even if it retains the text. This field is the source of truth for that warning.
+Codex records `false` for `user-invocable`, `disallowed-tools` and `paths`.
+
+For each key removed or relocated, the outcome has feature `skills.frontmatter` and subject
+`<skill>#<key>`, using the authored key; keys retained in place have no frontmatter outcome.
+No Claude.ai-specific opt-in is defined until a Claude.ai target exists.
+
 ### 5.4 Dynamic context
 
 Intent: each activation of a skill runs its command and supplies the current output as skill
@@ -291,14 +300,48 @@ decided by the capability grid (§7), never by the name.
 - The canonical model carries a version, so front door and handlers can change independently.
 - The front door lives under the plugin's `hooks/` directory. A top-level `bin/` directory prevents
   a plugin from being installed on some hosts.
-- When several handlers answer the same moment, the most restrictive answer wins for the
-  allow / ask / block decision: block takes precedence over ask, and ask over allow. Composition of
-  other effects, such as input rewrites and added context, remains an open question (§9).
+- For each plugin and moment, the host receives one entry with the union of tool matchers; the
+  front door matches individual hooks. Composition with other plugins and user hooks belongs to the
+  host. Handlers requesting `change-input` run sequentially in declaration order, each receiving
+  the preceding whole input. Other handlers run concurrently on the final input. After-tool
+  `change-output` handlers similarly chain before the other handlers see the final output.
+- All answers, including those of rewriters, combine: block takes precedence over ask, then allow.
+  A block discards rewrites. Context is joined in declaration order with a blank line. A failure
+  applies that hook's policy, is reported, and does not prevent other answers from combining; a
+  block from either source wins. A handler requesting both rewriting and blocking is allowed but
+  receives a soft `hook-rewrite-block` warning: it judges an intermediate input.
 
 The front door replaces the separately generated payload adapter and Cursor controller shim, which
 become parts of it.
 
 ### 6.3 Requested power
+
+The source is `hooks/hooks.yaml`, versioned with `version: 1` and a `hooks` mapping in declaration
+order. Each hook id names an entry with `moment`, `handler` (a path inside the plugin), `powers`,
+and, for tool moments, `tools`. It may have one `fallback`, a value or a map keyed by host id,
+`on-failure`, a map keyed by host id, and `timeout` in seconds. A host absent from a fallback map
+has no declared fallback. The fallback applies to the hook as a whole, including when only some
+requested powers or matched tools are unavailable.
+
+```yaml
+version: 1
+hooks:
+  guard-shell:
+    moment: before-tool
+    tools: [shell]
+    handler: ./handlers/guard-shell.sh
+    powers: [block]
+    fallback: required
+    on-failure: { codex: allow }
+  project-notes:
+    moment: session-start
+    handler: ./handlers/project-notes.sh
+    powers: [add-context]
+```
+
+`hooks/claude.yaml` remains accepted as legacy input with a soft `hook-legacy-source` warning;
+the normalizer does not migrate it. Both source files together are a hard
+`hook-source-conflict` finding.
 
 Each hook declares the powers its handler needs. The declaration is required, because a handler's
 language is the author's choice and its behaviour cannot be inferred. If a handler returns an
@@ -348,6 +391,15 @@ invalid and follows this same policy; rejecting it must not silently allow a pro
 proceed. For example, if a handler requesting `block` returns a denial together with unrequested
 context, the front door reports the invalid answer and blocks wherever the host can do so.
 
+A front-door failure, including a missing `sh` or `jq` runtime or a host timeout, counts as a case
+where the host cannot block if the action proceeds. `on-failure` accepts only `allow`, which
+proceeds and reports the failure. It is required for each affected hook and host where the host
+cannot block a front-door failure; a blocking Codex before-tool hook therefore needs it. On a host
+that can block, `allow` is ignored with a soft `hook-failure-policy-unused` warning. Entries for
+untargeted hosts also warn and are ignored. Where a host setting enables blocking, the normalizer
+emits it and records the minimum required host version in the hook outcome, with a soft
+`hook-host-version-required` warning. Version enforcement is not yet defined (§9).
+
 ### 6.5 Synthesized moments
 
 Where a host has no event for a moment, the front door may raise the moment itself, by keeping a
@@ -376,12 +428,60 @@ small snapshot in the plugin's data directory and comparing it each time the fro
   is available. For example, Codex's before-tool event excludes hosted tools such as web search;
   a blocking hook matching those tools cannot rely on that event for coverage.
 
+### 6.7 First slice and diagnostics
+
+The first slice targets Claude Code and Codex. `before-tool` supports `observe`, `add-context` and
+`block` through `PreToolUse`; `session-start` supports `observe` and `add-context` through
+`SessionStart`. No moments are synthesized in this slice. `change-input`, `ask-user` and
+`change-output` are recognized but rejected until implemented. Tool matchers use `shell`,
+`file-edit` and `mcp:<server>/<tool>` and are checked against the grid's tool coverage (§6.6).
+
+The generated front door uses `sh` and `jq`, dispatches handlers, translates payloads, enforces
+handler timeouts and composes answers. Its handler contract version 1 passes JSON on stdin with
+`version`, `host`, `moment`, `session`, `cwd`, and, for tool moments, `tool` and `input`. The JSON
+answer on stdout has `decision` (`allow` or `block`), `reason` and `context`. Non-zero exit,
+timeout, invalid JSON and use of an unrequested power are failures (§6.4). Handler timeouts must
+be shorter than the host timeout.
+
+The normalizer writes `hooks/claude.json` and `hooks/codex.json`, and writes each host manifest's
+`hooks` reference to its respective file. It does not write `hooks/hooks.json`, which Claude Code
+loads automatically. Claude Code entries with blocking hooks use `onFailure: "block"`. Static
+context exceeding a host limit fails the build; runtime context exceeding it is truncated with a
+visible marker. The report records the risk of truncation when handlers share a host limit.
+
+One outcome is recorded per hook and targeted host, with feature `hooks.<moment>` and subject the
+hook id, using the implementation and fidelity of §4. An outcome relying on a failure-blocking
+setting includes the required host version.
+
+Findings name the affected hook and host where applicable:
+
+| Code                           | Severity | When emitted                                                                                                                                                        |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hook-declaration-invalid`     | hard     | Invalid declaration, unknown moment, power, fallback or host, missing powers, missing or out-of-plugin handler, or a recognized power not implemented in the slice. |
+| `hook-source-conflict`         | hard     | Both hooks source files exist.                                                                                                                                      |
+| `hook-legacy-source`           | soft     | The legacy `hooks/claude.yaml` is used.                                                                                                                             |
+| `hook-power-unavailable`       | hard     | A requested power or matched tool is unavailable and the applicable fallback is `required`, or an affecting power has no applicable fallback.                       |
+| `hook-fallback-applied`        | soft     | A declared or default fallback is applied; the finding names it.                                                                                                    |
+| `hook-omitted`                 | soft     | A hook is omitted on a host.                                                                                                                                        |
+| `hook-failure-policy-required` | hard     | An affecting power requires a failure policy for a host and none is declared.                                                                                       |
+| `hook-failure-policy-unused`   | soft     | An `on-failure` entry names an untargeted host or a host that can block; it is ignored.                                                                             |
+| `hook-failure-unguarded`       | soft     | `on-failure: allow` applies on a host.                                                                                                                              |
+| `hook-host-version-required`   | soft     | Blocking on failure relies on a host setting available from a minimum version; the finding names that version.                                                      |
+| `hook-rewrite-block`           | soft     | A hook requests both rewriting and blocking.                                                                                                                        |
+| `hook-context-limit`           | hard     | Static context exceeds the host limit.                                                                                                                              |
+| `hook-fallback-unused`         | soft     | A fallback entry names an untargeted host or is otherwise unused.                                                                                                   |
+
+`native-form-refuted` applies when an evaluation contradicts a native mapping (§7).
+
 ## 7. The capability grid
 
 The capability grid is the single source of truth for what each host supports. It is data, with a
 documented schema and tests, and the transforms read it instead of encoding support decisions
 themselves.
 
+- For skill frontmatter: each key entry may carry `honoured`, a boolean stating whether the host
+  honours the key’s meaning. `false` drives the warning in §5.3; absence does not assert either
+  value.
 - For skills: per host, each feature in §5, how it is expressed there, and the host’s retention
   limits for skill content after compaction.
 - For skill `activation`: per host, each trigger (implicit activation, explicit invocation, or
@@ -452,19 +552,19 @@ path. Outcome records and results summaries name hosts by their ids (§4.2).
 | 11  | How is a failed tool call delivered for each tool type?                                                                                                                                                                                                                                                                                                       | Codex                                   |
 | 12  | Are `allowed-tools` and skill arguments honoured?                                                                                                                                                                                                                                                                                                             | Codex, Claude.ai                        |
 | 13  | Does a hook reliably fire for implicit activation, explicit invocation and activation after compaction, add context at each point, and have that context used by the agent?                                                                                                                                                                                   | Codex                                   |
+| 14  | Does a before-tool front-door denial stop shell, file-edit and MCP tools?                                                                                                                                                                                                                                                                                     | Claude Code, Codex                      |
+| 15  | What happens when a before-tool hook command fails or times out? Characterize Claude Code with and without `onFailure: "block"` and Codex, including whether the action proceeds.                                                                                                                                                                             | Claude Code, Codex                      |
 
 ## 9. Open questions
 
 - Syntax of the invocation reference marker. It must cover skills and subagents as well as
   commands.
-- How hooks should be run on Windows, and so what form the front door takes there.
-- The declaration syntax for an author-chosen runtime failure policy.
-- Where a hook's requested power and fallback are declared: beside each hook in the hooks source,
-  or in the plugin's configuration.
+- How hooks should run on Windows and whether a later runtime should replace `sh` and `jq`.
+- Record the timeout and concurrency limits encountered by the first slice.
+- How to enforce the minimum host version reported for failure blocking.
+- Host-specific `moment: codex:Stop` and later moments are outside the first slice.
 - Where an author declares skill-level choices other than the agent-only fallback: widen for a
   user-only skill, opting into an unevaluated projection, and the hook-based dynamic-context
   projection.
-- How to compose several handlers' effects beyond the allow / ask / block decision, including two
-  input rewrites or two context additions.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
   floor and not yet modelled.
