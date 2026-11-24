@@ -29,6 +29,10 @@ describe('hook limits', () => {
         expect(grid.hosts[host].hooks.moments[moment]).toMatchObject({ invocationDeadline: 600 });
       }
     }
+    expect(grid.hosts.codex.hooks.moments['before-tool']?.contextLimit).toEqual({
+      amount: 2500,
+      unit: 'codex-estimated-tokens',
+    });
     expect(grid.hosts['claude-code'].hooks.moments['before-tool']?.contextLimit).toEqual({
       amount: 10000,
       unit: 'code-points',

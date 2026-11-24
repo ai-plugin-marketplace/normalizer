@@ -44,6 +44,7 @@ export function projectHooksForHost(
   const findings: Finding[] = [];
   const included: PortableHook[] = [];
   const limits: Record<string, number> = {};
+  const units: Record<string, string> = {};
   for (const hook of hooks) {
     const local: Finding[] = [];
     const add = (code: FindingCode, severity: Finding['severity'], message: string): void => {
@@ -166,7 +167,10 @@ export function projectHooksForHost(
           ? hook
           : { ...hook, timeout: Math.min(hook.timeout, moment.invocationDeadline - 2) },
       );
-      if (moment.contextLimit !== undefined) limits[hook.moment] = moment.contextLimit.amount;
+      if (moment.contextLimit !== undefined) {
+        limits[hook.moment] = moment.contextLimit.amount;
+        units[hook.moment] = moment.contextLimit.unit;
+      }
     }
     const common = {
       feature: `hooks.${hook.moment}`,
@@ -221,7 +225,7 @@ export function projectHooksForHost(
         kind: 'write',
         path: 'hooks/front-door',
         mode: 0o755,
-        content: renderFrontDoor({ [host]: { hooks: included, limits } }),
+        content: renderFrontDoor({ [host]: { hooks: included, limits, units } }),
       });
       changes.push({
         kind: 'write',

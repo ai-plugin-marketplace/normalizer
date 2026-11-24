@@ -9,6 +9,7 @@ export type FrontDoorConfig = Readonly<
     {
       readonly hooks: readonly PortableHook[];
       readonly limits?: Readonly<Record<string, number>>;
+      readonly units?: Readonly<Record<string, string>>;
     }
   >
 >;
@@ -92,12 +93,25 @@ while [ "\x24i" -lt "\x24count" ]; do
   i=\x24((i + 1))
 done
 limit=\x24(jq -r --arg host "\x24host" --arg moment "\x24moment" '.[\x24host].limits[\x24moment] // 0' "\x24tmp/config")
-jq -n --slurpfile answers "\x24tmp/answers" --arg moment "\x24moment" --argjson limit "\x24limit" '
+unit=\x24(jq -r --arg host "\x24host" --arg moment "\x24moment" '.[\x24host].units[\x24moment] // "code-points"' "\x24tmp/config")
+jq -n --slurpfile answers "\x24tmp/answers" --arg moment "\x24moment" --argjson limit "\x24limit" --arg unit "\x24unit" '
   (\x24answers[0] | map(select(.context != "") | .context) | join("\\n\\n")) as \x24joined |
   "\\n[context truncated]" as \x24marker |
-  (if \x24limit > 0 and (\x24joined | length) > \x24limit then
-     if \x24limit >= (\x24marker | length) then \x24joined[0:(\x24limit - (\x24marker | length))] + \x24marker else \x24marker[0:\x24limit] end
-   else \x24joined end) as \x24context |
+  # Codex measures its approximate token threshold as four UTF-8 bytes per token.
+  def prefixbytes(\x24max):
+    . as \x24s | def search(\x24lo; \x24hi):
+      if \x24lo >= \x24hi then \x24lo else ((\x24lo + \x24hi + 1) / 2 | floor) as \x24mid |
+        if (\x24s[0: \x24mid] | utf8bytelength) <= \x24max then search(\x24mid; \x24hi) else search(\x24lo; \x24mid - 1) end end;
+    \x24s[0:search(0; (\x24s | length))];
+  (if \x24limit == 0 then \x24joined
+   elif \x24unit == "codex-estimated-tokens" then
+     (\x24limit * 4) as \x24bytes |
+     if (\x24joined | utf8bytelength) <= \x24bytes then \x24joined
+     elif (\x24marker | utf8bytelength) <= \x24bytes then (\x24joined | prefixbytes(\x24bytes - (\x24marker | utf8bytelength))) + \x24marker
+     else (\x24marker | prefixbytes(\x24bytes)) end
+   elif (\x24joined | length) <= \x24limit then \x24joined
+   elif \x24limit >= (\x24marker | length) then \x24joined[0:(\x24limit - (\x24marker | length))] + \x24marker
+   else \x24marker[0:\x24limit] end) as \x24context |
   (\x24answers[0] | map(select(.decision == "block")) | first // null) as \x24block |
   {hookSpecificOutput: ({hookEventName: (if \x24moment == "before-tool" then "PreToolUse" else "SessionStart" end)} +
     (if \x24context != "" then {additionalContext: \x24context} else {} end) +

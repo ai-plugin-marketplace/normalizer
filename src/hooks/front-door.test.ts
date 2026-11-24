@@ -30,9 +30,15 @@ function run(
   host: 'claude-code' | 'codex',
   moment = 'before-tool',
   limit?: number,
+  unit?: string,
 ) {
   const config = {
-    [host]: { hooks, ...(limit === undefined ? {} : { limits: { [moment]: limit } }) },
+    [host]: {
+      hooks,
+      ...(limit === undefined
+        ? {}
+        : { limits: { [moment]: limit }, units: { [moment]: unit ?? 'code-points' } }),
+    },
   };
   const script = path.join(root, 'hooks/front-door');
   fs.writeFileSync(script, renderFrontDoor(config));
@@ -152,6 +158,21 @@ printf '%s' '{"context":"Session notes"}'`,
     expect(JSON.parse(result.stdout)).toEqual({
       hookSpecificOutput: { hookEventName: 'PreToolUse' },
     });
+  });
+  it('counts Codex estimated tokens using UTF-8 bytes when truncating context', () => {
+    handler('first', `printf '%s' '{"context":"😀😀😀😀😀😀😀😀😀😀"}'`);
+    const result = run(
+      [hook('first', ['add-context'])],
+      'codex',
+      'before-tool',
+      7,
+      'codex-estimated-tokens',
+    );
+    const parsed = JSON.parse(result.stdout) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(parsed.hookSpecificOutput.additionalContext).toBe('😀😀\n[context truncated]');
+    expect(Buffer.byteLength(parsed.hookSpecificOutput.additionalContext, 'utf8')).toBe(28);
   });
   it('truncates the joined Unicode context including its marker', () => {
     handler('first', `printf '%s' '{"context":"😀abcdefghijklmnopqrstuvwxyz"}'`);
