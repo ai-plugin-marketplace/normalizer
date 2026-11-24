@@ -148,7 +148,7 @@ describe('seeded facts', () => {
     expect(implicit?.evidence).toContainEqual(
       expect.objectContaining({
         kind: 'evaluation',
-        ref: 'evals/manifests/13.json',
+        ref: 'evals/results/13.md',
         arm: 'implicit',
         hostVersion: '0.171.0',
         n: 10,
@@ -199,7 +199,7 @@ describe('seeded facts', () => {
     const retention = grid.hosts.codex.skills.retention.find((r) => r.subject === 'hook-context');
     expect(retention).toMatchObject({ outcome: 'kept', scope: 'project' });
     expect(retention?.evidence).toEqual([
-      expect.objectContaining({ arm: 'compaction-nohook', n: 4, result: 'conclusive' }),
+      expect.objectContaining({ arm: 'compaction-nohook', n: 1, result: 'conclusive' }),
     ]);
   });
 
@@ -311,7 +311,7 @@ describe('skillSupport', () => {
     expect(answer.verified).toBe(false);
     expect(answer.enabledByDefault).toBe(false);
     expect(answer.failedEvaluations).toEqual([
-      expect.objectContaining({ ref: 'evals/manifests/1.json', arm: 'treatment', result: 'fail' }),
+      expect.objectContaining({ ref: 'evals/results/1.md', arm: 'treatment', result: 'fail' }),
     ]);
   });
 
