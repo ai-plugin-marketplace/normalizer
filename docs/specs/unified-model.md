@@ -1,7 +1,7 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.3.0
+**Spec version:** 0.4.0
 **Last updated:** 2026-11-23
 **Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
@@ -36,12 +36,18 @@ host or a tool that derives each host's form from one source. This package is th
   projects or version-controlled checkouts. The model has no concept such as "needs a local
   project"; an author who knows a skill only makes sense on some hosts says so by targeting (§4.1).
 - **No silent loss of a safeguard.** Where intent is a restriction, the normalizer never relaxes it
-  on a host without the author having chosen that fallback (`widened`, §4; §4.3, §6.4).
-- **Projection defaults require evidence.** A projection requires an evaluation against the real
-  host before it is enabled by default; until then, it requires the author's opt-in (§8). This gate
-  applies only to projections. A mapping documented as native by the host is enabled by default,
-  with an unverified grid entry until its evaluation passes (§7).
-- **Late is not the same as before.** A projection may deliver a moment after the fact only if none
+  on a host without the author having chosen that fallback (`widened`, §4; §4.3, §6.4). The one
+  exception is a target that installs from the authored source and so cannot omit a skill (Vercel
+  Skills, §4.2): there the build warns that the restriction cannot be honoured.
+- **Projection defaults require evidence.** A projection that emulates a feature (the
+  conditional-read projection in §5.1, the dynamic-context projections in §5.4 and synthesized
+  moments in §6.5) requires an evaluation against the real host before it is enabled by default;
+  until then, it requires the author's opt-in (§8). A fallback the author declares is the opt-in
+  for a substitution built from the host's own forms and for a widened restriction, so neither
+  needs an evaluation (§4); it does not lift the gate on a projection that emulates a feature. A
+  native mapping is enabled by default while unverified, whatever its evidence, unless a failing
+  evaluation contradicts it (§7).
+- **Late is not the same as before.** A substitute may deliver a moment after the fact only if none
   of the hook's requested powers at that moment can change the outcome: the requested powers must
   be limited to **observe** and **add context**. This is the late-delivery rule used in §6.4 and §6.5.
 
@@ -78,9 +84,20 @@ as `projection` with an empty list. `unavailable` is always reported with the fi
 `[omitted]`, and `omitted` appears only with `unavailable`; `native` and `projection` never carry
 `omitted`.
 
-The evidence gate in §3 and §8 applies to `projection`. A `native` implementation is enabled by
-default, with an unverified grid entry until its evaluation passes (§7). A synthesized moment
-(§6.5) is reported as `projection` with `late` and `weaker`.
+A fallback substitution is reported by the form it is built from:
+
+- A substitution that uses the host's own event or skill form, such as a substituted power or
+  `late` delivery through a native event (§6.4), is `native` with the fidelity it applies:
+  `stricter`, `weaker` or `late`.
+- A restriction the author chose to widen, by `widen` for a user-only skill or by the
+  `agent-only-` prefix for an agent-only skill (§5.1), is `projection` with `widened`.
+
+The author's declared fallback is the opt-in required by §3, so neither kind of substitution needs
+an evaluation. The evidence gate in §3 and §8 applies to projections that emulate a feature: the
+conditional-read projection (§5.1), the dynamic-context projections (§5.4) and synthesized moments
+(§6.5). A synthesized moment is reported as `projection` with `late` and `weaker`. A `native`
+implementation is enabled by default while unverified, unless a failing evaluation contradicts it
+(§7).
 
 ### 4.1 Host targeting
 
@@ -92,6 +109,16 @@ are scoped to targeted hosts only.
 Claude.ai is treated as two hosts, because its chat surface and its Cowork surface support
 different things. The initial host set for this model is Claude Code, Codex, Claude.ai Chat and
 Claude.ai Cowork; Cursor, Gemini CLI and Kiro are re-expressed against the same model as it lands.
+
+A plugin may also be built for targets that the capability grid (§7) does not cover yet, such as
+Cursor, Gemini CLI, Kiro and the Open Plugins and Vercel Skills distribution formats. The
+normalizer cannot confirm that such a target enforces a skill's audience, so on each of them a
+skill whose audience is user only or agent only, or whose audience declaration cannot be used as
+written, is omitted, with a build warning per skill and target.
+
+Vercel Skills is the exception: it installs skills by scanning the plugin's authored source, so the
+build cannot leave a skill out there. For each such skill the build warns that the restriction
+cannot be honoured on Vercel Skills, and the capability grid records this as a known gap (§7).
 
 ### 4.3 Fallback defaults
 
@@ -115,8 +142,12 @@ audience-fallback: widen # omit | widen; default omit
 
 `audience-fallback` is meaningful only with `audience: agent`. `omit`, the default, never widens:
 the skill is reached through the conditional-read projection where that is enabled for the host,
-and is omitted otherwise. `widen` selects the `agent-only-` prefix fallback, including its build
-failures. The normalizer consumes both keys (removed from output, §5.3).
+and is omitted otherwise. `widen` replaces omission only: where the conditional-read projection is
+enabled for the host, by default or by the author's opt-in, the projection is used; where the skill
+would otherwise be omitted, `widen` selects the `agent-only-` prefix fallback, including its build
+failures. With `audience: user` or `audience: both`, `audience-fallback` has nothing to apply to:
+the build warns and ignores it. An unrecognised value of either key is a build error. The
+normalizer consumes both keys (removed from output, §5.3).
 
 | Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork   |
 | ---------- | ----------- | --------------------------------------------------------------- | ------------------------- |
@@ -127,9 +158,9 @@ failures. The normalizer consumes both keys (removed from output, §5.3).
 **User only, where the host cannot enforce it.** Default fallback: the skill is omitted for that
 host and the build warns, naming the skill and the host, so the author can confirm the plugin still
 works without it. The author may instead choose **widen**: the skill is emitted as invocable by
-both on that host only. The restriction stays enforced on every host that supports it. Stating
-audience "both" is a different statement: it relaxes the restriction everywhere. User-only widen
-has no declaration yet (§9).
+both on that host only, and is reported as `projection` with `widened` (§4). The restriction stays
+enforced on every host that supports it. Stating audience "both" is a different statement: it
+relaxes the restriction everywhere. User-only widen has no declaration yet (§9).
 
 **Agent only, where the host cannot hide it.** The conditional-read projection emits the content
 as a plain reference file. It is reached through a table (rows of "when this happens, read this
@@ -145,9 +176,10 @@ not passed evaluation for a host, the default is to omit the skill from that hos
 warning naming the skill and host. The author can opt into an unevaluated projection under §3.
 
 The author may instead opt, with `audience-fallback: widen`, to keep a skill with an `agent-only-`
-prefix on that host. The prefix signals the intended audience but leaves direct user invocation
-possible, so the report's fidelity list includes `widened` (§4). This fallback is never selected
-automatically, including when the conditional-read projection fails evaluation.
+prefix on a host where it would otherwise be omitted. The prefix signals the intended audience but
+leaves direct user invocation possible, so it is reported as `projection` with `widened` (§4). The
+declaration is the opt-in required by §3, so the prefix fallback needs no evaluation. It is never
+selected automatically, including when the conditional-read projection fails evaluation.
 
 Skill names permit only lowercase letters, digits and single hyphens, up to 64 characters, and must
 match the directory name. A prefixed skill uses the prefixed name for its directory too. If the
@@ -278,8 +310,11 @@ power at that moment. These capability fallbacks do not govern handler failures 
 | omit     | Leave the hook out on that host.                       |
 | required | No fallback. The build fails for that host.            |
 
-An applied fallback appears in that host's fidelity list (§4): `stricter`, `weaker` or `late` as
-named, and `omit` as `unavailable` with `omitted`.
+An applied fallback appears in that host's report (§4). A substitution delivered through the
+host's own events is `native` with `stricter`, `weaker` or `late` as named; a declared fallback is
+the opt-in required by §3, so it needs no evaluation. A `late` delivery that relies on a
+synthesized moment is a `projection` and stays subject to the evidence gate (§6.5). `omit` is
+reported as `unavailable` with `omitted`.
 
 - For hooks requesting only **observe** and **add context**, the default is `late` where delivery
   is possible under §3's late-delivery rule and `omit` otherwise, with a warning.
@@ -310,7 +345,8 @@ small snapshot in the plugin's data directory and comparing it each time the fro
   context update can be delivered this way; a request to block an earlier action cannot.
 - A synthesized moment reports sampled net changes between delivered events. Multiple changes can
   coalesce, and a change reversed before the next sample (A → B → A) is invisible. It is reported
-  as `projection` with `late` and `weaker` (§4).
+  as `projection` with `late` and `weaker` (§4), and is subject to the evidence gate in §3 whatever
+  fallback the hook declares.
 - Synthesis is an optional layer. A plugin with no hook that needs it carries none of it.
 
 ### 6.6 Event mapping
@@ -352,6 +388,8 @@ themselves.
   rewritten, and any output constraints. An event's presence alone does not establish support for
   every tool matched by a hook (§6.6). Each tool in the after-tool moment's tool scope carries
   `coversFailedCalls`, recording whether the event also delivers that tool's failed calls.
+- For build targets outside the grid (§4.2): known gaps, such as a skill audience restriction
+  that Vercel Skills cannot honour because it installs from the authored source.
 - Where a fact depends on where a skill lives, such as a project skill compared with a skill
   installed with a plugin, the grid records it separately for each scope.
 - Each entry records one or more pieces of evidence, each of one of these kinds:
@@ -359,22 +397,30 @@ themselves.
   - **source:** a reference to the host's source code;
   - **observation:** a single live run against the host;
   - **evaluation:** an evaluation under §8, pinned to the host version it ran against and its
-    trial count.
+    trial count, citing that evaluation's results summary at `evals/results/<n>.md`.
 
   Entries resting only on documentation, source or observation are marked as unverified until an
-  evaluation confirms them. Mappings described as native in the host's documentation default on
-  while unverified. Projections use the evaluation gate in §3 and §8, including synthesized
-  moments.
+  evaluation confirms them. An evaluation, including a conclusive characterisation, verifies only
+  the statement it is attached to. A verification holds for later host versions until a run
+  against a later version fails; the grid shows the host version each evaluation ran against.
+
+  Every native mapping defaults on while unverified, whatever its evidence. A failing evaluation is
+  contradicting evidence: it turns the default off for that native mapping, and the build warns
+  wherever the mapping would otherwise have been used. Projections use the evaluation gate in §3
+  and §8, including synthesized moments.
 
 ## 8. Evaluations required before defaults are set
 
 Each item is an evaluation against the real host. The opt-in gate applies to projections only:
 until an evaluation passes, the corresponding projection is available only by author opt-in.
-Mappings documented as native by the host default on and remain marked unverified in the grid
-until their evaluations pass. Evaluating a native mapping does not make it subject to the
-projection gate. Codex's per-plugin choice for hook-based dynamic context also applies (§5.4).
-Each evaluation’s pass criteria, including corpus, sample sizes and thresholds, are fixed in its
-manifest under `evals/` before any run.
+Native mappings default on and remain marked unverified in the grid until their evaluations pass.
+Evaluating a native mapping does not make it subject to the projection gate, but a failing
+evaluation turns its default off (§7). A declared fallback substitution needs no evaluation (§4).
+Codex's per-plugin choice for hook-based dynamic context also applies (§5.4). Each evaluation’s
+pass criteria, including corpus, sample sizes and thresholds, are fixed in its manifest under
+`evals/` before any run. A summary of each evaluation's results is committed at
+`evals/results/<n>.md`, where `<n>` is its number in the table below, and grid evidence cites that
+path.
 
 | #   | Question                                                                                                                                                                                                                                                                                                                                                      | Hosts                                   |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -403,16 +449,6 @@ manifest under `evals/` before any run.
 - Where an author declares skill-level choices other than the agent-only fallback: widen for a
   user-only skill, opting into an unevaluated projection, and the hook-based dynamic-context
   projection.
-- The implementation value of author-chosen and build-time substitutions (user-only widen, the
-  `agent-only-` prefix, a power substitution, and `late` delivery on a native event), and whether
-  the evidence gate covers them, given that §6.4 makes `late` a default.
-- Which applies where the conditional-read projection is enabled for a host and a skill declares
-  `audience-fallback: widen`: the projection or the prefix.
-- Whether `audience-fallback` with an audience other than `agent` is a build error, a warning or
-  ignored.
-- The default for a native mapping known only from source or observation evidence, including when
-  an observation contradicts the documentation.
-- Whether an evaluation's verification of an entry carries over to later host versions.
 - How to compose several handlers' effects beyond the allow / ask / block decision, including two
   input rewrites or two context additions.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
