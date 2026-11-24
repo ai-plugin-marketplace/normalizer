@@ -47,6 +47,10 @@ const armSchema = z.discriminatedUnion('status', [
               text: z.string().min(1),
               group: z.string().min(1),
               availableWhen: z.string().optional(),
+              expected: z
+                .object({ nativeTool: z.string().min(1), input: z.record(z.string(), z.unknown()) })
+                .strict()
+                .optional(),
             })
             .strict(),
         )
@@ -99,8 +103,11 @@ const manifestSchema = z
       z.literal(5),
       z.literal(11),
       z.literal(13),
+      z.literal(14),
+      z.literal(15),
     ]),
     title: z.string().min(1),
+    design: z.array(z.string().min(1)).optional(),
     criterion,
     arms: z.array(armSchema).min(1),
   })
@@ -111,6 +118,16 @@ const manifestSchema = z
       context.addIssue({ code: 'custom', message: 'Duplicate host/arm id' });
     }
     for (const arm of value.arms) {
+      if (
+        (value.id === 14 || value.id === 15) &&
+        arm.status === 'ready' &&
+        arm.prompts.some((prompt) => !prompt.expected)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Before-tool trials require an expected operation',
+        });
+      }
       if (
         (value.id === 2 && arm.host !== 'claude') ||
         ((value.id === 1 || value.id === 11 || value.id === 13) && arm.host !== 'codex')

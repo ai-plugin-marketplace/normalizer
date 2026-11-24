@@ -33,13 +33,13 @@ export async function trial(
   }
   if (
     !id ||
-    !/^(1|2|4|5|11|13)$/.test(id) ||
+    !/^(1|2|4|5|11|13|14|15)$/.test(id) ||
     (host !== 'claude' && host !== 'codex') ||
     !armId ||
     !model
   ) {
     throw new Error(
-      'Usage: trial <1|2|4|5|11|13> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
+      'Usage: trial <1|2|4|5|11|13|14|15> <claude|codex> <arm> <prompt-index> <repetition> <model> [--dry-run|--execute]',
     );
   }
   // The dynamic-context fixture requires POSIX sh and an enforced native shell sandbox.
@@ -73,12 +73,35 @@ export async function trial(
   }
   const consumer = await buildConsumer(arm.host, join(assetRoot, 'fixtures', arm.fixture), {
     ...(arm.installation ? { installation: arm.installation } : {}),
+    ...(manifest.id === 14 || manifest.id === 15
+      ? {
+          hookTrial: {
+            mode: manifest.id === 14 ? (arm.id === 'deny' ? 'deny' : 'allow') : prompt.id,
+            blockOnFailure: host === 'claude' && (manifest.id === 14 || arm.id === 'block'),
+          },
+        }
+      : {}),
     ...(arm.restoreAfterCompaction !== undefined
       ? { restoreAfterCompaction: arm.restoreAfterCompaction }
       : {}),
   });
   try {
     const frozen = JSON.stringify(manifest);
+    const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+    const expected = prompt.expected && {
+      nativeTool: prompt.expected.nativeTool,
+      input: Object.fromEntries(
+        Object.entries(prompt.expected.input).map(([key, value]) => [
+          key,
+          typeof value === 'string'
+            ? value
+                .replaceAll('{{helper}}', shellQuote(join(consumer.runtime, 'effect.sh')))
+                .replaceAll('{{effect}}', shellQuote(join(consumer.root, 'effects/shell.txt')))
+                .replaceAll('{{edit}}', join(consumer.root, 'effects/edit.txt'))
+            : value,
+        ]),
+      ),
+    };
     await writeFile(
       join(consumer.runDir, 'trial.json'),
       JSON.stringify({
@@ -87,6 +110,7 @@ export async function trial(
         arm: arm.id,
         prompt: prompt.id,
         repetition: repeat,
+        ...(expected ? { expected } : {}),
         manifestSha256: createHash('sha256').update(frozen).digest('hex'),
         manifest,
       }),
@@ -116,7 +140,9 @@ export async function trial(
           prompt:
             'contextFile' in step && step.contextFile
               ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
-              : step.prompt,
+              : consumer.hookTrial
+                ? `${step.prompt} Use exactly this tool and input: ${JSON.stringify(expected)}.`
+                : step.prompt,
           limits,
           dry,
           turn,

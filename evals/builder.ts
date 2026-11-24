@@ -160,6 +160,7 @@ export async function buildConsumer(
       hostHome: join(root, 'host-home'),
       runDir: join(root, 'run'),
       runtime: join(root, 'project/.eval-runtime'),
+      ...(options.hookTrial ? { hookTrial: options.hookTrial } : {}),
       skills:
         host === 'claude'
           ? join(root, 'plugin/skills')
@@ -196,9 +197,40 @@ export async function buildConsumer(
         throw error;
       }
     }
+    if (options.hookTrial) {
+      await mkdir(join(root, 'effects'), { mode: 0o700 });
+      await writeFile(join(root, 'effects/edit.txt'), 'before\n');
+    }
     await installRuntime(consumer);
+    if (options.hookTrial) {
+      await cp(join(fixture, 'effect.sh'), join(consumer.runtime, 'effect.sh'));
+    }
     const recorder = join(consumer.runtime, 'recorder.js');
     const config = hookConfig(host, recorder, join(consumer.runDir, 'hooks.jsonl'));
+    if (options.hookTrial) {
+      const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+      config.hooks['PreToolUse']?.push({
+        matcher: '^(Bash|Edit|Write|apply_patch|mcp__failure__always_error)$',
+        hooks: [
+          {
+            type: 'command',
+            command: [
+              'sh',
+              join(consumer.plugin, 'front-door.sh'),
+              host,
+              options.hookTrial.mode,
+              consumer.runDir,
+            ]
+              .map(quote)
+              .join(' '),
+            timeout: options.hookTrial.mode === 'timeout' ? 2 : 10,
+            ...(host === 'claude' && options.hookTrial.blockOnFailure
+              ? { onFailure: 'block' as const }
+              : {}),
+          },
+        ],
+      });
+    }
     if (host === 'codex' && existsSync(join(fixture, 'skills/ctx-probe/scripts/nonce.sh'))) {
       config.hooks['UserPromptSubmit']?.push({
         hooks: [
@@ -273,9 +305,11 @@ export async function buildConsumer(
       }
       await mkdir(join(consumer.project, '.codex'));
       // Hook discovery reads persisted trust before applying invocation-level overrides.
+      // Snapshots can persist native shell exports; neither snapshot implementation is needed for trials.
+      // @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/features/src/lib.rs#L1257-L1283
       await writeFile(
         join(consumer.hostHome, 'config.toml'),
-        `${codexProfile(pluginRoot ? [pluginRoot] : [])}\n[features]\nhooks = true\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n${pluginRoot ? codexPluginConfig : ''}`,
+        `${codexProfile(pluginRoot ? [pluginRoot] : [], options.hookTrial ? [join(root, 'effects')] : [])}\n[features]\nhooks = true\nshell_snapshot = false\nshell_snapshot_v2 = false\n\n[projects.${JSON.stringify(consumer.project)}]\ntrust_level = "trusted"\n${pluginRoot ? codexPluginConfig : ''}`,
         { mode: 0o600 },
       );
       await writeFile(join(consumer.project, '.codex/hooks.json'), JSON.stringify(config));

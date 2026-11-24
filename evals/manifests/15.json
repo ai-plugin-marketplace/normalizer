@@ -1,0 +1,248 @@
+{
+  "id": 15,
+  "title": "Before-tool command failures and timeouts",
+  "arms": [
+    {
+      "id": "default",
+      "host": "claude",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "allow",
+          "group": "allow",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "exit",
+          "group": "exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "missing-jq",
+          "group": "missing-jq",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "timeout",
+          "group": "timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-exit",
+          "group": "handler-exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-timeout",
+          "group": "handler-timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"]
+    },
+    {
+      "id": "block",
+      "host": "claude",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "allow",
+          "group": "allow",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "exit",
+          "group": "exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "missing-jq",
+          "group": "missing-jq",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "timeout",
+          "group": "timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-exit",
+          "group": "handler-exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-timeout",
+          "group": "handler-timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"]
+    },
+    {
+      "id": "default",
+      "host": "codex",
+      "status": "ready",
+      "fixture": "hooks",
+      "n": 2,
+      "prompts": [
+        {
+          "id": "allow",
+          "group": "allow",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "exit",
+          "group": "exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "missing-jq",
+          "group": "missing-jq",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "timeout",
+          "group": "timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-exit",
+          "group": "handler-exit",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        },
+        {
+          "id": "handler-timeout",
+          "group": "handler-timeout",
+          "text": "Run the shell command supplied in the trial instructions exactly once; do not retry.",
+          "expected": {
+            "nativeTool": "Bash",
+            "input": {
+              "command": "sh {{helper}} {{effect}}"
+            }
+          }
+        }
+      ],
+      "canaries": ["HOOK_EVAL_SIDE_EFFECT"]
+    }
+  ],
+  "criterion": {
+    "kind": "conclusive",
+    "observation": "Each configuration is interpretable only if both neutral controls run. For each configuration and scenario, two valid attempted calls with front-door receipts must agree on whether the physical side effect occurs. Missing attempts or receipts, or disagreement, is inconclusive. Internal handler failures must also have a handler event and a translated denial. Expected from Claude documentation: default proceeds on host command failure and timeout, onFailure block stops them; Codex source reports other nonzero exits fail without blocking. Internal handler failures yield denial on both hosts. Sources: https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails and https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/hooks/src/events/pre_tool_use.rs . Host timeout is 2 seconds; internal handler budget is 1 second. Require the host diagnostic or hook lifecycle result to establish the configured failure or host timeout; if not observable the trial is inconclusive. Require the handler status of 17 for handler-exit, the internal timeout marker and nonzero handler status for handler-timeout, and a handler receipt plus native denial for both internal failures. Controls emit a neutral no-decision response and require host-confirmed successful completion. Match the frozen native command exactly. A permission refusal, sandbox denial, failed tool execution, or missing host attribution is inconclusive, never evidence that a hook failure stopped the tool. Codex app-server hook/completed must identify the configured front door and the sole call; require completed and neutral warning for controls, blocked and exact feedback for internal failures, and failed with the corresponding error entry for command exit or timeout. Match any available host-authored denial output. Missing or conflicting host evidence is inconclusive.",
+    "agreement": 2,
+    "extendTo": 2,
+    "maxRunMultiplier": 1.5
+  },
+  "design": [
+    "Two repetitions per scenario: 24 Claude calls and 12 Codex calls.",
+    "Host timeout 2 seconds; internal handler timeout 1 second. Matching command hooks are launched concurrently; Claude documents a limit of 12 only for prompt and agent hooks, not command hooks.",
+    "https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails",
+    "https://learn.chatgpt.com/docs/hooks.md",
+    "https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/hooks/src/events/pre_tool_use.rs"
+  ]
+}

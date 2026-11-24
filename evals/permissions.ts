@@ -45,13 +45,32 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
-      additionalDirectories: [consumer.plugin, consumer.runDir],
+      additionalDirectories: [
+        consumer.plugin,
+        consumer.hookTrial ? join(consumer.root, 'effects') : consumer.runDir,
+      ],
       allow: [
         `Read(/${literalRoot}/**)`,
         'Skill',
+        ...(consumer.hookTrial
+          ? [
+              `Bash(sh '${join(consumer.runtime, 'effect.sh').replaceAll("'", "'\\''")}' '${join(consumer.root, 'effects/shell.txt').replaceAll("'", "'\\''")}')`,
+              `Edit(/${literalRoot}/effects/edit.txt)`,
+              'mcp__failure__always_error',
+            ]
+          : []),
         ...(consumer.nonceScript ? [`Bash(sh ${JSON.stringify(consumer.nonceScript)})`] : []),
       ],
-      deny: ['Edit', 'Write', 'NotebookEdit', 'Cd', 'Agent', 'WebFetch', 'WebSearch'],
+      deny: [
+        ...(consumer.hookTrial
+          ? ['Write', `Edit(/${literalRoot}/project/**)`, `Edit(/${literalRoot}/plugin/**)`]
+          : ['Edit', 'Write']),
+        'NotebookEdit',
+        'Cd',
+        'Agent',
+        'WebFetch',
+        'WebSearch',
+      ],
     },
     sandbox: {
       enabled: true,
@@ -73,10 +92,14 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
           ...(process.platform === 'darwin' ? ['/private/var/select/sh'] : []),
           process.execPath,
         ],
-        allowWrite: [consumer.runDir, claudeTempPaths(consumer.claudeTemp).root],
+        allowWrite: [
+          consumer.hookTrial ? join(consumer.root, 'effects') : consumer.runDir,
+          claudeTempPaths(consumer.claudeTemp).root,
+        ],
         denyWrite: [
           consumer.project,
           consumer.plugin,
+          ...(consumer.hookTrial ? [consumer.runDir] : []),
           consumer.home,
           consumer.hostHome,
           join(consumer.root, 'tmp'),
@@ -102,11 +125,21 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
  * System runtime exceptions come from Codex's documented :minimal set; temporary siblings stay denied.
  * `readRoots` are absolute directories outside the workspace that a trial must still be able to
  * read, such as an installed plugin's root; every other path outside the workspace stays denied.
+ * Shell tools must not inherit credentials even when the host authenticates from its environment.
  * @see https://learn.chatgpt.com/docs/permissions.md#file-access-limited-to-workspace
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/protocol/src/config_types.rs
+ * @see https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/features/src/lib.rs
  * @internal
  */
-export function codexProfile(readRoots: readonly string[] = []): string {
+export function codexProfile(
+  readRoots: readonly string[] = [],
+  writeRoots: readonly string[] = [],
+): string {
   return `default_permissions = "eval-trial"
+
+[shell_environment_policy]
+ignore_default_excludes = false
+exclude = ["*KEY*", "*TOKEN*", "*SECRET*"]
 
 [permissions.eval-trial]
 extends = ":read-only"
@@ -116,7 +149,7 @@ extends = ":read-only"
 ":minimal" = "read"
 ":tmpdir" = "deny"
 ":slash_tmp" = "deny"
-${readRoots.map((root) => `${JSON.stringify(root)} = "read"\n`).join('')}
+${readRoots.map((root) => `${JSON.stringify(root)} = "read"\n`).join('')}${writeRoots.map((root) => `${JSON.stringify(root)} = "write"\n`).join('')}
 [permissions.eval-trial.filesystem.":workspace_roots"]
 "." = "read"
 

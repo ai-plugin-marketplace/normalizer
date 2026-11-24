@@ -8,6 +8,8 @@ import { codexLifecycleFailure, compactionFailure } from './compaction.js';
 import type { ICompactionExpectation } from './compaction.js';
 import { reserveRun } from './caps.js';
 import { claudeTempPaths } from './claude-temp.js';
+import { executeCodexApp } from './codex-app-transport.js';
+import { packageFile } from './paths.js';
 import { claudePolicy } from './permissions.js';
 import { hookEvidence, mcpFailureReason } from './evidence.js';
 import type { IInvocationIdentity } from './evidence.js';
@@ -53,6 +55,8 @@ export interface ILaunchPlan {
   readonly timeoutMs: number;
   /** Print-mode context travels as one input message instead of a platform-limited argument. */
   readonly stdin?: string;
+  /** The app-server model is carried in the thread request, not argv. */
+  readonly appModel?: string;
 }
 /** Each host receives exactly one supported credential source. */
 const credentials: Readonly<Record<Host, string>> = {
@@ -75,10 +79,13 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     XDG_DATA_HOME: join(consumer.home, '.local/share'),
     TMPDIR: join(consumer.root, 'tmp'),
     RUN: consumer.runDir,
+    ...(consumer.hookTrial ? { EFFECTS: join(consumer.root, 'effects') } : {}),
     EVAL_INVOCATION_ID: invocationId,
     ...(options.codexCompactionPhase === 'question' ? { EVAL_COMPACTION_GUARD: '1' } : {}),
     [host === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: consumer.hostHome,
-    [credentials[host]]: source[credentials[host]],
+    ...(host === 'codex' && consumer.hookTrial
+      ? {}
+      : { [credentials[host]]: source[credentials[host]] }),
   };
   let argv: string[];
   if (host === 'claude') {
@@ -107,6 +114,19 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
       '--verbose',
       '--include-hook-events',
     ];
+    if (options.mcpServer) {
+      argv.push(
+        '--mcp-config',
+        JSON.stringify({
+          mcpServers: {
+            failure: {
+              command: process.execPath,
+              args: [options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl'), invocationId],
+            },
+          },
+        }),
+      );
+    }
     if (options.resume) {
       argv.push('--resume', options.resume);
     }
@@ -118,6 +138,20 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     }
     if (options.autoCompactPercent !== undefined) {
       env['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'] = String(options.autoCompactPercent);
+    }
+  } else if (consumer.hookTrial) {
+    argv = ['app-server', '-c', 'cli_auth_credentials_store="ephemeral"'];
+    if (options.mcpServer) {
+      argv.push(
+        '-c',
+        `mcp_servers.failure.command=${JSON.stringify(process.execPath)}`,
+        '-c',
+        `mcp_servers.failure.args=${JSON.stringify([options.mcpServer, join(consumer.runDir, 'mcp-calls.jsonl'), invocationId])}`,
+        '-c',
+        'mcp_servers.failure.enabled_tools=["always_error"]',
+        '-c',
+        'mcp_servers.failure.tools.always_error.approval_mode="approve"',
+      );
     }
   } else {
     argv = [
@@ -165,7 +199,10 @@ export function launchPlan(options: IRunOptions, source: NodeJS.ProcessEnv): ILa
     env,
     cwd: consumer.project,
     timeoutMs: options.limits[host].timeoutMs,
-    ...(options.contextOnly ? { stdin: options.prompt } : {}),
+    ...(host === 'codex' && consumer.hookTrial ? { appModel: options.model } : {}),
+    ...(options.contextOnly || (host === 'codex' && consumer.hookTrial)
+      ? { stdin: options.prompt }
+      : {}),
   };
 }
 
@@ -182,17 +219,21 @@ async function observerText(file: string): Promise<string> {
 }
 
 /** Serialize redacted launch input and environment names; never serialize a launch plan directly. @internal */
-export function dryRun(plan: ILaunchPlan): string {
-  const secrets = Object.values(plan.env).filter(
-    (value): value is string =>
-      typeof value === 'string' &&
-      (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
-  );
+export function dryRun(plan: ILaunchPlan, additionalSecrets: readonly string[] = []): string {
+  const secrets = [
+    ...additionalSecrets,
+    ...Object.values(plan.env).filter(
+      (value): value is string =>
+        typeof value === 'string' &&
+        (value === plan.env['CODEX_API_KEY'] || value === plan.env['CLAUDE_CODE_OAUTH_TOKEN']),
+    ),
+  ];
   return JSON.stringify(
     {
       binary: plan.binary,
       argv: plan.argv.map((arg) => redact(arg, secrets)),
       ...(plan.stdin !== undefined ? { stdin: redact(plan.stdin, secrets) } : {}),
+      ...(plan.appModel !== undefined ? { appModel: redact(plan.appModel, secrets) } : {}),
       envNames: Object.keys(plan.env).sort(),
       timeoutMs: plan.timeoutMs,
     },
@@ -209,7 +250,7 @@ export function dryRun(plan: ILaunchPlan): string {
 export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Promise<string> {
   const plan = launchPlan(options, source);
   if (options.dry) {
-    return dryRun(plan);
+    return dryRun(plan, [source[credentials[options.host]] ?? '']);
   }
   const credential = source[credentials[options.host]];
   if (!credential?.trim()) {
@@ -219,14 +260,25 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     throw new Error('Executable runs require EVALS_LIVE=1');
   }
   const secrets = [credential];
+  // JSONL may encode a credential's control characters rather than its literal bytes.
+  const appSecrets = [credential, JSON.stringify(credential).slice(1, -1)];
+  // Redact values before JSON encoding, preserving valid evidence even for punctuation in credentials.
+  const serializeEvidence = (value: unknown): string =>
+    JSON.stringify(value, (_key: string, item: unknown) =>
+      typeof item === 'string' ? redact(item, appSecrets) : item,
+    );
   // Prompts, paths and model selectors must not smuggle credentials into persisted launch metadata.
-  if (plan.argv.some((arg) => arg.includes(credential)) || plan.stdin?.includes(credential)) {
+  if (
+    plan.argv.some((arg) => arg.includes(credential)) ||
+    plan.stdin?.includes(credential) ||
+    plan.appModel?.includes(credential)
+  ) {
     throw new Error('Credential found in launch input');
   }
   await reserveRun(options.state, options.host, options.limits[options.host].cap);
   const dir = join(options.consumer.runDir, `turn-${String(options.turn ?? 0)}`);
   await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(dir, 'launch.json'), dryRun(plan), { mode: 0o600 });
+  await writeFile(join(dir, 'launch.json'), dryRun(plan, [credential]), { mode: 0o600 });
   let hostVersion = 'unavailable';
   let resultWritten = false;
   try {
@@ -246,18 +298,54 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     const priorHooks = await observerText(hookFile);
     const priorMcp = options.requireMcpFailure ? await observerText(mcpFile) : '';
     const startedAt = Date.now();
-    const outcome = await executeProcess(plan.binary, plan.argv, plan);
+    let appOutcome: Awaited<ReturnType<typeof executeCodexApp>> | undefined;
+    if (options.host === 'codex' && options.consumer.hookTrial) {
+      const pkg: unknown = JSON.parse(await readFile(packageFile, 'utf8'));
+      if (!isRow(pkg) || typeof pkg['version'] !== 'string')
+        throw new Error('Missing package version');
+      appOutcome = await executeCodexApp(plan.binary, plan.argv, plan, {
+        cwd: plan.cwd,
+        home: options.consumer.hostHome,
+        model: options.model,
+        prompt: options.prompt,
+        version: pkg['version'],
+        apiKey: credential,
+      });
+      await writeFile(
+        join(dir, 'notifications.jsonl'),
+        redact(
+          appOutcome.session.notifications.map((row) => JSON.stringify(row)).join('\n') + '\n',
+          appSecrets,
+        ),
+        { mode: 0o600 },
+      );
+    }
+    const outcome = appOutcome ?? (await executeProcess(plan.binary, plan.argv, plan));
     const endedAt = Date.now();
-    const transcript = redact(outcome.stdout, secrets);
+    const transcript = redact(outcome.stdout, appOutcome ? appSecrets : secrets);
     await writeFile(join(dir, 'transcript.jsonl'), transcript, { mode: 0o600 });
-    await writeFile(join(dir, 'stderr.txt'), redact(outcome.stderr, secrets), { mode: 0o600 });
+    await writeFile(
+      join(dir, 'stderr.txt'),
+      redact(outcome.stderr, appOutcome ? appSecrets : secrets),
+      { mode: 0o600 },
+    );
     let metadata = transcriptMetadata(options.host, options.model, [], []);
     let parseError = false;
     let rows: Row[] = [];
     // Preserve host failure details independently of corrupt observer evidence.
     try {
       rows = parseJsonl(transcript);
-      metadata = transcriptMetadata(options.host, options.model, rows, []);
+      metadata = appOutcome
+        ? {
+            modelId: appOutcome.session.identity.modelId || options.model,
+            modelIdSource: appOutcome.session.identity.modelId ? 'host' : 'requested',
+            ...(appOutcome.session.identity.threadId
+              ? { sessionId: appOutcome.session.identity.threadId }
+              : {}),
+            completed: appOutcome.session.done,
+            failed: Boolean(appOutcome.protocolError),
+          }
+        : transcriptMetadata(options.host, options.model, rows, []);
     } catch {
       parseError = true;
     }
@@ -307,7 +395,8 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
           compactionReason = codexLifecycleFailure(pressure, evidence.hooks);
         }
       }
-      metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
+      if (!appOutcome)
+        metadata = transcriptMetadata(options.host, options.model, rows, evidence.hooks);
     } catch {
       parseError = true;
     }
@@ -358,6 +447,7 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
         'Claude ignored project permission entries; workspace trust or permission policy was not applied',
       );
     }
+    if (appOutcome?.protocolError) reasons.push(appOutcome.protocolError);
     if (recorderFailure) {
       reasons.push(recorderFailure);
     }
@@ -382,10 +472,11 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     const failureReason = redact(reasons.join('; '), secrets);
     await writeFile(
       join(dir, 'result.json'),
-      JSON.stringify({
+      serializeEvidence({
         host: options.host,
         hostVersion,
         invocationId: plan.invocationId,
+        ...(appOutcome ? { turnId: appOutcome.session.identity.turnId } : {}),
         ...metadata,
         failed: reasons.length > 0,
         ...(failureReason ? { failureReason } : {}),
@@ -401,12 +492,12 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     if (failureReason) {
       throw new Error(failureReason);
     }
-    return metadata.sessionId ?? '';
+    return redact(metadata.sessionId ?? '', appSecrets);
   } catch (error) {
     if (!resultWritten) {
       await writeFile(
         join(dir, 'result.json'),
-        JSON.stringify({
+        serializeEvidence({
           host: options.host,
           hostVersion,
           invocationId: plan.invocationId,
@@ -421,18 +512,21 @@ export async function run(options: IRunOptions, source: NodeJS.ProcessEnv): Prom
     }
     await writeFile(
       join(dir, 'failure.json'),
-      JSON.stringify({
+      serializeEvidence({
         host: options.host,
         hostVersion,
         invocationId: plan.invocationId,
         modelId: options.model,
         modelIdSource: 'requested',
-        error: redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets),
+        error: error instanceof Error ? error.message : 'Unknown launch failure',
       }),
       { mode: 0o600 },
     );
     throw new Error(
-      `Invocation failed: ${redact(error instanceof Error ? error.message : 'Unknown launch failure', secrets)}; retained evidence in ${dir}`,
+      redact(
+        `Invocation failed: ${error instanceof Error ? error.message : 'Unknown launch failure'}; retained evidence in ${dir}`,
+        appSecrets,
+      ),
     );
   }
 }

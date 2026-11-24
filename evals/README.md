@@ -39,7 +39,8 @@ the limit but supplies no evidence about descriptions with many triggers. Subage
 Executing a trial requires `--execute`, `EVALS_LIVE=1`, and the selected host's credential in the
 calling environment: `CLAUDE_CODE_OAUTH_TOKEN` or `CODEX_API_KEY`. Supply an explicit model selector
 after the host, arm, prompt index and repetition. A missing credential refuses before any host
-process starts. No login or credential discovery is performed by the harness.
+process starts. The harness never discovers credentials from the account home; Codex app-server
+trials authenticate using the supplied key over stdin.
 
 Each independent trial creates a fresh project, home, host-state directory, temporary directory and
 run directory. `TMPDIR` must resolve outside every Git checkout and the account's real home directory.
@@ -66,10 +67,11 @@ approval are disabled. Codex receives `.agents/skills/`, `.codex/hooks.json`, a 
 boundary and a trusted path persisted in the isolated home before project hook discovery. Hooks are
 explicitly enabled in that configuration. Its `eval-trial` permission profile
 denies root reads, permits workspace reads and the documented minimal system runtime, and denies
-unrelated temporary directories. No legacy `--sandbox` option is passed. Its credential store is
-file-only in the fresh `CODEX_HOME`; it cannot use a saved account. Only the selected credential and
-a small explicit environment reach the host. No caller settings, provider overrides, shell startup
-overrides or alternative credential variables are inherited.
+unrelated temporary directories. No legacy `--sandbox` option is passed. Codex exec receives the
+selected credential in its environment; app-server receives it only over stdin and keeps it in process
+memory. Both use fresh host state, exclude credential variables from shell tool environments, and
+disable shell snapshots. No caller settings, provider overrides, shell startup overrides or alternative
+credential variables are inherited.
 
 The recorder and MCP scripts, their Node-only dependencies and package metadata are copied
 into `.eval-runtime/` in the consumer project. They need no general repository read grant. The
@@ -105,14 +107,17 @@ stdout, stderr and recorder payloads before persistence.
 
 ## Trial inventory
 
-| Evaluation | Host        | Arms                                                                            | Trials                            |
-| ---------- | ----------- | ------------------------------------------------------------------------------- | --------------------------------- |
-| 1          | Codex       | control, treatment, explicit, plugin-control, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 10 + 3         |
-| 2          | Claude Code | manual, auto                                                                    | 3 + 3, each with three CLI turns  |
-| 4          | Claude Code | table, native                                                                   | 40 + 40                           |
-| 5B         | Claude Code | first, last                                                                     | 10 + 10                           |
-| 11         | Codex       | failures                                                                        | 5 tool types × 2                  |
-| 13         | Codex       | implicit, explicit, compaction, compaction-nohook                               | 15 + 5 + 5 + 4 four-turn sessions |
+| Evaluation | Host               | Arms                                                                            | Trials                            |
+| ---------- | ------------------ | ------------------------------------------------------------------------------- | --------------------------------- |
+| 1          | Codex              | control, treatment, explicit, plugin-control, plugin-treatment, plugin-explicit | 10 + 10 + 3 + 10 + 10 + 3         |
+| 2          | Claude Code        | manual, auto                                                                    | 3 + 3, each with three CLI turns  |
+| 4          | Claude Code        | table, native                                                                   | 40 + 40                           |
+| 5B         | Claude Code        | first, last                                                                     | 10 + 10                           |
+| 11         | Codex              | failures                                                                        | 5 tool types × 2                  |
+| 13         | Codex              | implicit, explicit, compaction, compaction-nohook                               | 15 + 5 + 5 + 4 four-turn sessions |
+| 14         | Claude Code, Codex | deny, control (shell, file-edit, MCP)                                           | 6 + 6 per host                    |
+| 15         | Claude Code        | default, block (six scenarios each)                                             | 12 + 12                           |
+| 15         | Codex              | default (six scenarios)                                                         | 12                                |
 
 Evaluation 1's `plugin-control`, `plugin-treatment` and `plugin-explicit` arms install their
 fixture as a Codex plugin instead of project skills, so workspace search cannot reach the skill.
@@ -251,3 +256,34 @@ other readers as missed coverage. Each activation returns a fresh random token c
 separate observations. The trial requires exactly one completed compaction after pressure input and before the question sampling request, and none elsewhere. A prompt guard stops the question if the boundary is missing or repeated; later compaction invalidates the trial. Compact-source SessionStart is recorded as a separate observation and may occur in either turn. Codex exec JSONL does not expose model request contents, so the appearance
 of added context in the model input cannot be observed from that stream. The compaction threshold
 and filler require a live host check before the resulting sessions are interpreted.
+
+Evaluations 14 and 15 are planned and have not run. Their shared `sh`/`jq` fixture translates
+`PreToolUse` into the version 1 handler event in unified-model §6.7, dispatches the handler and
+translates its answer. Its separate front-door and handler receipts, recorder events, and physical
+side effects must be inspected together. Neutral controls require host-confirmed successful completion and establish that the requested tool can
+operate under the trial's scoped permissions; no attempt, missing receipts, or a failed control is
+inconclusive. A tool's own receipt, rather than discovery, proves MCP execution. The trial gives
+tools write access only to the isolated `effects/` directory, while hook evidence stays in `run/`.
+Evaluation 15 configures a two-second host timeout for the host-timeout scenario and a one-second
+handler deadline within a ten-second host timeout for the internal-timeout scenario. Both hosts
+document concurrent matching command hooks; Claude's limit of 12 applies to prompt and agent hooks
+rather than these command hooks. See the manifests for fixed criteria and source links.
+
+Claude Code's `hook_response` must report success with the matching native output, and a denied
+call must also have its matching `tool_result` carrying the denial reason. Codex hook trials use an
+isolated app-server thread and retain its complete notifications in `run/turn-0/notifications.jsonl`;
+the complete host JSONL stream is in `transcript.jsonl`. API-key login uses process-only credential storage.
+The selected permission profile and isolated home and working directory are checked before the turn.
+The collector has offline protocol coverage; native delivery and sandbox enforcement remain unverified.
+
+For Codex, pass the successful `result.json`, its thread and turn IDs, the project `.codex/hooks.json` path,
+and the front-door display order (3 for this fixture) to `assessBeforeTool`, along with the scenario
+from `trial.json`. The pinned registration order places two model-event recorders and the PreToolUse
+recorder before the front door. Match the run ID, source, order and call suffix. A control needs
+`completed` and the neutral warning; a denial needs `blocked` and exact feedback. A host-command
+failure needs its matching `failed` error entry; handler failures also need the handler status and,
+for timeout, its timeout marker. Match any host-authored denial output when available. Missing,
+ambiguous or contradictory records are inconclusive. A local answer file is never proof that the
+host accepted it.
+The frozen expected native operation in each prompt is resolved into `run/trial.json` before launch.
+Permission, sandbox and tool-execution refusals never establish that hook failure blocked a tool.
