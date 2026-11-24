@@ -9,6 +9,11 @@ describe('scaffoldKiroFiles', () => {
     expect(files.map((file) => file.path)).toEqual(['plugin.json']);
     const manifest: unknown = JSON.parse(files[0]?.content ?? '');
     expect(openPluginsManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(manifest).toMatchObject({ name: 'my-plugin', description: 'does: things, and more' });
+    expect(manifest).toMatchObject({
+      name: 'my-plugin',
+      description: 'does: things, and more',
+      author: { name: 'TODO: author name' },
+      keywords: ['my-plugin'],
+    });
   });
 });
