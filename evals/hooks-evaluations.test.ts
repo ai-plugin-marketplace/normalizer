@@ -192,8 +192,8 @@ it.each([
     expect(handler?.command).toContain(mode);
     expect(handler?.onFailure).toBe(block ? 'block' : undefined);
     expect(handler?.timeout).toBe(mode === 'timeout' ? 2 : 10);
-    const launch = JSON.parse(result.output[0] ?? '') as { argv: string[] };
-    const command = launch.argv.join(' ');
+    const launch = JSON.parse(result.output[0] ?? '') as { argv: string[]; stdin?: string };
+    const command = host === 'codex' ? (launch.stdin ?? '') : launch.argv.join(' ');
     if (id === '14' && prompt === '2') {
       expect(command).toContain('mcp__failure__always_error');
       expect(command).not.toContain('For shell use exactly');

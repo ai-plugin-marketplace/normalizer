@@ -268,8 +268,20 @@ document concurrent matching command hooks; Claude's limit of 12 applies to prom
 rather than these command hooks. See the manifests for fixed criteria and source links.
 
 Claude Code's `hook_response` must report success with the matching native output, and a denied
-call must also have its matching `tool_result` carrying the denial reason. Codex exec JSONL's
-published event schema has no correlated hook-completion event; its trials remain inconclusive
-without a documented host-side source. A local answer file is never proof that the host accepted it.
+call must also have its matching `tool_result` carrying the denial reason. Codex hook trials use an
+isolated app-server thread and retain its complete notifications in `run/turn-0/notifications.jsonl`;
+the complete host JSONL stream is in `transcript.jsonl`. API-key login uses process-only credential storage.
+The selected permission profile and isolated home and working directory are checked before the turn.
+The collector has offline protocol coverage; native delivery and sandbox enforcement remain unverified.
+
+For Codex, pass the successful `result.json`, its thread and turn IDs, the project `.codex/hooks.json` path,
+and the front-door display order (3 for this fixture) to `assessBeforeTool`, along with the scenario
+from `trial.json`. The pinned registration order places two model-event recorders and the PreToolUse
+recorder before the front door. Match the run ID, source, order and call suffix. A control needs
+`completed` and the neutral warning; a denial needs `blocked` and exact feedback. A host-command
+failure needs its matching `failed` error entry; handler failures also need the handler status and,
+for timeout, its timeout marker. Match any host-authored denial output when available. Missing,
+ambiguous or contradictory records are inconclusive. A local answer file is never proof that the
+host accepted it.
 The frozen expected native operation in each prompt is resolved into `run/trial.json` before launch.
 Permission, sandbox and tool-execution refusals never establish that hook failure blocked a tool.
