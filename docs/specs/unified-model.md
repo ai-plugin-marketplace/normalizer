@@ -62,11 +62,11 @@ For each feature and host, the normalizer reports two things: an **implementatio
 the feature is delivered, and a **fidelity** list, which says how the delivered form departs from
 the intent.
 
-| Implementation | Meaning                                                                |
-| -------------- | ---------------------------------------------------------------------- |
-| native         | The host has the feature; the normalizer emits its native form.        |
-| projection     | The normalizer emits a substitute built from what the host does offer. |
-| unavailable    | Nothing in that host's output delivers the feature.                    |
+| Implementation | Meaning                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| native         | The normalizer emits the host's own form for the feature, or a fallback built from the host's own event or skill form. |
+| projection     | The normalizer emulates the feature with what the host offers, or widens a restriction the author chose to widen.      |
+| unavailable    | Nothing in that host's output delivers the feature.                                                                    |
 
 The fidelity list holds zero or more of:
 
@@ -110,11 +110,18 @@ Claude.ai is treated as two hosts, because its chat surface and its Cowork surfa
 different things. The initial host set for this model is Claude Code, Codex, Claude.ai Chat and
 Claude.ai Cowork; Cursor, Gemini CLI and Kiro are re-expressed against the same model as it lands.
 
-A plugin may also be built for targets that the capability grid (§7) does not cover yet, such as
+Each host has a stable id, used in reports and in evaluation outcome records: `claude-code`,
+`codex`, `claude-ai-chat` and `claude-ai-cowork`. A plugin is built for build targets, which have
+ids of their own. The normalizer exports the mapping from each build target to its grid host id,
+so consumers do not maintain it themselves.
+
+A plugin may also be built for targets the capability grid (§7) does not cover as hosts, such as
 Cursor, Gemini CLI, Kiro and the Open Plugins and Vercel Skills distribution formats. The
 normalizer cannot confirm that such a target enforces a skill's audience, so on each of them a
-skill whose audience is user only or agent only, or whose audience declaration cannot be used as
-written, is omitted, with a build warning per skill and target.
+skill whose audience is user only or agent only is omitted, with a build warning per skill and
+target. `widen` does not apply on these targets. A skill whose audience declaration cannot be used
+as written, meaning an unrecognised value of either key, is omitted there too, and the build error
+of §5.1 stands.
 
 Vercel Skills is the exception: it installs skills by scanning the plugin's authored source, so the
 build cannot leave a skill out there. For each such skill the build warns that the restriction
@@ -145,8 +152,9 @@ the skill is reached through the conditional-read projection where that is enabl
 and is omitted otherwise. `widen` replaces omission only: where the conditional-read projection is
 enabled for the host, by default or by the author's opt-in, the projection is used; where the skill
 would otherwise be omitted, `widen` selects the `agent-only-` prefix fallback, including its build
-failures. With `audience: user` or `audience: both`, `audience-fallback` has nothing to apply to:
-the build warns and ignores it. An unrecognised value of either key is a build error. The
+failures. On targets the grid does not cover as hosts, `widen` does not apply (§4.2). With
+`audience: user` or `audience: both`, `audience-fallback` has nothing to apply to: the build warns
+and ignores it. An unrecognised value of either key is a build error. The
 normalizer consumes both keys (removed from output, §5.3).
 
 | Audience   | Claude Code | Codex                                                           | Claude.ai Chat / Cowork   |
@@ -302,13 +310,13 @@ runtime failure under §6.4, including reporting the failure.
 Each hook declares the build-time substitution for a targeted host that does not grant a requested
 power at that moment. These capability fallbacks do not govern handler failures at run time.
 
-| Fallback | Meaning                                                |
-| -------- | ------------------------------------------------------ |
-| stricter | Substitute a more restrictive power, where one exists. |
-| weaker   | Substitute a less effective power.                     |
-| late     | Deliver after the fact. Valid only under §6.5.         |
-| omit     | Leave the hook out on that host.                       |
-| required | No fallback. The build fails for that host.            |
+| Fallback | Meaning                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| stricter | Substitute a more restrictive power, where one exists.                                                                 |
+| weaker   | Substitute a less effective power.                                                                                     |
+| late     | Deliver after the fact, under §3's late-delivery rule: through a native event, or through a synthesized moment (§6.5). |
+| omit     | Leave the hook out on that host.                                                                                       |
+| required | No fallback. The build fails for that host.                                                                            |
 
 An applied fallback appears in that host's report (§4). A substitution delivered through the
 host's own events is `native` with `stricter`, `weaker` or `late` as named; a declared fallback is
@@ -320,6 +328,10 @@ reported as `unavailable` with `omitted`.
   is possible under §3's late-delivery rule and `omit` otherwise, with a warning.
 - For powers that **affect what happens next**, there is **no default**. If a plugin targets a host
   that cannot grant the power, the build fails for that host until the author states a fallback.
+
+A `late` default through a native event is `native` and needs no evaluation. Through a synthesized
+moment, `late` is possible only where that moment is enabled under §3, by a passed evaluation or
+the author's opt-in; otherwise the default is `omit`, with a warning.
 
 One substitution is applied by the front door regardless of fallback, because the alternative is
 unsafe: on a host where answering "ask the user" at a moment causes the action to proceed, the
@@ -388,8 +400,8 @@ themselves.
   rewritten, and any output constraints. An event's presence alone does not establish support for
   every tool matched by a hook (§6.6). Each tool in the after-tool moment's tool scope carries
   `coversFailedCalls`, recording whether the event also delivers that tool's failed calls.
-- For build targets outside the grid (§4.2): known gaps, such as a skill audience restriction
-  that Vercel Skills cannot honour because it installs from the authored source.
+- For build targets the grid does not cover as hosts (§4.2): known gaps, such as a skill audience
+  restriction that Vercel Skills cannot honour because it installs from the authored source.
 - Where a fact depends on where a skill lives, such as a project skill compared with a skill
   installed with a plugin, the grid records it separately for each scope.
 - Each entry records one or more pieces of evidence, each of one of these kinds:
@@ -400,27 +412,30 @@ themselves.
     trial count, citing that evaluation's results summary at `evals/results/<n>.md`.
 
   Entries resting only on documentation, source or observation are marked as unverified until an
-  evaluation confirms them. An evaluation, including a conclusive characterisation, verifies only
-  the statement it is attached to. A verification holds for later host versions until a run
-  against a later version fails; the grid shows the host version each evaluation ran against.
+  evaluation confirms them. An evaluation verifies only the statement it is attached to. This
+  includes a characterisation: an evaluation that measures behaviour rather than passing or
+  failing, and verifies when its result is conclusive ([capability grid](../capability-grid.md)).
+  A verification holds for later host versions until a run against a later version fails; the grid
+  shows the host version each evaluation ran against.
 
   Every native mapping defaults on while unverified, whatever its evidence. A failing evaluation is
   contradicting evidence: it turns the default off for that native mapping, and the build warns
-  wherever the mapping would otherwise have been used. Projections use the evaluation gate in §3
-  and §8, including synthesized moments.
+  wherever the mapping would otherwise have been used. The host is then treated as lacking the
+  feature, and the feature's fallback applies. Projections use the evaluation gate in §3 and §8,
+  including synthesized moments.
 
 ## 8. Evaluations required before defaults are set
 
-Each item is an evaluation against the real host. The opt-in gate applies to projections only:
-until an evaluation passes, the corresponding projection is available only by author opt-in.
-Native mappings default on and remain marked unverified in the grid until their evaluations pass.
-Evaluating a native mapping does not make it subject to the projection gate, but a failing
-evaluation turns its default off (§7). A declared fallback substitution needs no evaluation (§4).
-Codex's per-plugin choice for hook-based dynamic context also applies (§5.4). Each evaluation’s
-pass criteria, including corpus, sample sizes and thresholds, are fixed in its manifest under
-`evals/` before any run. A summary of each evaluation's results is committed at
+Each item is an evaluation against the real host. The opt-in gate applies only to projections that
+emulate a feature (§3): until an evaluation passes, the corresponding projection is available only
+by author opt-in. Native mappings default on and remain marked unverified in the grid until their
+evaluations pass. Evaluating a native mapping does not make it subject to the projection gate, but
+a failing evaluation turns its default off (§7). A declared fallback substitution needs no
+evaluation (§4). Codex's per-plugin choice for hook-based dynamic context also applies (§5.4).
+Each evaluation’s pass criteria, including corpus, sample sizes and thresholds, are fixed in its
+manifest under `evals/` before any run. A summary of each evaluation's results is committed at
 `evals/results/<n>.md`, where `<n>` is its number in the table below, and grid evidence cites that
-path.
+path. Outcome records and results summaries name hosts by their ids (§4.2).
 
 | #   | Question                                                                                                                                                                                                                                                                                                                                                      | Hosts                                   |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -429,7 +444,7 @@ path.
 | 3   | Do dynamic-context projections run on every activation, refresh changed output, and re-surface it after compaction within host retention? Record Chat and Cowork separately. Chat compaction is blocked until a boundary is observable; the Chat projection remains opt-in until it passes. Neither a long conversation nor an API result establishes a pass. | Codex, Claude.ai Chat, Claude.ai Cowork |
 | 4   | Does the agent follow a conditional-read table and read the right reference file at the right moment?                                                                                                                                                                                                                                                         | all                                     |
 | 5   | Does the description length each host accepts (the Agent Skills format allows 1,024 characters) hold enough triggers for a generated entry-point skill?                                                                                                                                                                                                       | all                                     |
-| 6   | When an author chooses the prefixed-skill fallback, how does the prefix affect the agent's selection of the skill?                                                                                                                                                                                                                                            | Codex, Claude.ai                        |
+| 6   | When an author chooses the prefixed-skill fallback, how does the prefix affect the agent's selection of the skill? This is a characterisation and sets no default.                                                                                                                                                                                            | Codex, Claude.ai                        |
 | 7   | Are skills inside an installed plugin subject to the same frontmatter key restrictions as a standalone upload?                                                                                                                                                                                                                                                | Claude.ai                               |
 | 8   | Which hook events fire, and with which powers?                                                                                                                                                                                                                                                                                                                | Claude.ai Cowork                        |
 | 9   | How reliably and at what cost do sampled "working directory changed" and "file changed" moments report net changes, including coalesced changes and A → B → A reversals?                                                                                                                                                                                      | Codex                                   |
