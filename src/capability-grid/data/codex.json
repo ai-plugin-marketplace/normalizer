@@ -435,10 +435,10 @@
             "arm": "compaction-nohook",
             "hostVersion": "0.171.0",
             "model": "gpt-6.1-sol",
-            "n": 4,
+            "n": 1,
             "result": "conclusive",
             "date": "2026-11-23",
-            "note": "The latest pre-compaction token was in the reply in 4/4 valid sessions; `SessionStart` with source `compact` fired 4/4 but no hook re-surfaced anything."
+            "note": "Under the manifest's gate one of four sessions was valid (in the others the second activation produced T3, not T2); its reply after compaction carried T2 with nothing re-surfacing it (1 of 1). Counted on the latest token supplied, all four sessions kept it (4/4). `SessionStart` with source `compact` fired 4/4 but no hook re-surfaced anything."
           }
         ]
       }
@@ -539,7 +539,8 @@
                 "n": 5,
                 "result": "pass",
                 "date": "2026-11-23",
-                "model": "gpt-6.1-sol"
+                "model": "gpt-6.1-sol",
+                "note": "In the 4 of 5 sessions where the hook fired twice (at `UserPromptSubmit`, then on a `SKILL.md` read), the reply carried only the later token, so the first token reached the reply in 1/5 sessions and the latest token in 5/5."
               }
             ]
           },

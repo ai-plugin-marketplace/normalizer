@@ -194,7 +194,7 @@ describe('seeded facts', () => {
     const retention = grid.hosts.codex.skills.retention.find((r) => r.subject === 'hook-context');
     expect(retention).toMatchObject({ outcome: 'kept', scope: 'project' });
     expect(retention?.evidence).toEqual([
-      expect.objectContaining({ arm: 'compaction-nohook', n: 4, result: 'conclusive' }),
+      expect.objectContaining({ arm: 'compaction-nohook', n: 1, result: 'conclusive' }),
     ]);
   });
 
