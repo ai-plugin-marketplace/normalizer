@@ -10,7 +10,8 @@
  *     free-form markdown context where authors may add platform-specific keys.
  *   - `.strict()` is used on `kiroAgentConfigSchema` because it is a generated file — unknown
  *     fields indicate a bug in the generator.
- *   - `kiroMcpConfigSchema` is strict at the top level; server entries are strict.
+ *   - `kiroMcpConfigSchema` is strict at the top level; server entries are strict, accepting
+ *     only the keys Kiro's MCP configuration reference documents for a local or remote server.
  *
  * schemaVersion: every top-level manifest schema accepts `schemaVersion` as an optional
  * unvalidated string per §9.4 and §12.2. Validators do not check it in v0.1.0; it is reserved
@@ -72,23 +73,128 @@ export const kiroPowerMdFrontmatterSchema = z
 // ---------------------------------------------------------------------------
 
 /**
- * Schema for a single Kiro MCP server entry.
+ * Per-server options Kiro documents for both local and remote servers.
  *
- * Same shape as the Claude `.mcp.json` server entry but modelled independently per the spec —
- * Kiro's `mcp.json` is a separate file from Claude's `.mcp.json`.
+ * `timeout` and `timeoutMs` are read by Kiro CLI only; the IDE ignores them. When both are set,
+ * Kiro CLI uses `timeout`.
+ *
+ * @see https://kiro.dev/docs/mcp/configuration/
  */
-const kiroMcpServerSchema = z
+const kiroMcpServerOptionsShape = {
+  /** Whether the server is disabled (default: false). */
+  disabled: z.boolean().optional(),
+
+  /** Tool names to auto-approve without prompting; `"*"` auto-approves all tools. */
+  autoApprove: z.array(z.string()).optional(),
+
+  /** Tool names to omit when calling the agent. */
+  disabledTools: z.array(z.string()).optional(),
+
+  /** Kiro CLI connection timeout, in milliseconds. */
+  timeout: z.number().optional(),
+
+  /** Alternative spelling of `timeout` accepted by Kiro CLI; ignored when `timeout` is set. */
+  timeoutMs: z.number().optional(),
+};
+
+/**
+ * Environment variables for the server process. Values may reference `${VARIABLE_NAME}`, which
+ * Kiro expands only for variables the user has approved.
+ */
+const kiroMcpEnvSchema = z.record(z.string(), z.string());
+
+/**
+ * A local Kiro MCP server: a process Kiro starts with `command` and talks to over stdio.
+ *
+ * `command` is what makes an entry local; Kiro has no `type` discriminator in `mcp.json`.
+ * Strict so that a key Kiro does not document, or a remote-only key such as `url`, is rejected.
+ */
+const kiroMcpLocalServerSchema = z
   .object({
+    /** The command to run the MCP server. */
     command: z.string(),
+
+    /** Arguments to pass to the command. */
     args: z.array(z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional(),
+
+    env: kiroMcpEnvSchema.optional(),
+
+    ...kiroMcpServerOptionsShape,
   })
   .strict();
 
 /**
+ * OAuth settings for a remote server that requires authentication.
+ *
+ * Strict: these are the only keys Kiro documents for the `oauth` object.
+ */
+const kiroMcpOAuthSchema = z
+  .object({
+    /** Pre-registered OAuth client ID. When set, Kiro skips Dynamic Client Registration. */
+    clientId: z.string().optional(),
+
+    /** Client secret for servers that require one. Only meaningful alongside `clientId`. */
+    clientSecret: z.string().optional(),
+
+    /**
+     * Loopback redirect URI for the OAuth callback (`http` on `127.0.0.1` or `localhost`). Kiro
+     * accepts a full URL, `host:port` or `:port`, so the value is not checked as a URL here.
+     */
+    redirectUri: z.string().optional(),
+
+    /** HTTPS URL of a hosted Client ID Metadata Document, used instead of client registration. */
+    clientMetadataUrl: z.string().optional(),
+
+    /** OAuth scopes to request from the authorization server. */
+    oauthScopes: z.array(z.string()).optional(),
+
+    /** Sign-in mode: browser sign-in (the default), organization sign-in, or Kiro's choice. */
+    mode: z.enum(['browser', 'enterprise', 'auto']).optional(),
+  })
+  .strict();
+
+/**
+ * A remote Kiro MCP server: an HTTP endpoint Kiro connects to at `url`.
+ *
+ * `url` is what makes an entry remote. Strict so that a key Kiro does not document, or a
+ * local-only key such as `command`, is rejected.
+ */
+const kiroMcpRemoteServerSchema = z
+  .object({
+    /** HTTPS endpoint for the remote MCP server (or an HTTP endpoint on localhost). */
+    url: z.string(),
+
+    /** Headers to pass to the MCP server during connection. */
+    headers: z.record(z.string(), z.string()).optional(),
+
+    env: kiroMcpEnvSchema.optional(),
+
+    /** OAuth configuration for servers that require authentication. */
+    oauth: kiroMcpOAuthSchema.optional(),
+
+    /** OAuth scopes to request. */
+    oauthScopes: z.array(z.string()).optional(),
+
+    ...kiroMcpServerOptionsShape,
+  })
+  .strict();
+
+/**
+ * Schema for a single Kiro MCP server entry: either a local server (`command`) or a remote
+ * server (`url`), never both.
+ *
+ * Modelled from Kiro's own MCP configuration reference, independently of Claude's `.mcp.json`
+ * and of the Agent Plugins `mcp.json`: Kiro documents neither `$schema` nor a per-server `type`.
+ *
+ * @see https://kiro.dev/docs/mcp/configuration/
+ */
+const kiroMcpServerSchema = z.union([kiroMcpLocalServerSchema, kiroMcpRemoteServerSchema]);
+
+/**
  * Schema for Kiro's `mcp.json`.
  *
- * Top-level `{ mcpServers: Record<string, KiroMcpServer> }`. Strict at the top level.
+ * Top-level `{ mcpServers: Record<string, KiroMcpServer> }`, where each server is local
+ * (`command`) or remote (`url`). Strict at the top level.
  * `schemaVersion` accepted but not validated per §9.4 / §12.2.
  */
 export const kiroMcpConfigSchema = z
