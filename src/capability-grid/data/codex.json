@@ -241,7 +241,7 @@
             "hostVersion": "0.171.0",
             "n": 3,
             "result": "pass",
-            "date": "2026-11-23",
+            "date": "2026-11-24",
             "note": "Explicit `$release-notes` worked 3/3 with implicit invocation disabled.",
             "model": "gpt-6.1-sol"
           }
@@ -483,7 +483,7 @@
               },
               {
                 "kind": "observation",
-                "ref": "evals/manifests/13.json",
+                "ref": "evals/results/13.md",
                 "hostVersion": "0.171.0",
                 "model": "gpt-6.1-sol",
                 "n": 5,
@@ -642,7 +642,7 @@
               "evidence": [
                 {
                   "kind": "observation",
-                  "ref": "evals/manifests/11.json",
+                  "ref": "evals/results/11.md",
                   "hostVersion": "0.171.0",
                   "n": 2,
                   "date": "2026-11-23",
@@ -1013,7 +1013,7 @@
           },
           {
             "kind": "observation",
-            "ref": "evals/manifests/13.json",
+            "ref": "evals/results/13.md",
             "hostVersion": "0.171.0",
             "n": 5,
             "date": "2026-11-23",

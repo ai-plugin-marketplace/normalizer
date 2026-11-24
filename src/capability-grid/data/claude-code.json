@@ -27,7 +27,7 @@
           },
           {
             "kind": "observation",
-            "ref": "evals/manifests/4.json",
+            "ref": "evals/results/4.md",
             "hostVersion": "2.1.330",
             "model": "claude-sonnet-5-5",
             "n": 40,
@@ -663,7 +663,7 @@
           },
           {
             "kind": "observation",
-            "ref": "evals/manifests/2.json",
+            "ref": "evals/results/2.md",
             "hostVersion": "2.1.330",
             "model": "claude-sonnet-5-5",
             "n": 3,
