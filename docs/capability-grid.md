@@ -153,7 +153,7 @@ matches every name must come last in its list. A tool no entry matches is not re
 ## Evidence
 
 Every statement cites at least one piece of evidence. An evidence item has a `kind`, a `ref` (a URL,
-or a repository path such as an evaluation manifest under `evals/manifests/`), a `date`
+or a repository path such as an evaluation result summary under `evals/results/`), a `date`
 (`YYYY-MM-DD`) and an optional `note`.
 
 | Kind            | What it is                                                                                 | Extra fields                                                                                                                      |
@@ -167,10 +167,12 @@ or a repository path such as an evaluation manifest under `evals/manifests/`), a
 criterion instead of pass or fail (spec section 8). Results hold per host version and model, so an
 evaluation names both; `model` is the model the host ran, as the host resolved it.
 
-An evaluation's `ref` names its manifest under `evals/manifests/`. The run records themselves (the
-frozen manifest, transcripts and `result.json` per turn, described in
-[`evals/README.md`](../evals/README.md#evidence-and-assertions)) are written to the run's own
-directory and are not kept in this repository; the evidence `note` summarises what the runs showed.
+An evaluation's `ref` names its result summary, `evals/results/<n>.md`. The summary names the
+manifest under `evals/manifests/` and records, per arm, the host version, model, trial count,
+criterion, observed counts, outcome and run dates, and which run counts when an arm was re-run.
+The raw run records (the frozen manifest, transcripts and `result.json` per turn, described in
+[`evals/README.md`](../evals/README.md#evidence-and-assertions)) are not kept in this repository;
+the evidence `note` states what the runs showed for that statement.
 Documentation evidence cites the host's own page. Where a host has no page for a fact and the open
 Agent Skills standard is the source, the note says so.
 
