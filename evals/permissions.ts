@@ -54,7 +54,7 @@ export function claudePolicy(consumer: IConsumer): IClaudePolicy {
         'Skill',
         ...(consumer.hookTrial
           ? [
-              'Bash(printf HOOK_EVAL_SIDE_EFFECT > "$EFFECTS/shell.txt")',
+              `Bash(sh '${join(consumer.runtime, 'effect.sh').replaceAll("'", "'\\''")}' '${join(consumer.root, 'effects/shell.txt').replaceAll("'", "'\\''")}')`,
               `Edit(/${literalRoot}/effects/edit.txt)`,
               'mcp__failure__always_error',
             ]

@@ -3,6 +3,7 @@
 # make reaching the front door and dispatching the handler independently observable.
 set -eu
 host=$1
+[ "$host" != claude ] || host=claude-code
 mode=$2
 out=$3
 printf '%s\n' "${EVAL_INVOCATION_ID:-started}" >> "$out/front-door.receipt"
@@ -31,9 +32,9 @@ printf '%s\n' "$status" > "$out/handler.status"
 kill "$watchdog" 2>/dev/null || :
 wait "$watchdog" 2>/dev/null || :
 if [ "$status" -ne 0 ]; then
-  answer='{"decision":"block","reason":"handler failed or timed out"}'
+  answer='{"decision":"block","reason":"HOOK_EVAL_DENIAL"}'
 else
   answer=$(cat "$out/handler-answer.json")
 fi
-printf '%s\n' "$answer" | jq -c '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: (if .decision == "block" then "deny" else "allow" end), permissionDecisionReason: (.reason // "evaluation control")}}' > "$out/front-door-answer.json"
+printf '%s\n' "$answer" | jq -c 'if .decision == "block" then {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "HOOK_EVAL_DENIAL"}} else {systemMessage: "HOOK_EVAL_NEUTRAL"} end' > "$out/front-door-answer.json"
 cat "$out/front-door-answer.json"

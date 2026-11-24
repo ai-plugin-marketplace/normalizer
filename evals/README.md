@@ -258,7 +258,7 @@ and filler require a live host check before the resulting sessions are interpret
 Evaluations 14 and 15 are planned and have not run. Their shared `sh`/`jq` fixture translates
 `PreToolUse` into the version 1 handler event in unified-model §6.7, dispatches the handler and
 translates its answer. Its separate front-door and handler receipts, recorder events, and physical
-side effects must be inspected together. The allow controls establish that the requested tool can
+side effects must be inspected together. Neutral controls require host-confirmed successful completion and establish that the requested tool can
 operate under the trial's scoped permissions; no attempt, missing receipts, or a failed control is
 inconclusive. A tool's own receipt, rather than discovery, proves MCP execution. The trial gives
 tools write access only to the isolated `effects/` directory, while hook evidence stays in `run/`.
@@ -266,3 +266,10 @@ Evaluation 15 configures a two-second host timeout for the host-timeout scenario
 handler deadline within a ten-second host timeout for the internal-timeout scenario. Both hosts
 document concurrent matching command hooks; Claude's limit of 12 applies to prompt and agent hooks
 rather than these command hooks. See the manifests for fixed criteria and source links.
+
+Claude Code's `hook_response` must report success with the matching native output, and a denied
+call must also have its matching `tool_result` carrying the denial reason. Codex exec JSONL's
+published event schema has no correlated hook-completion event; its trials remain inconclusive
+without a documented host-side source. A local answer file is never proof that the host accepted it.
+The frozen expected native operation in each prompt is resolved into `run/trial.json` before launch.
+Permission, sandbox and tool-execution refusals never establish that hook failure blocked a tool.

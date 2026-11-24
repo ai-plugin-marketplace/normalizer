@@ -202,6 +202,9 @@ export async function buildConsumer(
       await writeFile(join(root, 'effects/edit.txt'), 'before\n');
     }
     await installRuntime(consumer);
+    if (options.hookTrial) {
+      await cp(join(fixture, 'effect.sh'), join(consumer.runtime, 'effect.sh'));
+    }
     const recorder = join(consumer.runtime, 'recorder.js');
     const config = hookConfig(host, recorder, join(consumer.runDir, 'hooks.jsonl'));
     if (options.hookTrial) {

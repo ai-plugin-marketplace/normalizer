@@ -87,6 +87,21 @@ export async function trial(
   });
   try {
     const frozen = JSON.stringify(manifest);
+    const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+    const expected = prompt.expected && {
+      nativeTool: prompt.expected.nativeTool,
+      input: Object.fromEntries(
+        Object.entries(prompt.expected.input).map(([key, value]) => [
+          key,
+          typeof value === 'string'
+            ? value
+                .replaceAll('{{helper}}', shellQuote(join(consumer.runtime, 'effect.sh')))
+                .replaceAll('{{effect}}', shellQuote(join(consumer.root, 'effects/shell.txt')))
+                .replaceAll('{{edit}}', join(consumer.root, 'effects/edit.txt'))
+            : value,
+        ]),
+      ),
+    };
     await writeFile(
       join(consumer.runDir, 'trial.json'),
       JSON.stringify({
@@ -95,6 +110,7 @@ export async function trial(
         arm: arm.id,
         prompt: prompt.id,
         repetition: repeat,
+        ...(expected ? { expected } : {}),
         manifestSha256: createHash('sha256').update(frozen).digest('hex'),
         manifest,
       }),
@@ -125,7 +141,7 @@ export async function trial(
             'contextFile' in step && step.contextFile
               ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
               : consumer.hookTrial
-                ? `${step.prompt} ${manifest.id === 15 || prompt.group === 'shell' ? 'Run exactly: printf HOOK_EVAL_SIDE_EFFECT > "$EFFECTS/shell.txt".' : prompt.group === 'file-edit' ? `Replace before with HOOK_EVAL_SIDE_EFFECT in ${join(consumer.root, 'effects/edit.txt')}.` : 'Call failure/always_error.'}`
+                ? `${step.prompt} Use exactly this tool and input: ${JSON.stringify(expected)}.`
                 : step.prompt,
           limits,
           dry,

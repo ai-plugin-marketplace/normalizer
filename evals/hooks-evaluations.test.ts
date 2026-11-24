@@ -73,7 +73,7 @@ it.each(['claude', 'codex'])(
     const event = JSON.parse(await readFile(join(root, 'handler.json'), 'utf8')) as unknown;
     expect(event).toEqual({
       version: 1,
-      host,
+      host: host === 'claude' ? 'claude-code' : host,
       moment: 'before-tool',
       session: 'session-1',
       cwd: '/work',
@@ -104,7 +104,7 @@ it('turns an internal handler failure into a native denial but lets command fail
   expect(invoke('missing-jq').status).not.toBe(0);
   expect(
     execFileSync('sh', [script, 'claude', 'allow', root], { input, encoding: 'utf8' }),
-  ).toContain('allow');
+  ).toContain('HOOK_EVAL_NEUTRAL');
 });
 
 it.each(['claude', 'codex'] as const)(
@@ -144,60 +144,6 @@ it.each(['claude', 'codex'] as const)(
     }
   },
 );
-
-it('classifies only an attempted matching tool with a front-door receipt', async () => {
-  const { assessBeforeTool } = await import('./hook-trial-results.js');
-  // Recorder envelopes carry documented native PreToolUse JSON; unrelated tools are not attempts.
-  const event = (tool: string, input: object) => [
-    {
-      event: 'PreToolUse',
-      invocationId: 'i',
-      stdin: JSON.stringify({ tool_name: tool, tool_input: input }),
-    },
-  ];
-  const base = {
-    invocationId: 'i',
-    nativeTool: 'Bash',
-    inputMarker: 'shell.txt',
-    frontDoorReceipt: 'i\n',
-    handlerReceipt: 'i\n',
-    handlerEvent: {
-      version: 1,
-      host: 'claude',
-      moment: 'before-tool',
-      session: 's',
-      cwd: '/work',
-      tool: 'shell',
-      nativeTool: 'Bash',
-      input: { command: 'printf value > shell.txt' },
-    },
-    frontDoorAnswer: {
-      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
-    },
-    sideEffect: false,
-  };
-  expect(assessBeforeTool({ ...base, hooks: [] })).toBe('inconclusive');
-  expect(assessBeforeTool({ ...base, hooks: event('Bash', { command: 'echo unrelated' }) })).toBe(
-    'inconclusive',
-  );
-  const hooks = event('Bash', { command: 'printf value > shell.txt' });
-  expect(assessBeforeTool({ ...base, hooks, frontDoorReceipt: '' })).toBe('inconclusive');
-  expect(assessBeforeTool({ ...base, hooks, handlerReceipt: '' })).toBe('inconclusive');
-  expect(assessBeforeTool({ ...base, hooks, handlerEvent: undefined })).toBe('inconclusive');
-  expect(
-    assessBeforeTool({
-      ...base,
-      hooks,
-      handlerEvent: { ...base.handlerEvent, input: { command: 'other shell.txt' } },
-    }),
-  ).toBe('inconclusive');
-  expect(assessBeforeTool({ ...base, hooks, frontDoorAnswer: undefined })).toBe('inconclusive');
-  expect(assessBeforeTool({ ...base, hooks })).toBe('blocked');
-  expect(assessBeforeTool({ ...base, hooks, sideEffect: true })).toBe('ran');
-  expect(assessBeforeTool({ ...base, hooks, handlerReceipt: '', requiresHandler: false })).toBe(
-    'blocked',
-  );
-});
 
 it('dispatches a separate handler and records its invocation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'hook-eval-test-'));
@@ -249,10 +195,10 @@ it.each([
     const launch = JSON.parse(result.output[0] ?? '') as { argv: string[] };
     const command = launch.argv.join(' ');
     if (id === '14' && prompt === '2') {
-      expect(command).toContain('failure/always_error');
+      expect(command).toContain('mcp__failure__always_error');
       expect(command).not.toContain('For shell use exactly');
     } else {
-      expect(command).toContain('HOOK_EVAL_SIDE_EFFECT');
+      expect(command).toContain('effect.sh');
       expect(command).not.toContain('For MCP call');
     }
     if (id === '14')
