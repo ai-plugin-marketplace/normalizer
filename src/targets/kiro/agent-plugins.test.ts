@@ -1,4 +1,5 @@
-/** Kiro's documented power formats and manifest precedence.
+/** Normalizer format policy, based on Kiro's documented metadata preference.
+ * Extending that preference to loader behavior is an inference, not an observed host result.
  * @see https://kiro.dev/docs/powers/create/
  * @see https://kiro.dev/docs/powers/installation/
  */
@@ -26,7 +27,7 @@ describe('Kiro power formats', () => {
     });
   });
 
-  it('selects plugin.json when both manifests exist and validates the Agent Plugins MCP shape', () => {
+  it('applies the normalizer policy to select plugin.json when both manifests exist and validates the Agent Plugins MCP shape', () => {
     const source = path.join(root, 'sample');
     const output = path.join(root, 'output');
     fs.mkdirSync(source, { recursive: true });
@@ -74,7 +75,7 @@ describe('Kiro power formats', () => {
     expect(fs.readFileSync(path.join(output, 'mcp.json'), 'utf8')).toBe(mcp);
   });
 
-  it('rejects an invalid preferred manifest even when legacy input exists', () => {
+  it('does not fall back from an invalid selected manifest even when legacy input exists', () => {
     fs.mkdirSync(root, { recursive: true });
     fs.writeFileSync(path.join(root, 'plugin.json'), '{}');
     fs.writeFileSync(
@@ -105,5 +106,80 @@ describe('Kiro power formats', () => {
         (finding) => finding.severity === 'hard' && finding.message.includes('mcp.json'),
       ),
     ).toBe(true);
+  });
+  // Kiro requires these fields even though Agent Plugins permits them to be omitted.
+  it.each(['version', 'description', 'author', 'keywords'] as const)(
+    'rejects a manifest missing %s without tightening Open Plugins',
+    (field) => {
+      fs.mkdirSync(root, { recursive: true });
+      const original = JSON.parse(scaffoldKiroFiles('sample')[0]?.content ?? '') as Record<
+        string,
+        unknown
+      >;
+      const manifest = Object.fromEntries(
+        Object.entries(original).filter(([key]) => key !== field),
+      );
+      fs.writeFileSync(path.join(root, 'plugin.json'), JSON.stringify(manifest));
+      expect(
+        validateKiroPlugin(root).some(
+          (finding) =>
+            finding.severity === 'hard' &&
+            finding.code === 'schema-invalid' &&
+            finding.message.includes(field),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it('requires the author name', () => {
+    fs.mkdirSync(root, { recursive: true });
+    const manifest = JSON.parse(scaffoldKiroFiles('sample')[0]?.content ?? '') as Record<
+      string,
+      unknown
+    >;
+    manifest['author'] = {};
+    fs.writeFileSync(path.join(root, 'plugin.json'), JSON.stringify(manifest));
+    expect(
+      validateKiroPlugin(root).some(
+        (finding) =>
+          finding.severity === 'hard' &&
+          finding.code === 'schema-invalid' &&
+          finding.message.includes('author'),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts the documented power-supabase directory with manifest name supabase', () => {
+    const source = path.join(root, 'power-supabase');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(
+      path.join(source, 'plugin.json'),
+      scaffoldKiroFiles('supabase')[0]?.content ?? '',
+    );
+    expect(validateKiroPlugin(source)).toEqual([]);
+  });
+
+  it.each([
+    ['command', { type: 'stdio', command: 'node server.js' }],
+    ['cwd', { type: 'stdio', command: 'node', cwd: './../outside' }],
+    ['url', { type: 'streamable-http', url: 'not-a-url' }],
+    ['headers', { type: 'sse', url: 'https://example.com', headers: { 'bad header': 'value' } }],
+  ])('reports an invalid %s with the same soft severity as Open Plugins', (field, server) => {
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'plugin.json'), scaffoldKiroFiles('sample')[0]?.content ?? '');
+    fs.writeFileSync(
+      path.join(root, 'mcp.json'),
+      JSON.stringify({
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+        mcpServers: { sample: server },
+      }),
+    );
+    {
+      const findings = validateKiroPlugin(root);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.severity).toBe('soft');
+      expect(findings[0]?.code).toBe('schema-invalid');
+      expect(findings[0]?.message).toContain(field);
+    }
   });
 });

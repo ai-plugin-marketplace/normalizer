@@ -1,9 +1,8 @@
 /**
  * Zod schemas for the Kiro target.
  *
- * These are faithful, non-breaking ports of the JSON Schema contracts that the template
- * repository has used in practice. Per §13 Phase A of the architecture spec, no schema
- * breaking changes are introduced here — this is a mechanical port only.
+ * The Agent Plugins manifest adds Kiro's required activation metadata to the shared portable
+ * schema. Legacy POWER.md and MCP configuration retain their separate Kiro contracts.
  *
  * Strictness policy:
  *   - `.loose()` is used on `kiroPowerMdFrontmatterSchema` because POWER.md frontmatter is
@@ -21,6 +20,18 @@
  */
 
 import { z } from 'zod';
+
+import { openPluginsManifestSchema } from '../agent-plugins-schemas.js';
+
+/** Kiro requires activation metadata that is optional in portable Agent Plugins.
+ * @see https://kiro.dev/docs/powers/create/#required-fields
+ */
+export const kiroPluginManifestSchema = openPluginsManifestSchema.extend({
+  version: z.string(),
+  description: z.string(),
+  author: openPluginsManifestSchema.shape.author.unwrap().extend({ name: z.string() }),
+  keywords: z.array(z.string()),
+});
 
 // ---------------------------------------------------------------------------
 // Canonical Kiro tool names

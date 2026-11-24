@@ -1,6 +1,7 @@
 /** Validate the selected Kiro power format and agent tool translations.
- * plugin.json takes precedence; POWER.md retains its legacy validation and migration warning.
- * The selected format also determines the schema used for the root mcp.json.
+ * The normalizer selects plugin.json when present, without fallback. This policy extends Kiro’s
+ * documented metadata preference to validation and bundling; loader precedence is unverified.
+ * POWER.md retains its legacy validation and migration warning.
  * @see https://kiro.dev/docs/powers/installation/
  * @see https://kiro.dev/docs/powers/create/
  */
@@ -11,9 +12,14 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
-import { openPluginsManifestSchema, openPluginsMcpSchema } from '../agent-plugins-schemas.js';
+import { mcpServerProblem } from '../agent-plugins-mcp.js';
+import { openPluginsMcpSchema } from '../agent-plugins-schemas.js';
 import { CLAUDE_TO_KIRO_TOOLS } from './transform.js';
-import { kiroMcpConfigSchema, kiroPowerMdFrontmatterSchema } from './schemas.js';
+import {
+  kiroMcpConfigSchema,
+  kiroPluginManifestSchema,
+  kiroPowerMdFrontmatterSchema,
+} from './schemas.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -176,6 +182,23 @@ function validateMcpJson(pluginDir: string, pluginName: string, portable: boolea
     ];
   }
 
+  if (portable) {
+    // The shared Agent Plugins schema checks shape; these checks cover static transport semantics.
+    const parsed = openPluginsMcpSchema.safeParse(raw);
+    if (parsed.success) {
+      return Object.entries(parsed.data.mcpServers).flatMap(([name, server]) => {
+        const problem = mcpServerProblem(pluginDir, server);
+        return problem === undefined
+          ? []
+          : [
+              softSchemaFinding(
+                pluginName,
+                `mcp.json server ${JSON.stringify(name)} is invalid: ${problem}`,
+              ),
+            ];
+      });
+    }
+  }
   return [];
 }
 
@@ -269,12 +292,12 @@ function validateAgentToolNames(pluginDir: string, pluginName: string): Finding[
 export function validateKiroPlugin(pluginDir: string): Finding[] {
   const pluginName = path.basename(pluginDir);
 
-  // Kiro reads plugin.json when present, otherwise POWER.md.
+  // The normalizer applies the documented metadata preference to the entire output format.
   const portable = fs.existsSync(path.join(pluginDir, 'plugin.json'));
   const manifestFindings: Finding[] = [];
   if (portable) {
     try {
-      const parsed = openPluginsManifestSchema.safeParse(
+      const parsed = kiroPluginManifestSchema.safeParse(
         JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')) as unknown,
       );
       if (!parsed.success) {
@@ -282,13 +305,6 @@ export function validateKiroPlugin(pluginDir: string): Finding[] {
           hardSchemaFinding(
             pluginName,
             `plugin.json does not match the Agent Plugins schema — ${parsed.error.message}`,
-          ),
-        );
-      } else if (parsed.data.name !== pluginName) {
-        manifestFindings.push(
-          hardNameFinding(
-            pluginName,
-            `plugin.json name '${parsed.data.name}' does not match plugin directory '${pluginName}'`,
           ),
         );
       }

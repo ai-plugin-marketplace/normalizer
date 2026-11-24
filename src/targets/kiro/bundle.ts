@@ -92,6 +92,7 @@ export function bundleKiroPlugin(pluginDir: string, destDir: string): BundleKiro
   const agentsGenerated: string[] = [];
 
   // Canonical files (README.md/LICENSE are intentionally excluded — see module doc above)
+  // Apply the normalizer's format policy, based on Kiro's documented metadata preference.
   const manifest = fs.existsSync(path.join(pluginDir, 'plugin.json')) ? 'plugin.json' : 'POWER.md';
   const files: string[] = [manifest, 'mcp.json'];
   for (const file of files) {
