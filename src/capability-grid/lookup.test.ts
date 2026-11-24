@@ -27,9 +27,10 @@ import {
   momentSupport,
   powerSupport,
   skillSupport,
+  targetGap,
   toolCoverage,
 } from './lookup.js';
-import { HOST_IDS, hostFileSchema, MOMENT_IDS, POWER_IDS } from './schema.js';
+import { HOST_IDS, hostFileSchema, MOMENT_IDS, POWER_IDS, targetsFileSchema } from './schema.js';
 import type { Evidence, Grid, HostId, MomentEntry, Support } from './schema.js';
 
 const FILES = Object.fromEntries(
@@ -38,6 +39,10 @@ const FILES = Object.fromEntries(
     JSON.parse(readFileSync(new URL(`./data/${host}.json`, import.meta.url), 'utf8')) as unknown,
   ]),
 ) as Record<HostId, unknown>;
+
+const TARGETS_FILE = JSON.parse(
+  readFileSync(new URL('./data/targets.json', import.meta.url), 'utf8'),
+) as unknown;
 
 const DOC: Evidence = { kind: 'documentation', ref: 'https://example.com', date: '2026-11-23' };
 
@@ -100,14 +105,14 @@ describe('data files', () => {
   });
 
   it('refuses a file filed under a host it does not describe', () => {
-    expect(() => assembleGrid({ ...FILES, codex: FILES['claude-code'] })).toThrow(
+    expect(() => assembleGrid({ ...FILES, codex: FILES['claude-code'] }, TARGETS_FILE)).toThrow(
       /describes claude-code/,
     );
   });
 
   // The embedded module is generated from these files; the shipped grid must equal them.
   it('ship the same data the files hold', () => {
-    expect(loadCapabilityGrid()).toEqual(assembleGrid(FILES));
+    expect(loadCapabilityGrid()).toEqual(assembleGrid(FILES, TARGETS_FILE));
   });
 });
 
@@ -298,11 +303,20 @@ describe('skillSupport', () => {
     expect(() => skillSupport(grid, 'codex', 'userOnly')).toThrow(/differs by scope/);
   });
 
-  it('selects the project override for a Codex user-only skill: weaker, failed evaluation', () => {
+  // Evaluation 1 treatment arm failed for a project skill. A failing evaluation is live evidence
+  // against a native mapping, so it is off by default there and names the evaluation.
+  it('selects the project override for a Codex user-only skill: weaker, failed, off by default', () => {
     const answer = skillSupport(grid, 'codex', 'userOnly', 'project');
     expect(answer.support.fidelity).toEqual(['weaker']);
     expect(answer.verified).toBe(false);
-    expect(answer.enabledByDefault).toBe(true);
+    expect(answer.enabledByDefault).toBe(false);
+    expect(answer.failedEvaluations).toEqual([
+      expect.objectContaining({ ref: 'evals/manifests/1.json', arm: 'treatment', result: 'fail' }),
+    ]);
+  });
+
+  it('reports no failed evaluations for a statement with none', () => {
+    expect(skillSupport(grid, 'codex', 'userOnly', 'plugin').failedEvaluations).toEqual([]);
   });
 
   // Evaluation 1 plugin arms: control 10/10, treatment 0/10 loaded and attempted, explicit 3/3.
@@ -343,6 +357,46 @@ describe('skillSupport', () => {
     expect(skillSupport(grid, 'claude-ai-chat', 'userOnly')).toMatchObject({
       verified: false,
       enabledByDefault: false,
+    });
+  });
+
+  describe('the evidence gate on a native mapping', () => {
+    /** Claude Code's user-only statement, native, with the given evidence. */
+    const native = (evidence: Evidence[]) =>
+      skillSupport(
+        editedGrid((g) => {
+          g.hosts['claude-code'].skills.audience.userOnly.evidence = evidence;
+        }),
+        'claude-code',
+        'userOnly',
+      );
+
+    it('enables documentation alone, unverified', () => {
+      expect(native([DOC])).toMatchObject({ verified: false, enabledByDefault: true });
+    });
+
+    it('enables an inconclusive evaluation, which neither verifies nor refutes', () => {
+      expect(native([DOC, evaluation('inconclusive')])).toMatchObject({
+        verified: false,
+        enabledByDefault: true,
+        failedEvaluations: [],
+      });
+    });
+
+    it('turns the default off for a failing evaluation, and lists it', () => {
+      expect(native([DOC, evaluation('fail')])).toMatchObject({
+        verified: false,
+        enabledByDefault: false,
+        failedEvaluations: [evaluation('fail')],
+      });
+    });
+
+    // A verification holds until a re-run fails.
+    it('turns the default off when a re-run fails beside an earlier pass', () => {
+      expect(native([evaluation('pass'), evaluation('fail')])).toMatchObject({
+        verified: false,
+        enabledByDefault: false,
+      });
     });
   });
 
@@ -521,6 +575,58 @@ describe('momentSupport and powerSupport', () => {
     expect(
       momentSupport(withMoment([evaluation('pass')]), 'codex', 'file-changed')?.enabledByDefault,
     ).toBe(true);
+  });
+
+  it('turns a native moment off by default when an evaluation of it failed', () => {
+    const failed = editedGrid((g) => {
+      g.hosts.codex.hooks.moments['before-tool']?.evidence.push(evaluation('fail'));
+    });
+    expect(momentSupport(failed, 'codex', 'before-tool')).toMatchObject({
+      verified: false,
+      enabledByDefault: false,
+      failedEvaluations: [evaluation('fail')],
+    });
+  });
+
+  // A conclusive characterisation verifies only the statement it is attached to.
+  describe('evidence a power inherits from its moment', () => {
+    const withMomentEvidence = (result: 'pass' | 'conclusive' | 'fail'): Grid =>
+      editedGrid((g) => {
+        const moment = g.hosts.codex.hooks.moments['before-tool'];
+        if (moment === undefined) throw new Error('no before-tool moment');
+        moment.evidence = [DOC, evaluation(result)];
+        delete moment.powers.observe.evidence;
+      });
+
+    it('is not verified by a conclusive characterisation of the moment', () => {
+      const grid = withMomentEvidence('conclusive');
+      expect(momentSupport(grid, 'codex', 'before-tool')?.verified).toBe(true);
+      expect(powerSupport(grid, 'codex', 'before-tool', 'observe')).toMatchObject({
+        evidence: [DOC, evaluation('conclusive')],
+        verified: false,
+      });
+    });
+
+    it('is verified by a passing evaluation of the moment', () => {
+      expect(
+        powerSupport(withMomentEvidence('pass'), 'codex', 'before-tool', 'observe')?.verified,
+      ).toBe(true);
+    });
+
+    it('is refuted by a failing evaluation of the moment', () => {
+      expect(
+        powerSupport(withMomentEvidence('fail'), 'codex', 'before-tool', 'observe')?.verified,
+      ).toBe(false);
+    });
+
+    it('is verified by a conclusive characterisation the power cites itself', () => {
+      const grid = editedGrid((g) => {
+        const moment = g.hosts.codex.hooks.moments['before-tool'];
+        if (moment === undefined) throw new Error('no before-tool moment');
+        moment.powers.observe.evidence = [evaluation('conclusive')];
+      });
+      expect(powerSupport(grid, 'codex', 'before-tool', 'observe')?.verified).toBe(true);
+    });
   });
 
   // Codex documentation: an "ask" answer from PreToolUse fails the hook and the call continues.
@@ -785,6 +891,23 @@ describe('toolCoverage', () => {
     expect(toolCoverage(edited, 'codex', 'before-tool', 'ReadFile')).toBeUndefined();
     expect(toolCoverage(edited, 'codex', 'before-tool', 'Read')?.status).toBe('covered');
   });
+
+  // A conclusive characterisation verifies only the statement it is attached to.
+  it('verifies a tool entry by a conclusive result it cites, not by one its scope cites', () => {
+    const edited = editedGrid((g) => {
+      const scope = g.hosts.codex.hooks.moments['before-tool']?.toolScope;
+      if (scope === undefined) {
+        throw new Error('fixture: Codex before-tool has a tool scope');
+      }
+      scope.evidence = [evaluation('conclusive')];
+      scope.covered = [{ tool: 'Bash' }, { tool: 'Read', evidence: [evaluation('conclusive')] }];
+    });
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'Bash')).toMatchObject({
+      evidence: [evaluation('conclusive')],
+      verified: false,
+    });
+    expect(toolCoverage(edited, 'codex', 'before-tool', 'Read')?.verified).toBe(true);
+  });
 });
 
 describe('failureBlockingSetting', () => {
@@ -806,5 +929,42 @@ describe('failureBlockingSetting', () => {
     expect(failureBlockingSetting(grid, 'claude-code', 'stop')).toBeUndefined();
     expect(failureBlockingSetting(grid, 'codex', 'before-tool')).toBeUndefined();
     expect(failureBlockingSetting(grid, 'claude-ai-cowork', 'before-tool')).toBeUndefined();
+  });
+
+  it('is not verified by a conclusive result the block power cites, which it inherits', () => {
+    const edited = editedGrid((g) => {
+      const block = g.hosts['claude-code'].hooks.moments['before-tool']?.powers.block;
+      if (block?.failureBlockingSetting === undefined) {
+        throw new Error('fixture: Claude Code before-tool has a failure-blocking setting');
+      }
+      block.evidence = [evaluation('conclusive')];
+      delete block.failureBlockingSetting.evidence;
+    });
+    expect(powerSupport(edited, 'claude-code', 'before-tool', 'block')?.verified).toBe(true);
+    expect(failureBlockingSetting(edited, 'claude-code', 'before-tool')?.verified).toBe(false);
+  });
+});
+
+// Spec section 4.2: Vercel Skills installs from the authored source, and the grid records that gap.
+describe('targetGap', () => {
+  const grid = loadCapabilityGrid();
+
+  it('validates the targets data file against its schema', () => {
+    expect(targetsFileSchema.safeParse(TARGETS_FILE).error?.issues).toBeUndefined();
+  });
+
+  it('records the Vercel Skills audience gap, with documentation evidence', () => {
+    const gap = targetGap(grid, 'vercel', 'skills.audience');
+    expect(gap?.gap).toContain('authored source');
+    expect(gap?.evidence.map((e) => e.kind)).toEqual(['documentation']);
+    expect(gap?.evidence[0]?.ref).toContain('vercel-labs/skills');
+  });
+
+  it('reports no gap where the grid records none', () => {
+    expect(targetGap(grid, 'cursor', 'skills.audience')).toBeUndefined();
+  });
+
+  it('keeps target gaps out of the hosts', () => {
+    expect(Object.keys(grid.hosts)).not.toContain('vercel');
   });
 });

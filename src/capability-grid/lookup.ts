@@ -18,10 +18,19 @@
  * @see ../../docs/specs/unified-model.md sections 3, 5, 6, 7 and 8 (the evidence gate)
  * @see ../../docs/capability-grid.md
  */
-import { HOST_DATA_JSON } from './data.generated.js';
-import { GRID_SCHEMA_VERSION, gridSchema, HOST_IDS, hostFileSchema, isVerified } from './schema.js';
+import { HOST_DATA_JSON, TARGETS_DATA_JSON } from './data.generated.js';
+import {
+  failedEvaluations,
+  GRID_SCHEMA_VERSION,
+  gridSchema,
+  HOST_IDS,
+  hostFileSchema,
+  isVerified,
+  targetsFileSchema,
+} from './schema.js';
 import type {
   DynamicContextMechanism,
+  EvaluationEvidence,
   Evidence,
   FrontmatterHandling,
   Grid,
@@ -29,19 +38,23 @@ import type {
   HostId,
   MomentEntry,
   MomentId,
+  NonHostTargetId,
   PowerGrant,
   PowerId,
   ScopedSupport,
   SkillScope,
   Support,
+  TargetGap,
+  TargetGapFeature,
   ToolEntry,
 } from './schema.js';
 
 /**
- * Validate per-host data files and assemble them into a grid. Each file must parse, and must
- * describe the host it is filed under, so a copied file cannot silently stand in for another host.
+ * Validate per-host data files and the targets file, and assemble them into a grid. Each file must
+ * parse, and each host file must describe the host it is filed under, so a copied file cannot
+ * silently stand in for another host.
  */
-export function assembleGrid(files: Readonly<Record<HostId, unknown>>): Grid {
+export function assembleGrid(files: Readonly<Record<HostId, unknown>>, targetsFile: unknown): Grid {
   const hosts: Partial<Record<HostId, HostEntry>> = {};
   for (const [key, raw] of Object.entries(files) as [HostId, unknown][]) {
     const { schemaVersion: _version, host, ...entry } = hostFileSchema.parse(raw);
@@ -50,7 +63,8 @@ export function assembleGrid(files: Readonly<Record<HostId, unknown>>): Grid {
     }
     hosts[key] = entry;
   }
-  return gridSchema.parse({ schemaVersion: GRID_SCHEMA_VERSION, hosts });
+  const { targets } = targetsFileSchema.parse(targetsFile);
+  return gridSchema.parse({ schemaVersion: GRID_SCHEMA_VERSION, hosts, targets });
 }
 
 /** Freeze a parsed grid throughout, so that no reader can change what another reads. */
@@ -77,9 +91,24 @@ export function loadCapabilityGrid(): Grid {
       Object.fromEntries(
         HOST_IDS.map((host) => [host, JSON.parse(HOST_DATA_JSON[host]) as unknown]),
       ) as Record<HostId, unknown>,
+      JSON.parse(TARGETS_DATA_JSON) as unknown,
     ),
   );
   return cached;
+}
+
+/**
+ * The known gap the grid records for `feature` on a build target that is not one of its hosts, or
+ * `undefined` when it records none (spec sections 4.2 and 7).
+ */
+export function targetGap(
+  grid: Grid,
+  target: NonHostTargetId,
+  feature: TargetGapFeature,
+): TargetGap | undefined {
+  // Widened, so that the comparison still reads as one while a single feature can have gaps.
+  const wanted: string = feature;
+  return grid.targets[target]?.gaps.find((gap) => gap.feature === wanted);
 }
 
 /**
@@ -105,27 +134,51 @@ function forScope<T extends { readonly scopes?: Partial<Record<SkillScope, unkno
 export type SkillFeature = 'userOnly' | 'agentOnly' | 'both' | 'conditionalRead';
 
 /**
+ * The evidence gate (spec sections 3 and 8): whether a statement's form may be used without the
+ * author's opt-in. A native mapping is on by default even while unverified, unless an evaluation of
+ * it failed: that is live evidence against the mapping, and it holds until a re-run passes and the
+ * failing record is replaced. A projection is on by default only once verified. An unavailable
+ * feature never is.
+ */
+function gatePasses(
+  implementation: ScopedSupport['implementation'],
+  verified: boolean,
+  failed: readonly EvaluationEvidence[],
+): boolean {
+  switch (implementation) {
+    case 'native':
+      return failed.length === 0;
+    case 'projection':
+      return verified;
+    case 'unavailable':
+      return false;
+  }
+}
+
+/**
  * The grid's answer for one skill feature on one host.
  * - `verified`: the evidence includes a passing evaluation and no failing one.
- * - `enabledByDefault`: a native mapping is on by default even while unverified; a projection is
- *   on by default only once verified, and otherwise needs the author's opt-in; an unavailable
- *   feature never is; and neither is anything whose statement requires the author's choice
- *   (spec sections 3, 5.4 and 8).
+ * - `enabledByDefault`: whether the evidence gate passes (see {@link gatePasses}) and the statement
+ *   does not require the author's choice (spec section 5.4).
+ * - `failedEvaluations`: the evaluations in the statement's evidence that failed. Where the
+ *   statement is a native mapping, these are why it is off by default, and a build reports them.
  */
 export interface SupportAnswer {
   readonly support: ScopedSupport;
   readonly verified: boolean;
   readonly enabledByDefault: boolean;
+  readonly failedEvaluations: readonly EvaluationEvidence[];
 }
 
 function answer(support: ScopedSupport): SupportAnswer {
   const verified = isVerified(support.evidence);
-  const gatePasses =
-    support.implementation === 'native' || (support.implementation === 'projection' && verified);
+  const failed = failedEvaluations(support.evidence);
   return {
     support,
     verified,
-    enabledByDefault: gatePasses && support.requiresAuthorChoice !== true,
+    enabledByDefault:
+      gatePasses(support.implementation, verified, failed) && support.requiresAuthorChoice !== true,
+    failedEvaluations: failed,
   };
 }
 
@@ -206,27 +259,51 @@ export function frontmatterHandling(
 
 /**
  * The grid's record of one moment on one host, or `undefined` when it is not recorded.
- * `enabledByDefault` applies the evidence gate to the moment's availability: a native event is
- * usable by default, a synthesized moment only once verified, an unavailable one never.
+ * `enabledByDefault` applies the evidence gate to the moment's availability (see
+ * {@link gatePasses}): a native event is usable by default unless an evaluation of it failed, a
+ * synthesized moment only once verified, an unavailable one never. `failedEvaluations` lists the
+ * failed evaluations in the moment's own evidence.
  */
 export function momentSupport(
   grid: Grid,
   host: HostId,
   moment: MomentId,
-): (MomentEntry & { readonly verified: boolean; readonly enabledByDefault: boolean }) | undefined {
+):
+  | (MomentEntry & {
+      readonly verified: boolean;
+      readonly enabledByDefault: boolean;
+      readonly failedEvaluations: readonly EvaluationEvidence[];
+    })
+  | undefined {
   const entry = grid.hosts[host].hooks.moments[moment];
   if (entry === undefined) {
     return undefined;
   }
   const verified = isVerified(entry.evidence);
-  const enabledByDefault =
-    entry.implementation === 'native' || (entry.implementation === 'projection' && verified);
-  return { ...entry, verified, enabledByDefault };
+  const failed = failedEvaluations(entry.evidence);
+  const enabledByDefault = gatePasses(entry.implementation, verified, failed);
+  return { ...entry, verified, enabledByDefault, failedEvaluations: failed };
+}
+
+/**
+ * The evidence a statement is read with, and whether it verifies it: the statement's own when it
+ * cites any, otherwise what it inherits from its enclosing entry. A `conclusive` characterisation
+ * counts only toward the statement it is attached to, so inherited evidence is read as inherited
+ * (see {@link isVerified}).
+ */
+function ownOrInherited<E extends readonly Evidence[]>(
+  own: E | undefined,
+  inherited: E,
+): { readonly evidence: E; readonly verified: boolean } {
+  return own === undefined
+    ? { evidence: inherited, verified: isVerified(inherited, 'inherited') }
+    : { evidence: own, verified: isVerified(own) };
 }
 
 /**
  * Whether `host` grants `power` at `moment`, with the evidence that applies: the power's own when
- * it cites any, otherwise the moment's. `undefined` when the moment is not recorded.
+ * it cites any, otherwise the moment's, which a conclusive characterisation of the moment does not
+ * verify. `undefined` when the moment is not recorded.
  */
 export function powerSupport(
   grid: Grid,
@@ -241,8 +318,7 @@ export function powerSupport(
     return undefined;
   }
   const grant = entry.powers[power];
-  const evidence = grant.evidence ?? entry.evidence;
-  return { ...grant, evidence, verified: isVerified(evidence) };
+  return { ...grant, ...ownOrInherited(grant.evidence, entry.evidence) };
 }
 
 /**
@@ -272,7 +348,8 @@ export interface FailureBlockingAnswer {
 
 /**
  * The per-hook setting that makes a failing hook block `moment` on `host`, or `undefined` when the
- * grid records none. Its evidence is its own, else the block power's, else the moment's.
+ * grid records none. Its evidence is its own, else the block power's, else the moment's; only its
+ * own can be verified by a conclusive characterisation.
  */
 export function failureBlockingSetting(
   grid: Grid,
@@ -284,12 +361,10 @@ export function failureBlockingSetting(
   if (entry === undefined || setting === undefined) {
     return undefined;
   }
-  const evidence = setting.evidence ?? entry.powers.block.evidence ?? entry.evidence;
   return {
     setting: setting.setting,
     minHostVersion: setting.minHostVersion,
-    evidence,
-    verified: isVerified(evidence),
+    ...ownOrInherited(setting.evidence, entry.powers.block.evidence ?? entry.evidence),
   };
 }
 
@@ -338,7 +413,9 @@ export interface ToolCoverageAnswer {
  * Where `tool`, in the host's own tool name, stands in the tool scope of `moment` on `host`. The
  * lists are consulted in the order excluded, observed, covered, so a tool documented or seen as
  * missing is never read as covered. `undefined` when the moment, its tool scope or the tool is not
- * recorded: an unlisted tool is not covered (spec section 6.6).
+ * recorded: an unlisted tool is not covered (spec section 6.6). An entry that cites no evidence
+ * inherits the tool scope's, else the moment's, and is not verified by a conclusive
+ * characterisation it inherits.
  */
 export function toolCoverage(
   grid: Grid,
@@ -351,6 +428,7 @@ export function toolCoverage(
   if (entry === undefined || scope === undefined) {
     return undefined;
   }
+  // The tool scope's own evidence is still inherited from a tool entry's point of view.
   const inherited = scope.evidence ?? entry.evidence;
   const lists = [
     ['excluded', scope.excluded],
@@ -360,8 +438,7 @@ export function toolCoverage(
   for (const [status, entries] of lists) {
     const found = findToolEntry(entries, tool);
     if (found !== undefined) {
-      const evidence = found.entry.evidence ?? inherited;
-      return { status, ...found, evidence, verified: isVerified(evidence) };
+      return { status, ...found, ...ownOrInherited(found.entry.evidence, inherited) };
     }
   }
   return undefined;
