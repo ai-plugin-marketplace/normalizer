@@ -10,7 +10,7 @@ import * as path from 'node:path';
 
 import type { z } from 'zod';
 
-import type { openPluginsMcpServerSchema } from './schemas.js';
+import type { openPluginsMcpServerSchema } from './agent-plugins-schemas.js';
 
 /** A validated transport shape; semantic checks refine the schema's JSON constraints. */
 type IMcpServer = z.infer<typeof openPluginsMcpServerSchema>;

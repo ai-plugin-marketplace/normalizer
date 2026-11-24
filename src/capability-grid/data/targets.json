@@ -16,6 +16,23 @@
           ]
         }
       ]
+    },
+    "kiro": {
+      "gaps": [],
+      "unverified": [
+        {
+          "feature": "mcp.remote",
+          "detail": "Support for streamable-http and sse in the Agent Plugins loader is unverified; Kiro documents only a stdio example.",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://kiro.dev/docs/powers/create/",
+              "date": "2026-11-24",
+              "note": "The Agent Plugins MCP example uses stdio and does not establish remote transport support."
+            }
+          ]
+        }
+      ]
     }
   }
 }
