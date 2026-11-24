@@ -25,6 +25,7 @@ import * as path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
 import { hostForTarget, projectPluginForHosts } from './index.js';
 import type { FeatureOutcome, HostFileChange, HostProjection, HostTarget } from './index.js';
 
@@ -226,9 +227,13 @@ describe('projectPluginForHosts: one skill of each audience', () => {
       ['soft', 'skill-audience-unenforced'],
       ['soft', 'skill-audience-unenforced'],
     ]);
+    // The warning quotes the gap the capability grid records for Vercel Skills.
+    const gap = targetGap(loadCapabilityGrid(), 'vercel', 'skills.audience')?.gap;
+    expect(gap).toBeDefined();
     for (const finding of vercel.findings) {
       expect(finding.message).toContain('Vercel');
       expect(finding.message).toContain('cannot be honoured');
+      expect(finding.message).toContain(gap);
     }
     const out = applyTo(vercel);
     expect(tree(out)).toEqual(tree(pluginDir));

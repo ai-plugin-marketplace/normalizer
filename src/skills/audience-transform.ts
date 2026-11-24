@@ -150,8 +150,9 @@ const AUDIENCE_PHRASES: Readonly<Record<AudienceFeature, string>> = {
  *   the grid enables for the host. `mechanism` is the grid's description of the projection.
  *
  * `refuted`, on every kind but `native`, is set when the host has a native form for the audience but
- * the grid records failed evaluations of it (listed), so it is not used by default and the
- * author's fallback applies as on a host without one.
+ * the grid records failed evaluations of it, so it is not used by default and the skill is handled
+ * as on a host without one. `mechanism` then describes what the decision builds, never the refuted
+ * form, which `refuted` describes.
  */
 export type AudienceDecision =
   | {
@@ -165,18 +166,26 @@ export type AudienceDecision =
       readonly kind: 'omit';
       /** The grid's description of the host's form, or of why it cannot honour the audience. */
       readonly mechanism: string;
-      readonly refuted?: readonly EvaluationEvidence[];
+      readonly refuted?: RefutedNativeForm;
     }
   | {
       readonly kind: 'prefix';
       readonly mechanism: string;
-      readonly refuted?: readonly EvaluationEvidence[];
+      readonly refuted?: RefutedNativeForm;
     }
   | {
       readonly kind: 'conditional-read';
       readonly mechanism: string;
-      readonly refuted?: readonly EvaluationEvidence[];
+      readonly refuted?: RefutedNativeForm;
     };
+
+/** A host's native form that the grid's evidence refutes: what the form is, and what failed. */
+interface RefutedNativeForm {
+  /** The grid's description of the native form that is not used. */
+  readonly mechanism: string;
+  /** The failed evaluations of it, in the order the grid cites them. */
+  readonly evaluations: readonly EvaluationEvidence[];
+}
 
 /**
  * Chooses what an agent-only skill gets on a host that cannot hide it. This is the single place
@@ -218,7 +227,7 @@ export function decideAudience(
   const { mechanism } = support;
   const refuted =
     support.implementation === 'native' && failedEvaluations.length > 0
-      ? { refuted: failedEvaluations }
+      ? { refuted: { mechanism, evaluations: failedEvaluations } }
       : {};
 
   if (support.implementation === 'projection') {
@@ -256,6 +265,21 @@ export function decideAudience(
     ? { kind: fallback, mechanism: conditionalRead.support.mechanism, ...refuted }
     : { kind: fallback, mechanism, ...refuted };
 }
+
+/**
+ * What a `native-form-refuted` finding tells the author happens instead, by the decision the build
+ * took: the fallback where it applies, or the conditional-read projection where that wins.
+ */
+const REFUTED_HINTS: Readonly<
+  Record<Exclude<AudienceDecision['kind'], 'native'>, (label: string) => string>
+> = {
+  omit: (label) =>
+    `the skill is left out of ${label} instead; confirm the plugin still works there without it`,
+  prefix: (label) =>
+    `the skill is kept on ${label} under the "${AGENT_ONLY_PREFIX}" prefix instead, as its audience-fallback: widen chooses`,
+  'conditional-read': (label) =>
+    `the conditional-read projection applies on ${label} instead of the skill's audience-fallback; see the accompanying error`,
+};
 
 /** The grid statement a declared audience is read from, as a diagnostic names it. */
 function gridStatement(declaration: SkillAudienceDeclaration): string {
@@ -520,12 +544,8 @@ function emitInPlace(skill: SourceSkill): HostFileChange[] {
     : [];
 }
 
-/** How a skill's audience is described in a diagnostic on a host the model does not cover yet. */
-function restrictionPhrase(declaration: SkillAudienceDeclaration | undefined): string {
-  return declaration === undefined
-    ? 'its audience declaration cannot be used as written'
-    : `it is declared for the ${declaration.audience} only`;
-}
+/** What a declaration that cannot be used says about the skill, in a diagnostic. */
+const UNUSABLE_DECLARATION = 'its audience declaration cannot be used as written';
 
 /**
  * What a host the unified model does not cover yet gets for one skill. Nothing on such a host can
@@ -548,7 +568,10 @@ function projectOntoUncoveredHost(
         severity: 'soft',
         code: 'skill-audience-omitted',
         plugin,
-        message: `skill "${skill.name}" on ${label}: left out, because ${restrictionPhrase(declaration)} and ${label} has no way to enforce that`,
+        message:
+          declaration === undefined
+            ? `skill "${skill.name}" on ${label}: left out, because ${UNUSABLE_DECLARATION}, so the audience it intends is unknown`
+            : `skill "${skill.name}" on ${label}: left out, because it is declared for the ${declaration.audience} only and ${label} has no way to enforce that`,
         hint: `confirm the plugin still works on ${label} without this skill`,
       },
     ],
@@ -578,7 +601,10 @@ function projectOntoSourceInstalledHost(
         severity: 'soft',
         code: 'skill-audience-unenforced',
         plugin,
-        message: `skill "${skill.name}" on ${label}: ${restrictionPhrase(declaration)}, and that restriction cannot be honoured there. ${gap} The skill is available to both the user and the agent there.`,
+        message:
+          declaration === undefined
+            ? `skill "${skill.name}" on ${label}: ${UNUSABLE_DECLARATION}, so whatever audience it intends cannot be honoured there. ${gap} The skill is available to both the user and the agent there.`
+            : `skill "${skill.name}" on ${label}: it is declared for the ${declaration.audience} only, and that restriction cannot be honoured there. ${gap} The skill is available to both the user and the agent there.`,
         hint: `confirm the skill may be invoked by both the user and the agent on ${label}, or stop targeting ${label} with this plugin`,
       },
     ],
@@ -683,8 +709,8 @@ export function projectAudienceForHost(
               'soft',
               'native-form-refuted',
               skill,
-              `${label}'s own form for ${phrase} (grid statement ${gridStatement(declaration)}) is not used by default, because the capability grid records a failed evaluation of it: ${decision.refuted.map(describeEvaluation).join('; ')}. ${decision.mechanism}`,
-              `the skill's audience-fallback applies on ${label} instead; confirm the plugin still works there`,
+              `${label}'s own form for ${phrase} (grid statement ${gridStatement(declaration)}) is not used by default, because the capability grid records a failed evaluation of it: ${decision.refuted.evaluations.map(describeEvaluation).join('; ')}. The form not used: ${decision.refuted.mechanism}`,
+              REFUTED_HINTS[decision.kind](label),
             ),
           ]
         : [];
@@ -694,7 +720,7 @@ export function projectAudienceForHost(
       // silently depart from it, so the build fails for this host until the projection is built.
       const finding = makeFinding(
         'hard',
-        'projection-unsupported',
+        'projection-not-implemented',
         skill,
         `the capability grid enables the conditional-read projection for ${phrase} on ${label}, so the skill must be reached through it there, but this package cannot build that projection yet. ${decision.mechanism}`,
         `stop targeting ${label} with this plugin until the conditional-read projection is supported, or remove the skill's agent-only restriction`,
@@ -735,7 +761,9 @@ export function projectAudienceForHost(
         'soft',
         'skill-audience-widened',
         skill,
-        `emitted as "${outputName}". The prefix signals that the skill is meant for the agent, but users can still invoke it there. ${decision.mechanism}`,
+        decision.refuted === undefined
+          ? `emitted as "${outputName}". The prefix signals that the skill is meant for the agent, but users can still invoke it there. ${decision.mechanism}`
+          : `emitted as "${outputName}", because ${label}'s own form for ${phrase} failed an evaluation and is not used by default. The prefix signals that the skill is meant for the agent, but users can still invoke it there.`,
         `remove audience-fallback: widen to leave the skill out of ${label} instead`,
       );
       return {

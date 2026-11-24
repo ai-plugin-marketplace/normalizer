@@ -177,8 +177,9 @@ statement it did not test read as verified.
 
 ### Verified or unverified
 
-A statement is **verified** when its evidence includes at least one evaluation with result `pass`
-or `conclusive`, and no evaluation with result `fail`. Everything else reads as **unverified**:
+A statement is **verified** when its evidence includes at least one evaluation with result `pass`,
+or a `conclusive` characterisation attached to the statement itself, and no evaluation with result
+`fail`. Everything else reads as **unverified**:
 
 - documentation, source reading and observations never verify on their own;
 - an `inconclusive` evaluation neither verifies nor refutes;
@@ -224,9 +225,10 @@ skill restricted to the user or to the agent, or whose audience declaration cann
 out of each of them with a warning per skill and target, except where a gap below makes that
 impossible. They report no outcomes.
 
-Known gaps for these targets are recorded in code beside the target they concern
-(`TARGET_GAPS` in `src/host-projection.ts`), not in the host data files, since they are not hosts
-of the model:
+The grid records the known gaps of these targets in `data/targets.json`, a section of its own kept
+apart from the hosts so that nothing stated about hosts applies to them. Each gap names the target,
+the feature it concerns (as outcomes name features), a sentence a build warning quotes, and the
+evidence for it, as every grid statement does. `targetGap` reads one.
 
 | Target        | Feature           | Gap                                                                                                                                                                                    |
 | ------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

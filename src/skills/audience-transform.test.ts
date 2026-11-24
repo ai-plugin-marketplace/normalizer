@@ -218,7 +218,7 @@ describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1)', ()
     const grid = gridWithConditionalReadVerified('codex');
     const result = projectAudience(grid, 'codex', [named('review', extra), named('plain')], PLUGIN);
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
-      ['hard', 'projection-unsupported'],
+      ['hard', 'projection-not-implemented'],
     ]);
     expect(result.findings[0]?.message).toContain('"review"');
     expect(result.findings[0]?.message).toContain('Codex');
@@ -634,6 +634,9 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
       expect(findings[index]?.message).toContain('Cursor');
       expect(findings[index]?.message).toContain('left out');
     }
+    // An unusable declaration names no audience, so there is nothing to call unenforceable.
+    expect(findings[2]?.message).toContain('the audience it intends is unknown');
+    expect(findings[2]?.message).not.toContain('enforce');
   });
 
   it('puts removals before writes, so the list applies one change at a time', () => {
@@ -706,6 +709,9 @@ describe('projectAudienceForHost: a host that installs from the authored source 
       expect(findings[index]?.message).toContain('cannot be honoured');
       expect(findings[index]?.message).toContain('authored source');
     }
+    expect(findings[0]?.message).toContain('declared for the user only');
+    expect(findings[2]?.message).toContain('whatever audience it intends cannot be honoured');
+    expect(findings[2]?.message).not.toContain('that restriction');
   });
 });
 
@@ -826,9 +832,10 @@ function gridWithFailedNative(
   return grid;
 }
 
-// Decisions: a failing evaluation turns a native mapping's default off and adds a build warning
-// naming the statement, the host and the evaluation; the author's fallback then applies as on a
-// host without the mapping (widen replaces omission only).
+// Spec §7: a failing evaluation turns a native mapping's default off, and the build warns, naming
+// the statement, the host and the evaluation. The host is then treated as lacking the feature, so
+// the skill's fallback applies, or, for an agent-only skill, the conditional-read projection where
+// it is enabled (§5.1: widen replaces omission only).
 describe('projectAudienceForHost: a native form with a failed evaluation (§3, §8)', () => {
   const claudeUserOnly = gridWithFailedNative(
     (grid) => grid.hosts['claude-code'].skills.audience.userOnly,
@@ -850,15 +857,27 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
     );
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'native-form-refuted'],
-      ['hard', 'projection-unsupported'],
+      ['hard', 'projection-not-implemented'],
     ]);
+    // The warning describes the refuted native form, not the projection, and does not claim the
+    // fallback applies.
+    const refuted = result.findings[0];
+    const native = grid.hosts['claude-code'].skills.audience.agentOnly.mechanism;
+    const projection = grid.hosts['claude-code'].skills.conditionalRead.mechanism;
+    expect(refuted?.message).toContain(native);
+    expect(refuted?.message).not.toContain(projection);
+    expect(refuted?.hint).toContain('conditional-read projection applies');
+    expect(refuted?.hint).not.toMatch(/audience-fallback applies/);
   });
 
   it('does not use the native form by default, and names the failed evaluations', () => {
     expect(decideAudience(claudeUserOnly, 'claude-code', { audience: 'user' })).toEqual({
       kind: 'omit',
       mechanism: claudeUserOnly.hosts['claude-code'].skills.audience.userOnly.mechanism,
-      refuted: [FAILED_EVALUATION],
+      refuted: {
+        mechanism: claudeUserOnly.hosts['claude-code'].skills.audience.userOnly.mechanism,
+        evaluations: [FAILED_EVALUATION],
+      },
     });
   });
 
@@ -889,6 +908,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
     expect(message).toContain('evals/manifests/99.json');
     expect(message).toContain('treatment');
     expect(message).toContain('2.0.0');
+    expect(outcome?.findings[0]?.hint).toContain('left out');
   });
 
   it('keeps an agent-only skill that declares widen under the prefix, reported as widened', () => {
@@ -907,6 +927,11 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
       'native-form-refuted',
       'skill-audience-widened',
     ]);
+    // The widened warning must not describe the native form, which is exactly what is not emitted.
+    const native = claudeAgentOnly.hosts['claude-code'].skills.audience.agentOnly.mechanism;
+    expect(result.findings[1]?.message).not.toContain(native);
+    expect(result.findings[1]?.message).toContain('failed an evaluation');
+    expect(result.findings[0]?.hint).toContain('"agent-only-" prefix');
   });
 
   it('leaves an agent-only skill without widen out', () => {

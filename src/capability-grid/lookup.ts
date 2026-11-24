@@ -18,7 +18,7 @@
  * @see ../../docs/specs/unified-model.md sections 3, 5, 6, 7 and 8 (the evidence gate)
  * @see ../../docs/capability-grid.md
  */
-import { HOST_DATA_JSON } from './data.generated.js';
+import { HOST_DATA_JSON, TARGETS_DATA_JSON } from './data.generated.js';
 import {
   failedEvaluations,
   GRID_SCHEMA_VERSION,
@@ -26,6 +26,7 @@ import {
   HOST_IDS,
   hostFileSchema,
   isVerified,
+  targetsFileSchema,
 } from './schema.js';
 import type {
   DynamicContextMechanism,
@@ -37,19 +38,23 @@ import type {
   HostId,
   MomentEntry,
   MomentId,
+  NonHostTargetId,
   PowerGrant,
   PowerId,
   ScopedSupport,
   SkillScope,
   Support,
+  TargetGap,
+  TargetGapFeature,
   ToolEntry,
 } from './schema.js';
 
 /**
- * Validate per-host data files and assemble them into a grid. Each file must parse, and must
- * describe the host it is filed under, so a copied file cannot silently stand in for another host.
+ * Validate per-host data files and the targets file, and assemble them into a grid. Each file must
+ * parse, and each host file must describe the host it is filed under, so a copied file cannot
+ * silently stand in for another host.
  */
-export function assembleGrid(files: Readonly<Record<HostId, unknown>>): Grid {
+export function assembleGrid(files: Readonly<Record<HostId, unknown>>, targetsFile: unknown): Grid {
   const hosts: Partial<Record<HostId, HostEntry>> = {};
   for (const [key, raw] of Object.entries(files) as [HostId, unknown][]) {
     const { schemaVersion: _version, host, ...entry } = hostFileSchema.parse(raw);
@@ -58,7 +63,8 @@ export function assembleGrid(files: Readonly<Record<HostId, unknown>>): Grid {
     }
     hosts[key] = entry;
   }
-  return gridSchema.parse({ schemaVersion: GRID_SCHEMA_VERSION, hosts });
+  const { targets } = targetsFileSchema.parse(targetsFile);
+  return gridSchema.parse({ schemaVersion: GRID_SCHEMA_VERSION, hosts, targets });
 }
 
 /** Freeze a parsed grid throughout, so that no reader can change what another reads. */
@@ -85,9 +91,24 @@ export function loadCapabilityGrid(): Grid {
       Object.fromEntries(
         HOST_IDS.map((host) => [host, JSON.parse(HOST_DATA_JSON[host]) as unknown]),
       ) as Record<HostId, unknown>,
+      JSON.parse(TARGETS_DATA_JSON) as unknown,
     ),
   );
   return cached;
+}
+
+/**
+ * The known gap the grid records for `feature` on a build target that is not one of its hosts, or
+ * `undefined` when it records none (spec sections 4.2 and 7).
+ */
+export function targetGap(
+  grid: Grid,
+  target: NonHostTargetId,
+  feature: TargetGapFeature,
+): TargetGap | undefined {
+  // Widened, so that the comparison still reads as one while a single feature can have gaps.
+  const wanted: string = feature;
+  return grid.targets[target]?.gaps.find((gap) => gap.feature === wanted);
 }
 
 /**

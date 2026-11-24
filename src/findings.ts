@@ -31,8 +31,9 @@
  *   `soft`: the key has nothing to apply to, so the build warns and ignores it.
  * - `skill-audience-omitted` — a skill is left out of one host's output because that host cannot
  *   enforce the skill's declared audience. On a target the unified model does not cover yet, this
- *   also applies to a skill whose declaration cannot be used. Always `soft`: leaving a skill out is the safe direction,
- *   and the finding lets the author confirm the plugin still works there without it.
+ *   also applies to a skill whose declaration cannot be used. Always `soft`: leaving a skill out is
+ *   the safe direction, and the finding lets the author confirm the plugin still works there
+ *   without it.
  * - `skill-audience-widened` — an agent-only skill is kept on one host under the `agent-only-`
  *   prefix because its author chose that fallback. Always `soft`: users can still invoke the skill
  *   there.
@@ -42,13 +43,13 @@
  *   declaration cannot be used, is available to both on a target that installs skills from the
  *   plugin's authored source (Vercel Skills), where it cannot be left out and nothing can enforce
  *   an audience. Always `soft`.
- * - `projection-unsupported` — the capability grid enables a projection for a feature on one host,
- *   so the unified model calls for it there, but this package cannot build it yet (today: the
- *   conditional-read projection for an agent-only skill). Always `hard`: the build fails for that
- *   host rather than fall back to a form the model does not call for.
+ * - `projection-not-implemented` — the capability grid enables a projection for a feature on one
+ *   host, so the unified model calls for it there, but this package does not implement it yet
+ *   (today: the conditional-read projection for an agent-only skill). Always `hard`: the build fails
+ *   for that host rather than fall back to a form the model does not call for.
  * - `native-form-refuted` — a host has its own form for a feature the plugin uses, but the
  *   capability grid records a failed evaluation of it, so the build does not use it by default and
- *   applies the author's fallback as on a host without one. The message names the grid statement,
+ *   handles the feature as on a host without that form. The message names the grid statement,
  *   the host and each failed evaluation. Always `soft`.
  * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
  *   `user-invocable`) restricts a skill differently from its declared audience. Authored host keys
@@ -92,7 +93,7 @@ export type FindingCode =
   | 'source-unreadable'
   | 'skill-audience-prefix-invalid'
   | 'native-form-refuted'
-  | 'projection-unsupported';
+  | 'projection-not-implemented';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author

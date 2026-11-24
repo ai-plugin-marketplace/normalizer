@@ -8,8 +8,9 @@
  * list obeys the spec's rules for implementation and fidelity, and no statement is accepted
  * without evidence.
  *
- * One JSON document per host lives under `data/`; {@link hostFileSchema} validates each one and
- * {@link gridSchema} validates their assembly.
+ * One JSON document per host lives under `data/`; {@link hostFileSchema} validates each one. The
+ * known gaps of build targets that are not hosts live in `data/targets.json`, validated by
+ * {@link targetsFileSchema}. {@link gridSchema} validates their assembly.
  *
  * This module is internal to the package. It is not exported from the package root.
  *
@@ -32,6 +33,22 @@ export const HOST_IDS = ['claude-code', 'codex', 'claude-ai-chat', 'claude-ai-co
 
 /** Identifier of one host in the grid; see {@link HOST_IDS}. */
 export type HostId = (typeof HOST_IDS)[number];
+
+/**
+ * Build targets that are not hosts of the grid (spec section 4.2), named as the package's build
+ * targets are. The grid records only their known gaps, in a section of its own, so that nothing it
+ * states about hosts applies to them.
+ */
+export const NON_HOST_TARGET_IDS = ['cursor', 'gemini', 'kiro', 'open-plugins', 'vercel'] as const;
+
+/** Identifier of one build target outside the grid's hosts; see {@link NON_HOST_TARGET_IDS}. */
+export type NonHostTargetId = (typeof NON_HOST_TARGET_IDS)[number];
+
+/** Features a gap of a target outside the grid's hosts can concern, named as outcomes name them. */
+const TARGET_GAP_FEATURES = ['skills.audience'] as const;
+
+/** One feature a target gap concerns; see {@link TARGET_GAP_FEATURES}. */
+export type TargetGapFeature = (typeof TARGET_GAP_FEATURES)[number];
 
 /**
  * Where a skill is installed. Some host facts differ between a skill that lives in the project
@@ -244,8 +261,8 @@ const scopedSupportSchema = z
  *
  * A `projection` is subject to the evidence gate: it counts as verified, and is enabled by
  * default, only with a passing evaluation. A `native` mapping is enabled by default and stays
- * unverified until evaluated; a failing evaluation turns that default off. Either is off by default when `requiresAuthorChoice` is set, and
- * an override of such a statement must set it too.
+ * unverified until evaluated; a failing evaluation turns that default off. Either is off by default
+ * when `requiresAuthorChoice` is set, and an override of such a statement must set it too.
  */
 export const supportSchema = z
   .object({
@@ -818,11 +835,60 @@ export const hostFileSchema = z
   })
   .strict();
 
-/** The assembled grid: every host, keyed by id. */
+/**
+ * A known gap of a build target outside the grid's hosts (spec sections 4.2 and 7): something the
+ * model asks of a feature that the target cannot provide, as a sentence a diagnostic can quote, with
+ * the evidence for it.
+ */
+const targetGapSchema = z
+  .object({
+    feature: z.enum(TARGET_GAP_FEATURES),
+    gap: textSchema,
+    evidence: evidenceListSchema,
+  })
+  .strict();
+
+/** One known gap of a build target outside the grid's hosts; see {@link targetGapSchema}. */
+export type TargetGap = z.infer<typeof targetGapSchema>;
+
+/** What the grid records about one build target outside its hosts: its known gaps, one per feature. */
+const targetEntrySchema = z
+  .object({ gaps: z.array(targetGapSchema).min(1) })
+  .strict()
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.gaps.forEach((gap, index) => {
+      if (seen.has(gap.feature)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['gaps', index, 'feature'],
+          message: 'a target records at most one gap per feature',
+        });
+      }
+      seen.add(gap.feature);
+    });
+  });
+
+/** The grid's section for build targets outside its hosts, keyed by target. */
+const targetsSchema = z.partialRecord(z.enum(NON_HOST_TARGET_IDS), targetEntrySchema);
+
+/** The data file for build targets outside the grid's hosts, kept apart from every host file. */
+export const targetsFileSchema = z
+  .object({
+    schemaVersion: z.literal(GRID_SCHEMA_VERSION),
+    targets: targetsSchema,
+  })
+  .strict();
+
+/**
+ * The assembled grid: every host, keyed by id, and, apart from them, the known gaps of build
+ * targets that are not hosts.
+ */
 export const gridSchema = z
   .object({
     schemaVersion: z.literal(GRID_SCHEMA_VERSION),
     hosts: z.record(z.enum(HOST_IDS), hostEntrySchema),
+    targets: targetsSchema,
   })
   .strict();
 

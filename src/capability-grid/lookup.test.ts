@@ -27,9 +27,10 @@ import {
   momentSupport,
   powerSupport,
   skillSupport,
+  targetGap,
   toolCoverage,
 } from './lookup.js';
-import { HOST_IDS, hostFileSchema, MOMENT_IDS, POWER_IDS } from './schema.js';
+import { HOST_IDS, hostFileSchema, MOMENT_IDS, POWER_IDS, targetsFileSchema } from './schema.js';
 import type { Evidence, Grid, HostId, MomentEntry, Support } from './schema.js';
 
 const FILES = Object.fromEntries(
@@ -38,6 +39,10 @@ const FILES = Object.fromEntries(
     JSON.parse(readFileSync(new URL(`./data/${host}.json`, import.meta.url), 'utf8')) as unknown,
   ]),
 ) as Record<HostId, unknown>;
+
+const TARGETS_FILE = JSON.parse(
+  readFileSync(new URL('./data/targets.json', import.meta.url), 'utf8'),
+) as unknown;
 
 const DOC: Evidence = { kind: 'documentation', ref: 'https://example.com', date: '2026-11-23' };
 
@@ -100,14 +105,14 @@ describe('data files', () => {
   });
 
   it('refuses a file filed under a host it does not describe', () => {
-    expect(() => assembleGrid({ ...FILES, codex: FILES['claude-code'] })).toThrow(
+    expect(() => assembleGrid({ ...FILES, codex: FILES['claude-code'] }, TARGETS_FILE)).toThrow(
       /describes claude-code/,
     );
   });
 
   // The embedded module is generated from these files; the shipped grid must equal them.
   it('ship the same data the files hold', () => {
-    expect(loadCapabilityGrid()).toEqual(assembleGrid(FILES));
+    expect(loadCapabilityGrid()).toEqual(assembleGrid(FILES, TARGETS_FILE));
   });
 });
 
@@ -937,5 +942,29 @@ describe('failureBlockingSetting', () => {
     });
     expect(powerSupport(edited, 'claude-code', 'before-tool', 'block')?.verified).toBe(true);
     expect(failureBlockingSetting(edited, 'claude-code', 'before-tool')?.verified).toBe(false);
+  });
+});
+
+// Spec section 4.2: Vercel Skills installs from the authored source, and the grid records that gap.
+describe('targetGap', () => {
+  const grid = loadCapabilityGrid();
+
+  it('validates the targets data file against its schema', () => {
+    expect(targetsFileSchema.safeParse(TARGETS_FILE).error?.issues).toBeUndefined();
+  });
+
+  it('records the Vercel Skills audience gap, with documentation evidence', () => {
+    const gap = targetGap(grid, 'vercel', 'skills.audience');
+    expect(gap?.gap).toContain('authored source');
+    expect(gap?.evidence.map((e) => e.kind)).toEqual(['documentation']);
+    expect(gap?.evidence[0]?.ref).toContain('vercel-labs/skills');
+  });
+
+  it('reports no gap where the grid records none', () => {
+    expect(targetGap(grid, 'cursor', 'skills.audience')).toBeUndefined();
+  });
+
+  it('keeps target gaps out of the hosts', () => {
+    expect(Object.keys(grid.hosts)).not.toContain('vercel');
   });
 });

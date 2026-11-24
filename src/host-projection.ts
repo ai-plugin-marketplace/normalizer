@@ -20,7 +20,9 @@
 
 import * as path from 'node:path';
 
-import { loadCapabilityGrid } from './capability-grid/lookup.js';
+import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
+import { NON_HOST_TARGET_IDS } from './capability-grid/schema.js';
+import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
@@ -59,34 +61,54 @@ export type HostTarget =
  * outcome is reported for them, and a skill whose restriction they cannot enforce is left out with a
  * warning.
  *
- * Vercel Skills is the named exception, recorded in {@link TARGET_GAPS}: it installs a plugin's
- * skills by scanning the authored source, so a skill the build leaves out would still be installed.
- * It is the one `source-installed` target, where a restricted skill is kept with a warning that the
- * restriction cannot be honoured there.
+ * Vercel Skills is the named exception: it installs a plugin's skills by scanning the authored
+ * source, so a skill the build leaves out would still be installed. It is the one
+ * `source-installed` target, where a restricted skill is kept with a warning that the restriction
+ * cannot be honoured there. The capability grid records that gap, with its evidence, in its section
+ * for targets that are not hosts; the warning quotes it from there.
  */
-/**
- * Known gaps of the targets the capability grid does not describe (unified model, sections 4.2 and
- * 7): something the model asks for that a target cannot provide, recorded here because such a
- * target has no grid entry to hold it. Each gap is reported wherever it applies.
- */
-const TARGET_GAPS = {
-  vercel: {
-    feature: 'skills.audience',
-    gap: "Vercel Skills installs skills by scanning the plugin's authored source, so a build cannot leave a skill out there.",
-  },
-} as const satisfies Partial<
-  Record<HostTarget, { readonly feature: string; readonly gap: string }>
->;
-
-const AUDIENCE_HOSTS: Readonly<Record<HostTarget, AudienceHost>> = {
+const AUDIENCE_HOSTS: Readonly<Record<HostTarget, TargetModel>> = {
   claude: { kind: 'grid', id: 'claude-code' },
   codex: { kind: 'grid', id: 'codex' },
   cursor: { kind: 'uncovered', label: 'Cursor' },
   gemini: { kind: 'uncovered', label: 'Gemini CLI' },
   kiro: { kind: 'uncovered', label: 'Kiro' },
   'open-plugins': { kind: 'uncovered', label: 'Open Plugins' },
-  vercel: { kind: 'source-installed', label: 'Vercel Skills', gap: TARGET_GAPS.vercel.gap },
+  vercel: { kind: 'source-installed', label: 'Vercel Skills' },
 };
+
+/** Every target outside the grid's hosts is a target of this package. */
+NON_HOST_TARGET_IDS satisfies readonly HostTarget[];
+
+/**
+ * How a target stands in the model before the grid is read: a source-installed target's gap comes
+ * from the grid, not from this table.
+ */
+type TargetModel =
+  | Exclude<AudienceHost, { readonly kind: 'source-installed' }>
+  | { readonly kind: 'source-installed'; readonly label: string };
+
+function isNonHostTarget(target: HostTarget): target is NonHostTargetId {
+  return (NON_HOST_TARGET_IDS as readonly string[]).includes(target);
+}
+
+/**
+ * The audience host for a target, with a source-installed target's gap read from the grid.
+ *
+ * @throws If the grid records no audience gap for a target this table marks as source-installed;
+ *   the table and the grid would then disagree about why its restrictions cannot be honoured.
+ */
+function audienceHostFor(grid: Grid, target: HostTarget): AudienceHost {
+  const model = AUDIENCE_HOSTS[target];
+  if (model.kind !== 'source-installed') return model;
+  const recorded = isNonHostTarget(target) ? targetGap(grid, target, 'skills.audience') : undefined;
+  if (recorded === undefined) {
+    throw new Error(
+      `The capability grid records no skills.audience gap for ${model.label}, which installs from the authored source.`,
+    );
+  }
+  return { ...model, gap: recorded.gap };
+}
 
 /** Throws unless `target` is one of {@link HostTarget}; callers may pass untyped input. */
 function assertHostTarget(target: string): asserts target is HostTarget {
@@ -249,7 +271,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
   });
 
   const hosts = targets.map((target): HostProjection => {
-    const audienceHost = AUDIENCE_HOSTS[target];
+    const audienceHost = audienceHostFor(grid, target);
     const audience = projectAudienceForHost(
       grid,
       audienceHost,

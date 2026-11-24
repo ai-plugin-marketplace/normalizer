@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "vercel": {
+      "gaps": [
+        {
+          "feature": "skills.audience",
+          "gap": "Vercel Skills installs skills by scanning the plugin's authored source, so a build cannot leave a skill out there.",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://github.com/vercel-labs/skills/blob/main/docs/creating-skills.md#skill-discovery",
+              "date": "2026-11-23",
+              "note": "The skills CLI discovers skills by searching locations within the source repository itself (its root, `skills/` and other listed directories, up to three levels deep, falling back to a recursive search), and plugin manifests' declared paths. No build output is involved, so a skill present in the authored source is installed."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
