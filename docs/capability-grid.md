@@ -82,6 +82,8 @@ not read, without an error. Where the host's treatment of other keys is not esta
 is absent and the lookup gives no answer for an unlisted key; a build then keeps the key and warns.
 
 `frontmatter.keys` lists the keys a host reads, and the keys a build must relocate or remove. A
+key entry may also carry `honoured`, a boolean: `false` means the host does not honour the key’s
+meaning and drives the warning in spec section 5.3; absence makes no assertion. A
 relocation's `target` is prose; how it is written belongs to the transform, which refuses a
 relocation it does not know.
 
@@ -100,6 +102,13 @@ Each moment entry has one of three shapes:
   fidelity always includes `late` and `weaker` (spec section 6.5);
 - `unavailable`, reported with `[omitted]`, which grants no power.
 
+A moment may carry `invocationDeadline`, a positive finite number of seconds for the host's hook
+invocation deadline, backed by documentation evidence. Absence means the deadline is unknown.
+A moment may also carry `contextLimit`, an object `{ amount, unit }`: `amount` is a positive finite
+number and `unit` is a string naming the host's counting unit for the combined context limit.
+Absence means no known limit. These fields govern the front door's budget and context handling
+(spec section 6.7).
+
 Every entry states all six powers (`observe`, `add-context`, `block`, `change-input`, `ask-user`,
 `change-output`), so "not granted" is never confused with "not recorded". On a `native` or
 `projection` moment, two safety facts used by the build checks of spec section 6.4 are required,
@@ -117,7 +126,7 @@ recorded only on a granted `block` whose default is not `true`, and `failureBloc
 lookup reports it with the evidence that applies and whether that evidence verifies it. Claude
 Code's default is `false`, and `onFailure: "block"` from 2.1.295 makes a failing hook block on the
 events where it applies. A transform that relies on blocking after a failure must emit the setting
-and require that host version.
+and report that host version with a warning; enforcement remains open (spec section 9).
 
 Tool-related moments may carry a `toolScope`. Each list holds tool entries, in the host's own
 tool names, with an optional `note` and optional evidence of their own:
