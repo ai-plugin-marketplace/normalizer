@@ -143,7 +143,7 @@ describe('seeded facts', () => {
     expect(implicit?.evidence).toContainEqual(
       expect.objectContaining({
         kind: 'evaluation',
-        ref: 'evals/manifests/13.json',
+        ref: 'evals/results/13.md',
         arm: 'implicit',
         hostVersion: '0.171.0',
         n: 10,
