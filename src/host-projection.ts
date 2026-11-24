@@ -173,8 +173,9 @@ export interface HostProjection {
   /**
    * One outcome per authored feature and subject. Today: one per skill that states a usable
    * audience, including the default, with the feature `skills.audience`; and one per frontmatter
-   * key that is removed or relocated on this host, with the feature `skills.frontmatter.<key>`.
-   * The subject is the skill's name. A frontmatter key that stays in `SKILL.md` has no outcome.
+   * key that is removed or relocated on this host, with the feature `skills.frontmatter`. An
+   * audience outcome's subject is the skill's name; a frontmatter outcome's is `<skill>#<key>`,
+   * the key as the author wrote it. A frontmatter key that stays in `SKILL.md` has no outcome.
    * Empty for a target the model does not cover yet; for those, `changes` leaves out restricted
    * skills and removes source-only keys, and `findings` reports each skill left out.
    */
@@ -245,24 +246,29 @@ export interface PluginProjection {
  * author wrote is kept, removed or relocated as that host requires:
  *
  * - Claude Code keeps every key.
- * - Codex keeps every key but `disable-model-invocation`, which it does not read. `true` is
- *   carried to `agents/openai.yaml` beside the skill as `policy.allow_implicit_invocation: false`,
- *   and the key is taken out of `SKILL.md`; `false` is only taken out. An existing
+ * - Codex keeps every key but `disable-model-invocation`, which it does not read. A value that
+ *   states true, in any of the boolean forms Claude Code accepts, is carried to
+ *   `agents/openai.yaml` beside the skill as `policy.allow_implicit_invocation: false`, and the key
+ *   is taken out of `SKILL.md`. A value that states false is left in place. An existing
  *   `agents/openai.yaml` keeps its other content, and is written once when the declared audience
- *   changes it too. A file that cannot be edited fails the build for Codex.
- * - A key a host does not accept is removed with a warning. When the key restricts the skill
- *   (`disallowed-tools`, `paths`, `disable-model-invocation`, `user-invocable`),
- *   removing it would lift the restriction, so the build fails for that host instead. No host this
- *   package targets removes a key today.
+ *   changes it too.
+ * - An `agents/openai.yaml` that itself states `policy.allow_implicit_invocation: true` is the
+ *   statement about Codex and is kept, against the key, with a warning. A declared
+ *   `audience: user` overrides the file.
+ * - A key a host does not accept is removed with a warning.
+ * - A key that restricts the skill (`disallowed-tools`, `paths`, `disable-model-invocation`,
+ *   `user-invocable`) is never lost silently. Where a host does not accept it, or its relocation
+ *   cannot be written (an `agents/openai.yaml` that cannot be edited), the skill is left out of
+ *   that host and the build fails for it. Where a host keeps the key but does not read it, as
+ *   Codex does with `paths`, `disallowed-tools` and `user-invocable`, the restriction does not
+ *   apply there, and that is a warning. No host this package targets removes a key today.
  * - On a target the model does not cover yet, the keys are left as written.
  *
  * **Limitations.**
  *
- * - A key a host keeps but does not act on restricts nothing there. This is reported only for
- *   `disable-model-invocation` and `user-invocable`: one that disagrees with the declared audience
- *   is a warning on the targeted host where that matters, which is Claude Code when the two
- *   together leave nobody able to invoke the skill, and another target when Claude Code is
- *   targeted too and restricts a skill that target does not.
+ * - On a target the model does not cover yet, a key that restricts a skill is reported only for
+ *   `disable-model-invocation` and `user-invocable`, and only when Claude Code is targeted too and
+ *   restricts a skill that target does not.
  * - A skill that is renamed or left out on a host may still be referred to there: by name in other
  *   skills' text or its own, and in relative paths such as `../review/scripts/check.sh`. Those
  *   references are not rewritten or reported.
@@ -271,7 +277,7 @@ export interface PluginProjection {
  * @throws If `pluginDir` is not an existing directory, or a target is not one of
  *   {@link HostTarget}.
  * @throws If the capability grid records a relocation of a frontmatter key that this package cannot
- *   write. The grid shipped with this package records none.
+ *   write. The grid shipped with this package records none it cannot write.
  *
  * @beta
  */

@@ -14,6 +14,10 @@
  * - A claude.ai skill upload accepts only `name`, `description`, `license`, `compatibility`,
  *   `metadata` and `allowed-tools`.
  * - A change list is ordered and applied one change at a time; a file is written once.
+ * - A skill that cannot be built for a host without losing a restriction is left out of it, with
+ *   an `unavailable [omitted]` outcome carrying the `hard` finding, as for an audience failure.
+ * - A restricting key a host keeps but does not read restricts nothing there, which is a warning.
+ * - A frontmatter outcome has the feature `skills.frontmatter` and the subject `<skill>#<key>`.
  *
  * @see ../../docs/specs/unified-model.md sections 3, 4.1, 5.1 and 5.3
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
@@ -110,7 +114,7 @@ describe('Codex: a hand-written disable-model-invocation (§5.3)', () => {
     expect(codes(result)).toEqual([]);
     expect(outcomes(result)).toEqual([
       ['skills.audience', 'deploy', 'native', []],
-      ['skills.frontmatter.disable-model-invocation', 'deploy', 'native', []],
+      ['skills.frontmatter', 'deploy#disable-model-invocation', 'native', []],
     ]);
     const out = apply(result);
     expect(out.read('skills/deploy/SKILL.md')).toBe(skillMd('deploy'));
@@ -160,8 +164,60 @@ describe('Codex: a hand-written disable-model-invocation (§5.3)', () => {
       skillMd('deploy', 'audience: user\ndisable-model-invocation: false\n'),
     );
     const out = apply(project('codex'));
-    expect(out.read('skills/deploy/SKILL.md')).toBe(skillMd('deploy'));
+    // Codex does not read the key, so a false is left where it is.
+    expect(out.read('skills/deploy/SKILL.md')).toBe(
+      skillMd('deploy', 'disable-model-invocation: false\n'),
+    );
     expect(out.read('skills/deploy/agents/openai.yaml')).toBe(POLICY_OFF);
+  });
+
+  it('false alone: nothing is written, so the file keeps its exact layout', () => {
+    write(
+      'skills/deploy/SKILL.md',
+      '---\nname: deploy\ndescription: >-\n  Deploys\n  things.\nallowed-tools: [Read,  Grep]\ndisable-model-invocation: false # default\n---\nBody.\n',
+    );
+    const result = project('codex');
+    expect(result.changes).toEqual([]);
+    expect(result.findings).toEqual([]);
+    expect(outcomes(result)).toEqual([['skills.audience', 'deploy', 'native', []]]);
+  });
+
+  it.each(['yes', 'ON', '1', '"true"'])(
+    'carries %s, which Claude Code reads as true, to the policy file',
+    (value) => {
+      write('skills/deploy/SKILL.md', skillMd('deploy', `disable-model-invocation: ${value}\n`));
+      const out = apply(project('codex'));
+      expect(out.read('skills/deploy/SKILL.md')).toBe(skillMd('deploy'));
+      expect(out.read('skills/deploy/agents/openai.yaml')).toBe(POLICY_OFF);
+    },
+  );
+
+  describe('beside an agents/openai.yaml that states policy.allow_implicit_invocation: true', () => {
+    const ALLOWS = 'policy:\n  allow_implicit_invocation: true\n';
+
+    it('keeps the file, which is the statement about Codex, and warns, naming both', () => {
+      write('skills/deploy/SKILL.md', skillMd('deploy', 'disable-model-invocation: true\n'));
+      write('skills/deploy/agents/openai.yaml', ALLOWS);
+      const result = project('codex');
+      expect(result.changes).toEqual([]);
+      expect(codes(result)).toEqual([['soft', 'skill-audience-conflict']]);
+      expect(result.findings[0]?.message).toContain('"disable-model-invocation"');
+      expect(result.findings[0]?.message).toContain('policy.allow_implicit_invocation: true');
+      expect(outcomes(result)).toEqual([['skills.audience', 'deploy', 'native', []]]);
+    });
+
+    it('is overridden by a declared user-only audience, with one write per file', () => {
+      write(
+        'skills/deploy/SKILL.md',
+        skillMd('deploy', 'audience: user\ndisable-model-invocation: true\n'),
+      );
+      write('skills/deploy/agents/openai.yaml', ALLOWS);
+      const result = project('codex');
+      expect(codes(result)).toEqual([]);
+      const out = apply(result);
+      expect(out.read('skills/deploy/SKILL.md')).toBe(skillMd('deploy'));
+      expect(out.read('skills/deploy/agents/openai.yaml')).toBe(POLICY_OFF);
+    });
   });
 
   it('moves with a skill kept under the agent-only- prefix: writes name the moved directory', () => {
@@ -173,12 +229,20 @@ describe('Codex: a hand-written disable-model-invocation (§5.3)', () => {
       ),
     );
     write('skills/triage/scripts/run.sh', '#!/bin/sh\n');
-    const result = project('codex');
+    // Codex is the only target here: the warning does not depend on Claude Code being built.
+    const result = project('codex', { claudeCodeTargeted: false });
     expect(result.changes.map((c) => [c.kind, c.kind === 'move' ? c.to : c.path])).toEqual([
       ['move', 'skills/agent-only-triage'],
       ['write', 'skills/agent-only-triage/SKILL.md'],
       ['write', 'skills/agent-only-triage/agents/openai.yaml'],
     ]);
+    // The policy keeps the agent from picking the skill up, against the declared audience.
+    expect(codes(result)).toEqual([
+      ['soft', 'skill-audience-widened'],
+      ['soft', 'skill-audience-conflict'],
+    ]);
+    expect(result.findings[1]?.message).toContain('skill "triage" on Codex');
+    expect(result.findings[1]?.message).toContain('declared audience is agent');
     const out = apply(result);
     expect(out.exists('skills/triage')).toBe(false);
     expect(out.read('skills/agent-only-triage/SKILL.md')).toBe(
@@ -200,25 +264,79 @@ describe('Codex: a hand-written disable-model-invocation (§5.3)', () => {
     expect(apply(result).exists('skills/triage')).toBe(false);
   });
 
-  it('fails the host, and writes nothing over it, when agents/openai.yaml is a link out of the plugin', () => {
+  it('leaves the skill out and fails the host when agents/openai.yaml is a link out of the plugin', () => {
     write('skills/deploy/SKILL.md', skillMd('deploy', 'disable-model-invocation: true\n'));
+    write('skills/plain/SKILL.md', skillMd('plain'));
     const outside = path.join(workDir, 'outside.yaml');
     fs.writeFileSync(outside, 'interface: {}\n');
     fs.mkdirSync(path.join(pluginDir, 'skills', 'deploy', 'agents'));
     fs.symlinkSync(outside, path.join(pluginDir, 'skills', 'deploy', 'agents', 'openai.yaml'));
     const result = project('codex');
-    expect(codes(result)).toContainEqual(['hard', 'source-unreadable']);
-    expect(result.changes).toEqual([]);
+    // One finding, reported once, attached to both outcomes of the skill.
+    expect(codes(result)).toEqual([['hard', 'source-unreadable']]);
+    expect(outcomes(result)).toEqual([
+      ['skills.audience', 'deploy', 'unavailable', ['omitted']],
+      ['skills.audience', 'plain', 'native', []],
+      ['skills.frontmatter', 'deploy#disable-model-invocation', 'unavailable', ['omitted']],
+    ]);
+    for (const outcome of result.outcomes.filter((o) => o.implementation === 'unavailable')) {
+      expect(outcome.findings).toEqual(result.findings);
+    }
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    const out = apply(result);
+    expect(out.exists('skills/deploy')).toBe(false);
+    expect(out.exists('skills/plain/SKILL.md')).toBe(true);
     expect(fs.readFileSync(outside, 'utf-8')).toBe('interface: {}\n');
   });
 
-  it('no longer warns that the restriction is missing on Codex when Claude Code is targeted too', () => {
-    write('skills/deploy/SKILL.md', skillMd('deploy', 'disable-model-invocation: true\n'));
+  it('gives a user-only audience and a hand-written key the same shape for the same failure', () => {
+    for (const extra of ['audience: user\n', 'disable-model-invocation: true\n']) {
+      write('skills/deploy/SKILL.md', skillMd('deploy', extra));
+      write('skills/deploy/agents/openai.yaml', 'policy: [unclosed\n');
+      const result = project('codex');
+      expect(codes(result)).toEqual([['hard', 'schema-invalid']]);
+      expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+      expect(outcomes(result)[0]).toEqual([
+        'skills.audience',
+        'deploy',
+        'unavailable',
+        ['omitted'],
+      ]);
+    }
+  });
+});
+
+describe('Codex: restricting keys it keeps but does not read (§3)', () => {
+  it('warns per skill and key, whether or not Claude Code is targeted, and changes nothing', () => {
+    write('skills/scoped/SKILL.md', skillMd('scoped', 'paths: "src/**"\ndisallowed-tools: Bash\n'));
     write('skills/hidden/SKILL.md', skillMd('hidden', 'user-invocable: false\n'));
-    const result = project('codex');
-    // `user-invocable` is kept but not read by Codex, so that restriction is still absent there.
-    expect(codes(result)).toEqual([['soft', 'skill-audience-conflict']]);
-    expect(result.findings[0]?.message).toContain('"hidden" on Codex');
+    write('skills/deploy/SKILL.md', skillMd('deploy', 'disable-model-invocation: true\n'));
+    for (const claudeCodeTargeted of [true, false]) {
+      const result = project('codex', { claudeCodeTargeted });
+      // `disable-model-invocation` is carried to Codex's own form, so it is not among them.
+      expect(codes(result)).toEqual([
+        ['soft', 'skill-frontmatter-unenforced'],
+        ['soft', 'skill-frontmatter-unenforced'],
+        ['soft', 'skill-frontmatter-unenforced'],
+      ]);
+      expect(result.findings.map((f) => f.message.slice(0, f.message.indexOf(':')))).toEqual([
+        'skill "hidden" on Codex',
+        'skill "scoped" on Codex',
+        'skill "scoped" on Codex',
+      ]);
+      expect(result.findings[0]?.message).toContain('"user-invocable"');
+      expect(result.findings[1]?.message).toContain('"paths"');
+      expect(result.findings[2]?.message).toContain('"disallowed-tools"');
+      expect(result.changes.map((c) => (c.kind === 'move' ? c.to : c.path))).toEqual([
+        'skills/deploy/SKILL.md',
+        'skills/deploy/agents/openai.yaml',
+      ]);
+    }
+  });
+
+  it('does not warn about a skill that is left out of Codex', () => {
+    write('skills/triage/SKILL.md', skillMd('triage', 'audience: agent\npaths: "src/**"\n'));
+    expect(codes(project('codex'))).toEqual([['soft', 'skill-audience-omitted']]);
   });
 });
 
@@ -261,18 +379,30 @@ describe('a host that accepts only the floor (Claude.ai, §5.3)', () => {
     ]);
     expect(outcomes(result)).toEqual([
       ['skills.audience', 'plain', 'native', []],
-      ['skills.frontmatter.model', 'plain', 'unavailable', ['omitted']],
-      ['skills.frontmatter.argument-hint', 'plain', 'unavailable', ['omitted']],
+      ['skills.frontmatter', 'plain#model', 'unavailable', ['omitted']],
+      ['skills.frontmatter', 'plain#argument-hint', 'unavailable', ['omitted']],
     ]);
     expect(apply(result).read('skills/plain/SKILL.md')).toBe(skillMd('plain', 'license: MIT\n'));
   });
 
-  it('fails the host for a hand-written restriction it cannot carry, naming skill, key and host (§3)', () => {
-    write('skills/deploy/SKILL.md', skillMd('deploy', 'disable-model-invocation: true\n'));
+  it('leaves out a skill whose hand-written restriction it cannot carry, and fails the host (§3)', () => {
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: yes\nmodel: inherit\n'),
+    );
+    write('skills/plain/SKILL.md', skillMd('plain'));
     const result = project('claude-ai-cowork', { claudeCodeTargeted: false });
+    // Only what caused the skill to be left out is reported about its keys.
     expect(codes(result)).toEqual([['hard', 'skill-frontmatter-removed']]);
     expect(result.findings[0]?.message).toContain('skill "deploy" on Claude.ai Cowork');
     expect(result.findings[0]?.message).toContain('"disable-model-invocation"');
+    expect(outcomes(result)).toEqual([
+      ['skills.audience', 'deploy', 'unavailable', ['omitted']],
+      ['skills.audience', 'plain', 'native', []],
+      ['skills.frontmatter', 'deploy#disable-model-invocation', 'unavailable', ['omitted']],
+    ]);
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(apply(result).exists('skills/deploy')).toBe(false);
   });
 });
 
@@ -345,7 +475,10 @@ describe('the change list stays applicable when both transforms edit several ski
     );
     write(
       'skills/agent-only-a/SKILL.md',
-      skillMd('agent-only-a', 'audience: agent\naudience-fallback: widen\n'),
+      skillMd(
+        'agent-only-a',
+        'audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n',
+      ),
     );
     write(
       'skills/manual/SKILL.md',
@@ -359,6 +492,7 @@ describe('the change list stays applicable when both transforms edit several ski
       ['write', 'skills/agent-only-a/SKILL.md'],
       ['write', 'skills/agent-only-a/agents/openai.yaml'],
       ['write', 'skills/agent-only-agent-only-a/SKILL.md'],
+      ['write', 'skills/agent-only-agent-only-a/agents/openai.yaml'],
       ['write', 'skills/manual/SKILL.md'],
       ['write', 'skills/manual/agents/openai.yaml'],
     ]);
@@ -367,7 +501,10 @@ describe('the change list stays applicable when both transforms edit several ski
       '---\nname: agent-only-a\ndescription: Does a.\n---\n# a\n',
     );
     expect(out.read('skills/agent-only-a/agents/openai.yaml')).toBe(POLICY_OFF);
-    expect(out.exists('skills/agent-only-agent-only-a/agents/openai.yaml')).toBe(false);
+    expect(out.read('skills/agent-only-agent-only-a/SKILL.md')).toBe(
+      '---\nname: agent-only-agent-only-a\ndescription: Does agent-only-a.\n---\n# agent-only-a\n',
+    );
+    expect(out.read('skills/agent-only-agent-only-a/agents/openai.yaml')).toBe(POLICY_OFF);
     expect(out.read('skills/manual/agents/openai.yaml')).toBe(POLICY_OFF);
   });
 });

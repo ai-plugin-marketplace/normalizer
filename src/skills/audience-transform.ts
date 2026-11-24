@@ -51,6 +51,7 @@ import type { HostFileChange } from '../host-file-change.js';
 import type { FeatureOutcome } from '../outcome-report.js';
 import type { FidelityOutcome } from '../outcome.js';
 import type { SkillAudienceDeclaration, SkillAudienceFallback } from './audience.js';
+import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import { frontmatterValues, removeFrontmatterKey, renderSkillFile } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
@@ -122,6 +123,9 @@ const NATIVE_CONTROLS: Readonly<
   'claude-ai-chat': {},
   'claude-ai-cowork': {},
 };
+
+/** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
+const BOM = '\uFEFF';
 
 /** The path, inside a skill's directory, of the Codex file that carries the invocation policy. */
 export const CODEX_POLICY_FILE = 'agents/openai.yaml';
@@ -329,6 +333,12 @@ export interface SourceSkill {
   readonly declaration: SkillAudienceDeclaration | undefined;
   /** The skill's existing `agents/openai.yaml`. */
   readonly codexPolicyFile: CodexPolicyFileSource;
+  /**
+   * Set when an earlier transform found that the skill cannot be part of this host's output: the
+   * `hard` findings that say why. The audience transform then leaves the skill out and reports it
+   * as left out with these findings, as it does for a failure of its own.
+   */
+  readonly leftOutFindings?: readonly Finding[];
 }
 
 /** The host a projection is for, as the audience transform needs to know it. */
@@ -435,17 +445,21 @@ function statesSourceKey(skill: SourceSkill): boolean {
 
 /**
  * The content of `agents/openai.yaml` with implicit invocation turned off, keeping whatever else
- * an existing file states and its line endings. Returns `undefined` when the existing file already
- * says so, and a problem when the existing file cannot be edited safely. A `policy` key with no
- * value is an empty mapping waiting to be filled.
+ * an existing file states, its line endings and its byte-order mark. Returns `undefined` when the
+ * existing file already says so, and a problem when the existing file cannot be edited safely. A
+ * `policy` key with no value is an empty mapping waiting to be filled.
  */
 export function codexPolicyFileContent(
   existing: string | undefined,
 ): { readonly content: string | undefined } | { readonly problem: string } {
-  const document = parseDocument(existing ?? '');
+  const text = existing ?? '';
+  const bom = text.startsWith(BOM);
+  const document = parseDocument(bom ? text.slice(BOM.length) : text);
   const firstError = document.errors[0];
   if (firstError !== undefined) {
-    return { problem: `is not valid YAML: ${firstError.message}` };
+    // The library's message continues with the offending lines and a caret under the position;
+    // only its first line reads as part of a sentence.
+    return { problem: `is not valid YAML: ${firstError.message.split('\n')[0] ?? ''}` };
   }
   if (document.contents !== null && !isMap(document.contents)) {
     return { problem: 'does not hold a mapping of keys at its top level' };
@@ -462,8 +476,23 @@ export function codexPolicyFileContent(
   document.setIn(['policy', 'allow_implicit_invocation'], false);
   const content = document.toString({ lineWidth: 0 });
   return {
-    content: existing?.includes('\r\n') === true ? content.replaceAll('\n', '\r\n') : content,
+    content:
+      (bom ? BOM : '') +
+      (existing?.includes('\r\n') === true ? content.replaceAll('\n', '\r\n') : content),
   };
+}
+
+/**
+ * Whether an existing `agents/openai.yaml` states `policy.allow_implicit_invocation` itself, and
+ * with which value. `undefined` when it does not state it, states something other than a boolean,
+ * or cannot be read; {@link codexPolicyFileContent} reports what is wrong with such a file.
+ */
+export function statedImplicitInvocation(existing: string): boolean | undefined {
+  const document = parseDocument(existing.startsWith(BOM) ? existing.slice(BOM.length) : existing);
+  if (document.errors.length > 0 || !isMap(document.contents)) return undefined;
+  if (!isMap(document.get('policy', true))) return undefined;
+  const stated: unknown = document.getIn(['policy', 'allow_implicit_invocation']);
+  return typeof stated === 'boolean' ? stated : undefined;
 }
 
 /**
@@ -476,9 +505,9 @@ export const AUTHORED_RESTRICTIONS_HOST: HostId = 'claude-code';
  * The Claude Code frontmatter keys an author may have written by hand, and the audience each one
  * restricts a skill to when it holds the given value.
  *
- * Only YAML booleans are compared. Claude Code's documentation gives these keys as booleans and
- * does not say whether it accepts the strings `"true"` and `"false"`, so a quoted value is not
- * treated as a restriction here.
+ * A value is read as Claude Code reads a boolean field ({@link readClaudeCodeBoolean}), so `yes`,
+ * `on`, `1` and a quoted `"true"` restrict as `true` does. A value Claude Code does not document
+ * as a boolean is not treated as a restriction here.
  */
 const AUTHORED_RESTRICTIONS = [
   { key: 'disable-model-invocation', value: true, restrictsTo: 'user' },
@@ -498,14 +527,15 @@ const AUTHORED_RESTRICTIONS = [
  *
  * - On Claude Code: a key that restricts the skill to the other audience than the declared one.
  *   Both keys are then set there, and nobody can invoke the skill.
- * - On any other host, and only when Claude Code is targeted too: a restricting key on a skill
- *   whose audience is `both`, stated or by default. Claude Code restricts the skill and this host
- *   does not, so a restriction the author wrote is not carried here (spec section 3). A plugin
- *   built for Claude Code alone uses the key as documented and gets no finding.
+ * - On a target the unified model does not cover yet, and only when Claude Code is targeted too: a
+ *   restricting key on a skill whose audience is `both`, stated or by default. Claude Code
+ *   restricts the skill and this target does not, so a restriction the author wrote is not carried
+ *   here (spec section 3). A plugin built for Claude Code alone uses the key as documented and
+ *   gets no finding.
  *
- *   A host that carries the key in its own form is not such a host: the frontmatter transform has
- *   then already moved the key out of the skill this function sees (Codex, for
- *   `disable-model-invocation`), and nothing is reported.
+ *   On another host the capability grid describes, nothing is reported here: the frontmatter
+ *   transform knows from the grid whether that host carries the key in its own form or keeps it
+ *   unread, and reports the second case for every restricting key.
  *
  * Findings are `soft`. A skill whose declaration cannot be used is reported by the declaration's
  * reader instead.
@@ -526,7 +556,9 @@ function authoredRestrictionFindings(
 
   const findings: Finding[] = [];
   for (const { key, value, restrictsTo } of AUTHORED_RESTRICTIONS) {
-    if (values[key] !== value || declaration.audience === restrictsTo) continue;
+    if (readClaudeCodeBoolean(values[key]) !== value || declaration.audience === restrictsTo) {
+      continue;
+    }
     const stated = `${key}: ${String(value)}`;
     if (onRestrictingHost && declaration.audience !== 'both') {
       findings.push({
@@ -536,7 +568,11 @@ function authoredRestrictionFindings(
         message: `skill "${skill.name}" on ${label}: ${stated} restricts the skill to the ${restrictsTo}, but its declared audience is ${declaration.audience}; neither the user nor the agent can then invoke it there`,
         hint: `remove ${stated}, or change audience to match it`,
       });
-    } else if (!onRestrictingHost && restrictingHostTargeted && declaration.audience === 'both') {
+    } else if (
+      audienceHost.kind !== 'grid' &&
+      restrictingHostTargeted &&
+      declaration.audience === 'both'
+    ) {
       findings.push({
         severity: 'soft',
         code: 'skill-audience-conflict',
@@ -765,6 +801,18 @@ export function projectAudienceForHost(
         outputName: skill.name,
         prefixed: false,
         outcome: { ...leftOut(skill, finding), findings: [...refutedFindings, finding] },
+      };
+    }
+
+    const failures = skill.leftOutFindings ?? [];
+    const [firstFailure] = failures;
+    if (firstFailure !== undefined) {
+      return {
+        skill,
+        emitted: false,
+        outputName: skill.name,
+        prefixed: false,
+        outcome: { ...leftOut(skill, firstFailure), findings: [...refutedFindings, ...failures] },
       };
     }
 

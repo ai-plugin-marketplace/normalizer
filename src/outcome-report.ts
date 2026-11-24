@@ -31,7 +31,11 @@ export type FeatureOutcome =
   | {
       /** The model feature this outcome reports on. */
       readonly feature: string;
-      /** The authored item the feature belongs to, such as a skill's name. */
+      /**
+       * The authored item the feature belongs to, such as a skill's name. Where the feature
+       * belongs to a part of an item, the part follows a `#`: a skill's frontmatter key is
+       * `<skill>#<key>`, with the key as the author wrote it.
+       */
       readonly subject: string;
       /** The targeted host this outcome applies to. */
       readonly host: string;
@@ -45,7 +49,11 @@ export type FeatureOutcome =
   | {
       /** The model feature this outcome reports on. */
       readonly feature: string;
-      /** The authored item the feature belongs to, such as a skill's name. */
+      /**
+       * The authored item the feature belongs to, such as a skill's name. Where the feature
+       * belongs to a part of an item, the part follows a `#`: a skill's frontmatter key is
+       * `<skill>#<key>`, with the key as the author wrote it.
+       */
       readonly subject: string;
       /** The targeted host this outcome applies to. */
       readonly host: string;

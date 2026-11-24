@@ -10,7 +10,9 @@
  * writes each file once from the result. Neither writes over the other.
  *
  * What is reported about a skill's keys applies only where the skill is part of the host's output;
- * a skill the audience transform leaves out has no frontmatter there to report on.
+ * a skill the audience transform leaves out has no frontmatter there to report on. The exception is
+ * a skill left out because of a key: the frontmatter transform hands the audience transform the
+ * `hard` findings, the skill is left out with them, and the key's outcome is reported.
  *
  * A target the unified model does not cover yet gets the audience transform alone: nothing records
  * what such a target does with a key, so the keys of the skills it keeps are left as the author
@@ -76,7 +78,14 @@ export function projectSkillsForHost(
     restrictingHostTargeted,
   );
   const leftOut = new Set(audience.leftOut);
-  const emitted = frontmatter.filter((result) => !leftOut.has(result.skill.dir));
+  const reportedByAudience = new Set(audience.findings);
+  // A skill counts when it is in the output, or when it is out because of what the frontmatter
+  // transform found. One that the audience leaves out for its own reasons does not.
+  const emitted = frontmatter.filter((result) => {
+    if (!leftOut.has(result.skill.dir)) return true;
+    const [failure] = result.skill.leftOutFindings ?? [];
+    return failure !== undefined && reportedByAudience.has(failure);
+  });
 
   const skillsByUnrecordedKey = new Map<string, string[]>();
   for (const result of emitted) {
@@ -101,7 +110,9 @@ export function projectSkillsForHost(
     outcomes: [...audience.outcomes, ...emitted.flatMap((result) => result.outcomes)],
     findings: [
       ...audience.findings,
-      ...emitted.flatMap((result) => result.findings),
+      ...emitted
+        .flatMap((result) => result.findings)
+        .filter((finding) => !reportedByAudience.has(finding)),
       ...unrecorded,
     ],
   };

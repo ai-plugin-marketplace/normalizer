@@ -367,11 +367,19 @@
         "disable-model-invocation": {
           "handling": "relocate",
           "target": "`agents/openai.yaml` beside the skill, as `policy.allow_implicit_invocation: false`",
+          "detail": "Codex ignores the whole of `agents/openai.yaml`, with a logged warning, when any part of it fails to deserialize, for example an `interface` value of the wrong type or an unknown `policy.products` entry. A policy written into such a file is not honoured.",
           "evidence": [
             {
               "kind": "documentation",
               "ref": "https://learn.chatgpt.com/docs/build-skills.md#optional-metadata",
               "date": "2026-11-23"
+            },
+            {
+              "kind": "source",
+              "ref": "https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/ext/skills/src/loader/metadata.rs",
+              "hostVersion": "0.171.0",
+              "date": "2026-11-23",
+              "note": "A file that `parse_skill_metadata` rejects is logged as `ignoring ...: invalid ...` and the default (no policy) is used."
             }
           ]
         }

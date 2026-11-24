@@ -79,20 +79,27 @@ relocates or removes each key an author wrote, as the host requires:
 | --------------------------------- | ----------- | ----------------------------------------------------------------------------- |
 | `audience`, `audience-fallback`   | removed     | removed                                                                       |
 | `disable-model-invocation: true`  | kept        | moved to `agents/openai.yaml` as `policy.allow_implicit_invocation: false`    |
-| `disable-model-invocation: false` | kept        | removed (it states the Codex default)                                         |
+| `disable-model-invocation: false` | kept        | kept; it states the Codex default, and Codex ignores the key                  |
 | every other key                   | kept        | kept; Codex reads `name`, `description` and `metadata` and ignores the others |
 
 - An existing `agents/openai.yaml` keeps its other content. Each file is written at most once per
   host, also when the declared audience changes it too.
-- A relocated or removed key is reported as an outcome with the feature `skills.frontmatter.<key>`.
-- If `agents/openai.yaml` cannot be edited, the build fails for Codex and the key is left in place.
-- A key that a host does not accept is removed with a warning (`skill-frontmatter-removed`). When
-  that key restricts the skill (`disallowed-tools`, `paths`,
-  `disable-model-invocation`, `user-invocable`), removing it would lift the restriction, so the
-  finding is `hard` and the build fails for that host. No host this package builds for removes a key
-  today.
-- A key that a host keeps but ignores restricts nothing there. `user-invocable: false` on Codex is
-  one: it is reported as a warning when Claude Code is targeted too.
+- `disable-model-invocation` is read as Claude Code reads a boolean field: `yes`, `on` and `1` state
+  true, `no`, `off` and `0` state false, in any letter case. Any other value is kept with a warning.
+- If the existing `agents/openai.yaml` itself states `policy.allow_implicit_invocation: true`, that
+  file is the statement about Codex: it is kept, `disable-model-invocation` is not carried over, and
+  a `skill-audience-conflict` warning names both. A declared `audience: user` overrides the file.
+- A relocated or removed key is reported as an outcome with the feature `skills.frontmatter` and
+  the subject `<skill>#<key>`.
+- A key that a host does not accept is removed with a warning (`skill-frontmatter-removed`).
+- A key that restricts the skill (`disallowed-tools`, `paths`, `disable-model-invocation`,
+  `user-invocable`) is never lost silently:
+  - where a host does not accept it, or `agents/openai.yaml` cannot be edited to carry it, the skill
+    is left out of that host and the build fails for it with a `hard` finding;
+  - where a host keeps the key but does not read it, the restriction does not apply there, and a
+    `skill-frontmatter-unenforced` warning says so. On Codex that is `paths`, `disallowed-tools` and
+    `user-invocable: false`.
+- No host this package builds for removes a key today.
 - For Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills, the keys are left as written.
 
 The full public surface is recorded in [`api-report/normalizer.api.md`](api-report/normalizer.api.md).

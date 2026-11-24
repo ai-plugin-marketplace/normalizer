@@ -1209,18 +1209,34 @@ describe('hand-written Claude Code keys beside a declaration (§3, §4.1)', () =
     ['disable-model-invocation: true\n', 'disable-model-invocation: true'],
     ['audience: both\ndisable-model-invocation: true\n', 'disable-model-invocation: true'],
     ['user-invocable: false\n', 'user-invocable: false'],
-  ])('%j restricts on Claude Code only: a finding on each other host, naming it', (extra, key) => {
+    // Claude Code reads these as booleans too: yes, no, on, off, 1 and 0, in any letter case.
+    ['disable-model-invocation: yes\n', 'disable-model-invocation: true'],
+    ['disable-model-invocation: "true"\n', 'disable-model-invocation: true'],
+    ['disable-model-invocation: 1\n', 'disable-model-invocation: true'],
+    ['user-invocable: OFF\n', 'user-invocable: false'],
+    ['user-invocable: 0\n', 'user-invocable: false'],
+  ])(
+    '%j restricts on Claude Code only: a finding on a target outside the model, naming it',
+    (extra, key) => {
+      const [claude, codex, cursor] = conflicts(extra);
+      expect(claude).toEqual([]);
+      // What another grid host does with the key is the frontmatter transform's to report.
+      expect(codex).toEqual([]);
+      expect(cursor).toHaveLength(1);
+      expect(cursor?.[0]).toMatchObject({ severity: 'soft', plugin: 'ops' });
+      expect(cursor?.[0]?.message).toContain('"deploy" on Cursor');
+      expect(cursor?.[0]?.message).toContain(key);
+    },
+  );
+
+  it.each([
+    'audience: user\nuser-invocable: no\n',
+    'audience: agent\ndisable-model-invocation: On\n',
+  ])('%j, in another boolean form, also leaves nobody able to invoke the skill', (extra) => {
     const [claude, codex, cursor] = conflicts(extra);
-    expect(claude).toEqual([]);
-    for (const [findings, label] of [
-      [codex, 'Codex'],
-      [cursor, 'Cursor'],
-    ] as const) {
-      expect(findings).toHaveLength(1);
-      expect(findings?.[0]).toMatchObject({ severity: 'soft', plugin: 'ops' });
-      expect(findings?.[0]?.message).toContain(`"deploy" on ${label}`);
-      expect(findings?.[0]?.message).toContain(key);
-    }
+    expect(claude).toHaveLength(1);
+    expect(codex).toEqual([]);
+    expect(cursor).toEqual([]);
   });
 
   it('reports nothing on other hosts when Claude Code is not targeted', () => {
@@ -1232,8 +1248,10 @@ describe('hand-written Claude Code keys beside a declaration (§3, §4.1)', () =
     'audience: agent\nuser-invocable: false\n',
     'audience: user\ndisable-model-invocation: false\n',
     'user-invocable: true\n',
-    // Only YAML booleans are compared; whether Claude Code accepts a string is not documented.
-    'disable-model-invocation: "true"\n',
+    // Not one of the boolean forms Claude Code documents, so not read as a restriction here.
+    'disable-model-invocation: maybe\n',
+    'disable-model-invocation: no\n',
+    'user-invocable: "1"\n',
     '',
   ])('accepts %j: the key agrees with the declaration or restricts nothing', (extra) => {
     expect(conflicts(extra)).toEqual([[], [], []]);

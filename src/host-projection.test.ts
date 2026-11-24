@@ -849,7 +849,7 @@ describe('projectPluginForHosts: hand-written frontmatter keys per host (§5.3)'
     expect(codex.outcomes.map((o) => [o.feature, o.subject, o.host, o.implementation])).toEqual([
       ['skills.audience', 'deploy', 'codex', 'native'],
       ['skills.audience', 'plain', 'codex', 'native'],
-      ['skills.frontmatter.disable-model-invocation', 'deploy', 'codex', 'native'],
+      ['skills.frontmatter', 'deploy#disable-model-invocation', 'codex', 'native'],
     ]);
     const out = applyTo(codex);
     expect(tree(out)).toEqual(tree(pluginDir));
@@ -892,7 +892,7 @@ describe('projectPluginForHosts: hand-written frontmatter keys per host (§5.3)'
     );
   });
 
-  it('fails the Codex build, without throwing, when the policy cannot be written (§3)', () => {
+  it('leaves the skill out of Codex, without throwing, when the policy cannot be written (§3)', () => {
     write(
       pluginDir,
       'skills/deploy/SKILL.md',
@@ -906,6 +906,77 @@ describe('projectPluginForHosts: hand-written frontmatter keys per host (§5.3)'
       ['hard', 'source-unreadable'],
     ]);
     expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.outcomes.map((o) => [o.feature, o.subject, o.implementation, o.fidelity])).toEqual(
+      [
+        ['skills.audience', 'deploy', 'unavailable', ['omitted']],
+        ['skills.frontmatter', 'deploy#disable-model-invocation', 'unavailable', ['omitted']],
+      ],
+    );
+    expect(codex.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(fs.existsSync(path.join(applyTo(codex), 'skills', 'deploy'))).toBe(false);
+  });
+});
+
+// Claude Code reads `yes`, `on` and `1` as true. Codex does not read `paths`, `disallowed-tools` or
+// `user-invocable` at all, and a hand-written `agents/openai.yaml` is the statement about Codex.
+describe('projectPluginForHosts: restrictions written by hand, on Codex alone (§3, §5.3)', () => {
+  it('carries a boolean written as yes, and warns about restricting keys Codex does not read', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: yes\npaths: "infra/**"\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-frontmatter-unenforced'],
+    ]);
+    expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.findings[0]?.message).toContain('"paths"');
+    const out = applyTo(codex);
+    expect(read(out, 'skills/deploy/SKILL.md')).toBe(skillMd('deploy', 'paths: "infra/**"\n'));
+    expect(read(out, 'skills/deploy/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
+  });
+
+  it('keeps a hand-written agents/openai.yaml that allows implicit invocation, with a warning', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'disable-model-invocation: true\n'),
+    );
+    write(
+      pluginDir,
+      'skills/deploy/agents/openai.yaml',
+      'policy:\n  allow_implicit_invocation: true\n',
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    const codex = hostFor(hosts, 'codex');
     expect(codex.changes).toEqual([]);
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+  });
+
+  it('warns that an agent-only skill kept under the prefix can only be invoked by the user', () => {
+    write(
+      pluginDir,
+      'skills/triage/SKILL.md',
+      skillMd(
+        'triage',
+        'audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n',
+      ),
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-widened'],
+      ['soft', 'skill-audience-conflict'],
+    ]);
+    expect(read(applyTo(codex), 'skills/agent-only-triage/agents/openai.yaml')).toBe(
+      'policy:\n  allow_implicit_invocation: false\n',
+    );
   });
 });

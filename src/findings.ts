@@ -20,8 +20,8 @@
  * - `schema-invalid` — a host-native file (manifest, MCP config, frontmatter, hooks file) does not
  *   satisfy that host's schema. Ignored manifest fields and isolated component failures use soft
  *   severity when the host can continue loading the rest of the plugin, as does a frontmatter key
- *   whose value is not of the documented type and is therefore kept without being carried to the
- *   host's own form.
+ *   the host documents as a boolean field whose value is not one of the documented boolean forms,
+ *   and which is therefore kept without being carried to another host's own form.
  * - `name-consistency` — two places a host reads the plugin's name from disagree.
  * - `metadata-dir-isolation` — reserved legacy code for metadata-directory isolation. Agent Plugins 1.0.0
  *   does not define this restriction.
@@ -54,10 +54,14 @@
  *   handles the feature as on a host without that form. The message names the grid statement,
  *   the host and each failed evaluation. Always `soft`.
  * - `skill-audience-conflict` — a host key an author wrote by hand (`disable-model-invocation`,
- *   `user-invocable`) restricts a skill differently from its declared audience. Reported on the
- *   targeted host where it has an effect: where the key and the declaration together leave nobody
- *   able to invoke the skill, or where the key is kept but a restriction another targeted host
- *   applies through it is absent. Always `soft`.
+ *   `user-invocable`) disagrees with another statement about who may invoke the skill. Reported
+ *   on the targeted host where it has an effect. Always `soft`. The cases are:
+ *   the key and the declared audience together leave nobody able to invoke the skill on Claude
+ *   Code; the key, carried to another host's own form, restricts the skill there to the other
+ *   audience than the declared one; a hand-written `agents/openai.yaml` states
+ *   `policy.allow_implicit_invocation: true` against a `disable-model-invocation` key, and the file
+ *   is kept as the statement about Codex; and, on a target the unified model does not cover yet,
+ *   a restriction that Claude Code applies through the key is absent.
  * - `skill-name-duplicate` — two or more skills of one plugin state the same name. Always `hard`:
  *   hosts load one of them, and reports about them could not be told apart.
  * - `skill-location-unsupported` — a `SKILL.md` outside `skills/<name>/` states an audience. Only
@@ -77,8 +81,12 @@
  *   `SKILL.md`, because that host does not accept it. `soft` for a key that only configures the
  *   skill, which includes `allowed-tools`: it pre-approves tools, so without it the skill only
  *   asks for permission more often. `hard` for a key that restricts the skill (`disallowed-tools`, `paths`,
- *   `disable-model-invocation`, `user-invocable`): taking it out lifts the restriction on that
- *   host, which the author has not chosen, so the build fails for that host.
+ *   `disable-model-invocation`, `user-invocable`): taking it out would lift the restriction on
+ *   that host, which the author has not chosen, so the skill is left out of that host and the build
+ *   fails for it.
+ * - `skill-frontmatter-unenforced` — a frontmatter key that restricts a skill (`disallowed-tools`,
+ *   `paths`, `disable-model-invocation`, `user-invocable`) is kept on one host that does not read
+ *   it, so the restriction does not apply there. Reported per skill, key and host. Always `soft`.
  * - `skill-frontmatter-unrecorded` — a frontmatter key is kept as written on one host, although
  *   what that host does with a key it is not known to read is not established. Reported once per
  *   key and host. Always `soft`.
@@ -106,6 +114,7 @@ export type FindingCode =
   | 'native-form-refuted'
   | 'projection-not-implemented'
   | 'skill-frontmatter-removed'
+  | 'skill-frontmatter-unenforced'
   | 'skill-frontmatter-unrecorded';
 
 /**

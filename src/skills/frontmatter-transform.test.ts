@@ -12,10 +12,17 @@
  * - §4: `unavailable` is always reported with `[omitted]`.
  * - §7: what each host does with a key is read from the capability grid.
  * - Claude Code accepts every key of its frontmatter reference and ignores a key it does not
- *   recognise, without an error.
+ *   recognise, without an error. Its boolean fields accept `yes`, `no`, `on`, `off`, `1` and `0` in
+ *   any letter case, in addition to `true` and `false`.
  * - Codex reads `name`, `description` and `metadata.short-description` and skips every other key.
  *   Its control for implicit invocation is `policy.allow_implicit_invocation` in
- *   `agents/openai.yaml` beside the skill (default `true`).
+ *   `agents/openai.yaml` beside the skill (default `true`). A key Codex keeps but does not read
+ *   restricts nothing there.
+ * - A hand-written `agents/openai.yaml` is the author's statement about Codex; a declared audience
+ *   is the host-neutral intent and overrides it.
+ * - A skill that cannot be built for a host without losing a restriction is left out of that host,
+ *   and the key's outcome is `unavailable` with the `hard` finding attached.
+ * - A frontmatter outcome has the feature `skills.frontmatter` and the subject `<skill>#<key>`.
  * - A claude.ai skill upload accepts only `name`, `description`, `license`, `compatibility`,
  *   `metadata` and `allowed-tools`; any other key is an upload error.
  *
@@ -27,7 +34,7 @@
  * @see https://agentskills.io/specification
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Evidence, Grid, HostId } from '../capability-grid/schema.js';
@@ -106,6 +113,37 @@ describe('Claude Code keeps every key (§5.3)', () => {
   });
 });
 
+const POLICY_OFF = 'policy:\n  allow_implicit_invocation: false\n';
+const KEY = 'disable-model-invocation';
+
+/** What a result looks like when the skill is left out of the host because of `key`. */
+function expectLeftOut(
+  result: ReturnType<typeof project>,
+  source: SourceSkill,
+  host: HostId,
+  key: string,
+  code: string,
+) {
+  expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+    ['hard', code, 'ops'],
+  ]);
+  // The skill is handed on untouched, marked to be left out with the finding.
+  expect(result.skill).toEqual({ ...source, leftOutFindings: result.findings });
+  expect(result.skill.file).toBe(source.file);
+  // §4: unavailable is always reported with [omitted]; every hard finding has an outcome.
+  expect(result.outcomes).toEqual([
+    {
+      feature: 'skills.frontmatter',
+      subject: `deploy#${key}`,
+      host,
+      implementation: 'unavailable',
+      fidelity: ['omitted'],
+      findings: result.findings,
+    },
+  ]);
+  expect(result.unrecordedKeys).toEqual([]);
+}
+
 describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)', () => {
   it('true: turns implicit invocation off in a generated policy file and takes the key out', () => {
     const result = project('codex', skill('disable-model-invocation: true\n'));
@@ -113,14 +151,14 @@ describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)
     expect(result.skill.fileEdited).toBe(true);
     expect(result.skill.codexPolicyFile).toEqual({
       kind: 'file',
-      content: 'policy:\n  allow_implicit_invocation: false\n',
+      content: POLICY_OFF,
       edited: true,
     });
     // The host has its own form for the key: native, at full fidelity (§4).
     expect(result.outcomes).toEqual([
       {
-        feature: 'skills.frontmatter.disable-model-invocation',
-        subject: 'deploy',
+        feature: 'skills.frontmatter',
+        subject: 'deploy#disable-model-invocation',
         host: 'codex',
         implementation: 'native',
         fidelity: [],
@@ -130,6 +168,24 @@ describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)
     expect(result.findings).toEqual([]);
     expect(result.unrecordedKeys).toEqual([]);
   });
+
+  // Claude Code: "Boolean fields accept yes, no, on, off, 1, and 0 in any letter case".
+  it.each(['True', 'TRUE', 'yes', 'Yes', 'YES', 'on', 'ON', '1', '"true"', '"yes"', '"1"'])(
+    'carries %s, which Claude Code reads as true, like true',
+    (value) => {
+      const result = project('codex', skill(`disable-model-invocation: ${value}\n`));
+      expect(keys(result)).toEqual(['name', 'description']);
+      expect(result.skill.codexPolicyFile).toEqual({
+        kind: 'file',
+        content: POLICY_OFF,
+        edited: true,
+      });
+      expect(result.findings).toEqual([]);
+      expect(result.outcomes.map((o) => [o.subject, o.implementation])).toEqual([
+        ['deploy#disable-model-invocation', 'native'],
+      ]);
+    },
+  );
 
   it('true: keeps what an existing policy file states', () => {
     const existing = 'interface:\n  display_name: Deploy\npolicy:\n  products: [codex]\n';
@@ -146,44 +202,42 @@ describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)
   });
 
   it('true: leaves a policy file alone that already turns implicit invocation off', () => {
-    const existing: CodexPolicyFileSource = {
-      kind: 'file',
-      content: 'policy:\n  allow_implicit_invocation: false\n',
-    };
+    const existing: CodexPolicyFileSource = { kind: 'file', content: POLICY_OFF };
     const result = project('codex', skill('disable-model-invocation: true\n', existing));
     expect(result.skill.codexPolicyFile).toBe(existing);
     expect(keys(result)).toEqual(['name', 'description']);
   });
 
-  it('true: keeps the CRLF line endings of an existing policy file', () => {
+  it('true: keeps the CRLF line endings and the byte-order mark of an existing policy file', () => {
     const result = project(
       'codex',
       skill('disable-model-invocation: true\n', {
         kind: 'file',
-        content: 'interface:\r\n  display_name: Deploy\r\n',
+        content: '﻿interface:\r\n  display_name: Deploy\r\n',
       }),
     );
     expect(result.skill.codexPolicyFile).toMatchObject({
       content:
-        'interface:\r\n  display_name: Deploy\r\npolicy:\r\n  allow_implicit_invocation: false\r\n',
+        '﻿interface:\r\n  display_name: Deploy\r\npolicy:\r\n  allow_implicit_invocation: false\r\n',
     });
   });
 
-  it('false: states the Codex default, so the key is taken out and no policy file is written', () => {
-    const result = project('codex', skill('disable-model-invocation: false\n'));
-    expect(keys(result)).toEqual(['name', 'description']);
-    expect(result.skill.codexPolicyFile).toEqual({ kind: 'absent' });
-    expect(result.outcomes.map((o) => [o.feature, o.implementation, o.fidelity])).toEqual([
-      ['skills.frontmatter.disable-model-invocation', 'native', []],
-    ]);
-    expect(result.findings).toEqual([]);
-  });
+  // False states the Codex default, and Codex does not read the key: nothing needs writing.
+  it.each(['false', 'False', 'no', 'NO', 'off', '0', '"false"'])(
+    'leaves %s, which states the Codex default, where it is: no write, no report',
+    (value) => {
+      const source = skill(`disable-model-invocation: ${value}\n`);
+      expect(project('codex', source)).toEqual({
+        skill: source,
+        outcomes: [],
+        findings: [],
+        unrecordedKeys: [],
+      });
+    },
+  );
 
   it('false: does not turn implicit invocation back on in a file that turns it off', () => {
-    const existing: CodexPolicyFileSource = {
-      kind: 'file',
-      content: 'policy:\n  allow_implicit_invocation: false\n',
-    };
+    const existing: CodexPolicyFileSource = { kind: 'file', content: POLICY_OFF };
     const result = project('codex', skill('disable-model-invocation: false\n', existing));
     expect(result.skill.codexPolicyFile).toBe(existing);
   });
@@ -208,23 +262,23 @@ describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)
     ['policy is not a mapping', { kind: 'file', content: 'policy: off\n' }, 'schema-invalid'],
     ['the top level is a list', { kind: 'file', content: '- a\n' }, 'schema-invalid'],
   ] as const)(
-    'fails the host and keeps the key when %s: the restriction is not dropped (§3)',
+    'leaves the skill out of Codex and fails the build when %s: the restriction is not dropped (§3)',
     (_case, policyFile, code) => {
       const source = skill('disable-model-invocation: true\n', policyFile);
       const result = project('codex', source);
-      expect(result.skill).toBe(source);
-      expect(result.outcomes).toEqual([]);
-      expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
-        ['hard', code, 'ops'],
-      ]);
-      expect(result.findings[0]?.message).toContain('skill "deploy" on Codex');
-      expect(result.findings[0]?.message).toContain('skills/deploy/agents/openai.yaml');
-      expect(result.findings[0]?.message).toContain('"disable-model-invocation"');
+      expectLeftOut(result, source, 'codex', KEY, code);
+      const message = result.findings[0]?.message ?? '';
+      expect(message).toContain('skill "deploy" on Codex');
+      expect(message).toContain('skills/deploy/agents/openai.yaml');
+      expect(message).toContain('"disable-model-invocation"');
+      expect(message).toContain('left out');
+      // One sentence: no source excerpt or caret diagram from the YAML reader.
+      expect(message).not.toContain('\n');
     },
   );
 
-  it.each(['"true"', 'yes please', '1', '[true]', '~'])(
-    'keeps a value that is not a boolean (%s) and warns, naming the key',
+  it.each(['yes please', '2', 'enabled', '[true]', '~'])(
+    'keeps a value Claude Code does not document as a boolean (%s) and warns, naming the key',
     (value) => {
       const source = skill(`disable-model-invocation: ${value}\n`);
       const result = project('codex', source);
@@ -239,10 +293,94 @@ describe('Codex relocates disable-model-invocation to agents/openai.yaml (§5.3)
   );
 });
 
-describe('Codex keeps the keys it does not read, which it skips (§5.3)', () => {
-  it('keeps every other key, with no finding', () => {
+describe('a hand-written agents/openai.yaml that allows implicit invocation (Codex)', () => {
+  const ALLOWS = 'interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: true\n';
+
+  it('wins over the relocated key: the file is kept, with a warning naming both statements', () => {
+    const source = skill('disable-model-invocation: true\n', { kind: 'file', content: ALLOWS });
+    const result = project('codex', source);
+    expect(result.skill).toBe(source);
+    expect(result.outcomes).toEqual([]);
+    expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+      ['soft', 'skill-audience-conflict', 'ops'],
+    ]);
+    const message = result.findings[0]?.message ?? '';
+    expect(message).toContain('skill "deploy" on Codex');
+    expect(message).toContain('"disable-model-invocation"');
+    expect(message).toContain('skills/deploy/agents/openai.yaml');
+    expect(message).toContain('policy.allow_implicit_invocation: true');
+  });
+
+  it('also wins when the audience is stated as both', () => {
+    const source = skill('audience: both\ndisable-model-invocation: yes\n', {
+      kind: 'file',
+      content: ALLOWS,
+    });
+    const result = project('codex', source);
+    expect(result.skill).toBe(source);
+    expect(result.findings.map((f) => f.code)).toEqual(['skill-audience-conflict']);
+  });
+
+  it('does not win over a declared user-only audience, which is the host-neutral intent', () => {
+    const result = project(
+      'codex',
+      skill('audience: user\ndisable-model-invocation: true\n', { kind: 'file', content: ALLOWS }),
+    );
+    expect(result.findings).toEqual([]);
+    expect(keys(result)).toEqual(['name', 'description', 'audience']);
+    expect(result.skill.codexPolicyFile).toEqual({
+      kind: 'file',
+      content: 'interface:\n  display_name: Deploy\npolicy:\n  allow_implicit_invocation: false\n',
+      edited: true,
+    });
+  });
+
+  it('a file that does not state the policy key is not a statement about it', () => {
+    const result = project(
+      'codex',
+      skill('disable-model-invocation: true\n', {
+        kind: 'file',
+        content: 'policy:\n  products: []\n',
+      }),
+    );
+    expect(result.findings).toEqual([]);
+    expect(keys(result)).toEqual(['name', 'description']);
+  });
+});
+
+describe('a relocated key that restricts the skill to the other audience (Codex, §3)', () => {
+  it('warns that an agent-only skill can then only be invoked by the user there', () => {
+    const result = project(
+      'codex',
+      skill('audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n'),
+    );
+    expect(result.skill.codexPolicyFile).toEqual({
+      kind: 'file',
+      content: POLICY_OFF,
+      edited: true,
+    });
+    expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+      ['soft', 'skill-audience-conflict', 'ops'],
+    ]);
+    const message = result.findings[0]?.message ?? '';
+    expect(message).toContain('skill "deploy" on Codex');
+    expect(message).toContain('"disable-model-invocation"');
+    expect(message).toContain('declared audience is agent');
+  });
+
+  it.each(['', 'audience: both\n', 'audience: user\n'])(
+    'does not warn when the declaration is %j, which the key agrees with or narrows',
+    (declared) => {
+      const result = project('codex', skill(`${declared}disable-model-invocation: true\n`));
+      expect(result.findings).toEqual([]);
+    },
+  );
+});
+
+describe('Codex keeps the keys it does not read (§5.3)', () => {
+  it('keeps a key that only configures the skill, with no finding', () => {
     const source = skill(
-      'user-invocable: false\nallowed-tools: Bash\nmodel: inherit\nmetadata:\n  short-description: Ship it\nx-team-owner: ops\n',
+      'allowed-tools: Bash\nmodel: inherit\nmetadata:\n  short-description: Ship it\nx-team-owner: ops\n',
     );
     expect(project('codex', source)).toEqual({
       skill: source,
@@ -250,6 +388,49 @@ describe('Codex keeps the keys it does not read, which it skips (§5.3)', () => 
       findings: [],
       unrecordedKeys: [],
     });
+  });
+
+  // Codex ignores these keys, so keeping them has the effect of removing them (§3).
+  it.each([
+    ['paths', '"src/**"'],
+    ['disallowed-tools', 'AskUserQuestion'],
+    ['user-invocable', 'false'],
+    ['user-invocable', 'no'],
+    ['user-invocable', 'OFF'],
+    ['user-invocable', '0'],
+    ['user-invocable', '"false"'],
+    // Not a boolean: what was meant is unknown, and the safe reading is a restriction.
+    ['user-invocable', 'never'],
+  ])('warns that %s: %s restricts nothing there, and keeps the key', (key, value) => {
+    const source = skill(`${key}: ${value}\n`);
+    const result = project('codex', source);
+    expect(result.skill).toBe(source);
+    expect(result.outcomes).toEqual([]);
+    expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+      ['soft', 'skill-frontmatter-unenforced', 'ops'],
+    ]);
+    expect(result.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(result.findings[0]?.message).toContain(`"${key}"`);
+  });
+
+  it('warns once for each restricting key of a skill', () => {
+    const result = project('codex', skill('paths: "src/**"\ndisallowed-tools: Bash\n'));
+    expect(result.findings.map((f) => f.code)).toEqual([
+      'skill-frontmatter-unenforced',
+      'skill-frontmatter-unenforced',
+    ]);
+  });
+
+  it.each(['true', 'yes', 'On', '1'])(
+    'does not warn for user-invocable: %s, the default, which restricts nothing',
+    (value) => {
+      expect(project('codex', skill(`user-invocable: ${value}\n`)).findings).toEqual([]);
+    },
+  );
+
+  it('does not warn on Claude Code, which reads every one of those keys', () => {
+    const source = skill('paths: "src/**"\ndisallowed-tools: Bash\nuser-invocable: false\n');
+    expect(project('claude-code', source).findings).toEqual([]);
   });
 });
 
@@ -272,9 +453,10 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
       const result = project(host, skill('model: inherit\nlicense: MIT\nwhen_to_use: Often.\n'));
       expect(keys(result)).toEqual(['name', 'description', 'license']);
       expect(result.skill.fileEdited).toBe(true);
+      expect(result.skill.leftOutFindings).toBeUndefined();
       expect(result.outcomes.map((o) => [o.feature, o.subject, o.host, o.implementation])).toEqual([
-        ['skills.frontmatter.model', 'deploy', host, 'unavailable'],
-        ['skills.frontmatter.when_to_use', 'deploy', host, 'unavailable'],
+        ['skills.frontmatter', 'deploy#model', host, 'unavailable'],
+        ['skills.frontmatter', 'deploy#when_to_use', host, 'unavailable'],
       ]);
       // §4: unavailable is always reported with [omitted].
       expect(result.outcomes.map((o) => o.fidelity)).toEqual([['omitted'], ['omitted']]);
@@ -290,37 +472,52 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
 
   it.each([
     ['disable-model-invocation', 'true'],
+    ['disable-model-invocation', 'yes'],
+    ['disable-model-invocation', '1'],
+    ['disable-model-invocation', '"true"'],
     ['user-invocable', 'false'],
+    ['user-invocable', 'off'],
+    ['user-invocable', '"false"'],
     ['disallowed-tools', 'Bash'],
     ['paths', '"src/**"'],
-    // What the author meant is unknown; the safe reading is that a restriction was meant.
-    ['disable-model-invocation', '"true"'],
-    ['user-invocable', '"false"'],
+    // Not a boolean: what was meant is unknown, and the safe reading is a restriction.
+    ['disable-model-invocation', 'always'],
   ])(
-    'fails the host rather than silently drop %s: %s, which restricts the skill (§3)',
+    'leaves the skill out and fails the host rather than drop %s: %s, which restricts the skill (§3)',
     (key, value) => {
-      const result = project('claude-ai-chat', skill(`${key}: ${value}\n`));
-      expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
-        ['hard', 'skill-frontmatter-removed'],
-      ]);
+      const source = skill(`${key}: ${value}\nmodel: inherit\n`);
+      const result = project('claude-ai-chat', source);
+      expectLeftOut(result, source, 'claude-ai-chat', key, 'skill-frontmatter-removed');
       expect(result.findings[0]?.message).toContain('skill "deploy" on Claude.ai Chat');
       expect(result.findings[0]?.message).toContain(`"${key}"`);
-      expect(result.outcomes.map((o) => [o.feature, o.implementation, o.fidelity])).toEqual([
-        [`skills.frontmatter.${key}`, 'unavailable', ['omitted']],
-      ]);
-      expect(result.outcomes[0]?.findings).toEqual(result.findings);
     },
   );
 
   it.each([
     ['disable-model-invocation', 'false'],
+    ['disable-model-invocation', 'no'],
+    ['disable-model-invocation', '0'],
     ['user-invocable', 'true'],
+    ['user-invocable', 'YES'],
+    ['user-invocable', '1'],
   ])('only warns for %s: %s, the default, which restricts nothing', (key, value) => {
     const result = project('claude-ai-chat', skill(`${key}: ${value}\n`));
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'skill-frontmatter-removed'],
     ]);
     expect(keys(result)).toEqual(['name', 'description']);
+    expect(result.skill.leftOutFindings).toBeUndefined();
+  });
+
+  it('reports every restricting key that causes the skill to be left out', () => {
+    const source = skill('paths: "src/**"\nuser-invocable: false\n');
+    const result = project('claude-ai-chat', source);
+    expect(result.findings.map((f) => f.severity)).toEqual(['hard', 'hard']);
+    expect(result.skill.leftOutFindings).toEqual(result.findings);
+    expect(result.outcomes.map((o) => o.subject)).toEqual([
+      'deploy#paths',
+      'deploy#user-invocable',
+    ]);
   });
 
   // `allowed-tools` pre-approves tools; without it the skill asks more, the safe direction (§3).
@@ -335,12 +532,12 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'skill-frontmatter-removed'],
     ]);
-    expect(keys(result)).toEqual(['name', 'description']);
-    expect(result.outcomes.map((o) => [o.feature, o.implementation, o.fidelity])).toEqual([
-      ['skills.frontmatter.allowed-tools', 'unavailable', ['omitted']],
-    ]);
     expect(result.findings[0]?.message).toContain('"allowed-tools"');
     expect(result.findings[0]?.message).toContain('Codex');
+    expect(keys(result)).toEqual(['name', 'description']);
+    expect(result.outcomes.map((o) => [o.subject, o.implementation, o.fidelity])).toEqual([
+      ['deploy#allowed-tools', 'unavailable', ['omitted']],
+    ]);
   });
 
   it('leaves the source keys to the audience transform, whatever the rule for unlisted keys', () => {
@@ -349,7 +546,7 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
       skill('audience: agent\naudience-fallback: widen\nmodel: inherit\n'),
     );
     expect(keys(result)).toEqual(['name', 'description', 'audience', 'audience-fallback']);
-    expect(result.outcomes.map((o) => o.feature)).toEqual(['skills.frontmatter.model']);
+    expect(result.outcomes.map((o) => o.subject)).toEqual(['deploy#model']);
   });
 
   it('keeps a comment written above a removed key, a byte-order mark and CRLF line endings', () => {
@@ -361,6 +558,17 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
       '﻿---\r\nname: deploy\r\n# which model\r\ndescription: Deploys.\r\n---\r\nBody.\r\n',
     );
   });
+
+  // The feature is one closed identifier; whatever the author wrote as a key goes in the subject.
+  it.each(['x.y', 'a key with spaces', '<<', 'skills.audience'])(
+    'reports the key %j in the subject, never in the feature',
+    (key) => {
+      const result = project('claude-ai-chat', skill(`"${key}": 1\n`));
+      expect(result.outcomes.map((o) => [o.feature, o.subject])).toEqual([
+        ['skills.frontmatter', `deploy#${key}`],
+      ]);
+    },
+  );
 });
 
 describe('what the grid says decides, not the host (§7)', () => {
@@ -404,10 +612,10 @@ describe('what the grid says decides, not the host (§7)', () => {
 });
 
 describe('author input never makes the transform throw', () => {
-  it('reports frontmatter that cannot be written once a key another key refers to is removed', () => {
+  it('leaves the skill out when its frontmatter cannot be written once a key is removed', () => {
     const source = skill('model: &m\n  name: inherit\nmetadata: *m\n');
     const result = project('claude-ai-chat', source);
-    expect(result.skill).toBe(source);
+    expect(result.skill).toEqual({ ...source, leftOutFindings: result.findings });
     expect(result.outcomes).toEqual([]);
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
       ['hard', 'source-unreadable'],
@@ -422,12 +630,17 @@ describe('author input never makes the transform throw', () => {
     expect(result.findings.map((f) => f.severity)).toEqual(['soft']);
   });
 
-  it('passes a file without frontmatter, empty frontmatter and keys that are not strings', () => {
-    for (const content of [
-      '# Deploy\n',
-      '---\n---\nBody.\n',
-      '---\n1: one\n? [a, b]\n: c\n---\n',
-    ]) {
+  it('reads a restricting value through an alias', () => {
+    const result = project(
+      'codex',
+      skill('metadata:\n  flag: &on true\ndisable-model-invocation: *on\n'),
+    );
+    expect(keys(result)).toEqual(['name', 'description', 'metadata']);
+    expect(result.skill.codexPolicyFile).toMatchObject({ kind: 'file', edited: true });
+  });
+
+  it('passes a file without frontmatter and empty frontmatter', () => {
+    for (const content of ['# Deploy\n', '---\n---\nBody.\n']) {
       const source = fromText(content);
       expect(project('claude-ai-chat', source)).toEqual({
         skill: source,
@@ -438,6 +651,58 @@ describe('author input never makes the transform throw', () => {
     }
   });
 
+  it('passes a skill whose audience declaration cannot be used, which no grid host emits', () => {
+    const source = skill('audience: everyone\ndisable-model-invocation: true\n');
+    expect(source.declaration).toBeUndefined();
+    expect(project('codex', source)).toEqual({
+      skill: source,
+      outcomes: [],
+      findings: [],
+      unrecordedKeys: [],
+    });
+  });
+
+  // A claude.ai upload rejects any key outside its six, whatever the key's YAML type.
+  describe('keys that are not plain strings', () => {
+    const ODD_KEYS = '1: one\n~: nothing\ntrue: yes\n? [a, b]\n: pair\n';
+
+    it('are removed, each with a warning, on a host whose rule is to remove unlisted keys', () => {
+      const result = project('claude-ai-chat', skill(ODD_KEYS));
+      expect(keys(result)).toEqual(['name', 'description']);
+      expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
+        ['soft', 'skill-frontmatter-removed'],
+        ['soft', 'skill-frontmatter-removed'],
+        ['soft', 'skill-frontmatter-removed'],
+        ['soft', 'skill-frontmatter-removed'],
+      ]);
+      const subjects = result.outcomes.map((o) => o.subject);
+      // A scalar key is named as written; a collection key by its JSON form.
+      expect(subjects).toEqual(['deploy#1', 'deploy#~', 'deploy#true', 'deploy#["a","b"]']);
+      expect(result.outcomes.every((o) => o.feature === 'skills.frontmatter')).toBe(true);
+    });
+
+    it('are kept on a host whose rule is to keep unlisted keys', () => {
+      const source = skill(ODD_KEYS);
+      expect(project('codex', source)).toEqual({
+        skill: source,
+        outcomes: [],
+        findings: [],
+        unrecordedKeys: [],
+      });
+    });
+
+    it('print no process warning when read', () => {
+      const emitWarning = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+      try {
+        project('claude-ai-chat', skill(ODD_KEYS));
+        project('codex', skill(ODD_KEYS));
+        expect(emitWarning).not.toHaveBeenCalled();
+      } finally {
+        emitWarning.mockRestore();
+      }
+    });
+  });
+
   it('does not mistake an inherited object property for a restricting or listed key', () => {
     const result = project('claude-ai-chat', skill('toString: x\nconstructor: y\n'));
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
@@ -445,5 +710,20 @@ describe('author input never makes the transform throw', () => {
       ['soft', 'skill-frontmatter-removed'],
     ]);
     expect(keys(result)).toEqual(['name', 'description']);
+  });
+});
+
+describe('a declared audience supersedes a hand-written invocation key a host does not read', () => {
+  // The host is built from the declaration, and the audience outcome reports how it fared.
+  it.each(['audience: user\n', 'audience: agent\naudience-fallback: widen\n'])(
+    'does not warn about user-invocable: false on Codex beside %j',
+    (declared) => {
+      expect(project('codex', skill(`${declared}user-invocable: false\n`)).findings).toEqual([]);
+    },
+  );
+
+  it('still warns about a key that restricts something else', () => {
+    const result = project('codex', skill('audience: user\npaths: "src/**"\n'));
+    expect(result.findings.map((f) => f.code)).toEqual(['skill-frontmatter-unenforced']);
   });
 });
