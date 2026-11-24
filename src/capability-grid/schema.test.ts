@@ -183,6 +183,17 @@ describe('isVerified', () => {
     expect(isVerified([evaluation('pass'), evaluation('fail')])).toBe(false);
   });
 
+  // A conclusive characterisation verifies only the statement it is attached to.
+  it('does not count a conclusive result toward inherited evidence', () => {
+    expect(isVerified([evaluation('conclusive')], 'inherited')).toBe(false);
+    expect(isVerified([evaluation('conclusive')], 'own')).toBe(true);
+  });
+
+  it('counts a pass, and refutes on a fail, whether evidence is own or inherited', () => {
+    expect(isVerified([evaluation('pass')], 'inherited')).toBe(true);
+    expect(isVerified([evaluation('pass'), evaluation('fail')], 'inherited')).toBe(false);
+  });
+
   it('does not verify an empty list', () => {
     expect(isVerified([])).toBe(false);
   });

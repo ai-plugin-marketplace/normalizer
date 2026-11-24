@@ -63,6 +63,12 @@ for (const host of hosts) {
 }
 ```
 
+Outcomes name hosts as the unified model does (`claude-code`, `codex`), not by build target. To map
+a target to that name, use `hostForTarget('claude')` (returns `'claude-code'`); it returns
+`undefined` for a target the model does not cover yet, such as `cursor` or `vercel`. On those
+targets a skill restricted to the user or to the agent is left out with a warning, except on Vercel
+Skills, which installs from the authored source and so keeps the skill with a warning instead.
+
 The full public surface is recorded in [`api-report/normalizer.api.md`](api-report/normalizer.api.md).
 
 ## Specifications

@@ -41,7 +41,7 @@ import { readSourceSkills } from './skills/source-skills.js';
  * | `codex`  | `codex`           |
  *
  * The other targets (`cursor`, `gemini`, `kiro`, `open-plugins`, `vercel`) are not covered by the
- * model yet.
+ * model yet. {@link hostForTarget} answers this mapping in code.
  *
  * @beta
  */
@@ -56,8 +56,28 @@ export type HostTarget =
  * 4.2). This package has no Claude.ai target, so the grid's two Claude.ai hosts are not reachable
  * from here. Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills are re-expressed against the
  * model later: until then their output is the authored source without the source-only keys, no
- * outcome is reported for them, and a restriction they therefore do not enforce is a warning.
+ * outcome is reported for them, and a skill whose restriction they cannot enforce is left out with a
+ * warning.
+ *
+ * Vercel Skills is the named exception, recorded in {@link TARGET_GAPS}: it installs a plugin's
+ * skills by scanning the authored source, so a skill the build leaves out would still be installed.
+ * It is the one `source-installed` target, where a restricted skill is kept with a warning that the
+ * restriction cannot be honoured there.
  */
+/**
+ * Known gaps of the targets the capability grid does not describe (unified model, sections 4.2 and
+ * 7): something the model asks for that a target cannot provide, recorded here because such a
+ * target has no grid entry to hold it. Each gap is reported wherever it applies.
+ */
+const TARGET_GAPS = {
+  vercel: {
+    feature: 'skills.audience',
+    gap: "Vercel Skills installs skills by scanning the plugin's authored source, so a build cannot leave a skill out there.",
+  },
+} as const satisfies Partial<
+  Record<HostTarget, { readonly feature: string; readonly gap: string }>
+>;
+
 const AUDIENCE_HOSTS: Readonly<Record<HostTarget, AudienceHost>> = {
   claude: { kind: 'grid', id: 'claude-code' },
   codex: { kind: 'grid', id: 'codex' },
@@ -65,8 +85,31 @@ const AUDIENCE_HOSTS: Readonly<Record<HostTarget, AudienceHost>> = {
   gemini: { kind: 'uncovered', label: 'Gemini CLI' },
   kiro: { kind: 'uncovered', label: 'Kiro' },
   'open-plugins': { kind: 'uncovered', label: 'Open Plugins' },
-  vercel: { kind: 'uncovered', label: 'Vercel Skills' },
+  vercel: { kind: 'source-installed', label: 'Vercel Skills', gap: TARGET_GAPS.vercel.gap },
 };
+
+/** Throws unless `target` is one of {@link HostTarget}; callers may pass untyped input. */
+function assertHostTarget(target: string): asserts target is HostTarget {
+  if (!Object.hasOwn(AUDIENCE_HOSTS, target)) {
+    throw new Error(`Unknown host target: ${target}`);
+  }
+}
+
+/**
+ * The unified model's host for a target: the capability grid's id for it (`claude-code`, `codex`),
+ * which is {@link HostProjection.host} and the `host` of every {@link FeatureOutcome} reported for
+ * that target. `undefined` for a target the model does not cover yet. The mapping is the table on
+ * {@link HostTarget}.
+ *
+ * @throws If `target` is not one of {@link HostTarget}.
+ *
+ * @beta
+ */
+export function hostForTarget(target: HostTarget): string | undefined {
+  assertHostTarget(target);
+  const audienceHost = AUDIENCE_HOSTS[target];
+  return audienceHost.kind === 'grid' ? audienceHost.id : undefined;
+}
 
 /**
  * What to project: one plugin's authored source, and the targets it is built for.
@@ -92,7 +135,8 @@ export interface HostProjection {
   readonly target: HostTarget;
   /**
    * The unified model's name for this target's host (`claude-code`, `codex`), which is the `host`
-   * of every outcome below. Absent for a target the model does not cover yet.
+   * of every outcome below; {@link hostForTarget} gives it for a target. Absent for a target the
+   * model does not cover yet.
    */
   readonly host?: string;
   /**
@@ -104,7 +148,8 @@ export interface HostProjection {
   /**
    * One outcome per authored feature and subject: today, one per skill that states a usable
    * audience, including the default. Empty for a target the model does not cover yet; for those,
-   * `changes` only removes source-only keys.
+   * `changes` leaves out restricted skills and removes source-only keys, and `findings` reports
+   * each skill left out.
    */
   readonly outcomes: readonly FeatureOutcome[];
   /**
@@ -148,15 +193,26 @@ export interface PluginProjection {
  * **Skill audience** (unified model, section 5.1):
  *
  * - The `audience` and `audience-fallback` keys are removed from every target's output.
- * - Where the host has its own control for the declared audience, that control is emitted.
+ * - Where the host has its own control for the declared audience, that control is emitted, unless
+ *   the capability grid records a failed evaluation of it. Then the control is not used, a warning
+ *   names the grid statement, the host and the evaluation, and the skill is handled as on a host
+ *   with no control.
  * - Where it has none, the skill is left out of that host with a warning, or, for an agent-only
  *   skill declaring `audience-fallback: widen`, kept under the `agent-only-` prefix. The prefixed
  *   name must be a valid skill name of at most 64 characters that nothing else in that host's
  *   `skills/` has; otherwise the build fails for that host.
+ * - Where the capability grid enables the conditional-read projection for a host that cannot hide
+ *   an agent-only skill, the projection applies whatever the fallback, since `widen` replaces
+ *   omission only. This package cannot build that projection yet, so the build fails for that host
+ *   with a `hard` finding naming the skill. The grid shipped with this package enables it on no
+ *   such host.
  * - A skill whose declaration cannot be used as written is reported in the result's own
  *   `findings` and is left out of every host the model covers.
- * - On a target the model does not cover yet, a restricted skill is still emitted, for both the
- *   user and the agent, with a warning that names the skill and the target.
+ * - On a target the model does not cover yet, a skill restricted to the user or to the agent, or
+ *   whose declaration cannot be used, is left out with a warning that names the skill and the
+ *   target. Vercel Skills is the exception: it installs skills from the authored source, so the
+ *   skill cannot be left out there; it stays, with a warning that its restriction cannot be
+ *   honoured on Vercel.
  *
  * **Limitations.**
  *
@@ -172,11 +228,6 @@ export interface PluginProjection {
  *
  * @throws If `pluginDir` is not an existing directory, or a target is not one of
  *   {@link HostTarget}.
- * @throws If the capability grid enables the conditional-read projection on a host that cannot
- *   hide an agent-only skill. This package cannot build that projection yet, and the unified model
- *   does not yet say whether it or `audience-fallback: widen` applies. The grid shipped with this
- *   package enables it on no such host.
- *
  * @beta
  */
 // TODO: render invocation references per host and report broken ones (unified model section 5.2),
@@ -186,9 +237,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
   const plugin = input.plugin ?? path.basename(input.pluginDir);
   const targets = [...new Set(input.targets)];
   for (const target of targets) {
-    if (!Object.hasOwn(AUDIENCE_HOSTS, target)) {
-      throw new Error(`Unknown host target: ${target}`);
-    }
+    assertHostTarget(target);
   }
 
   const grid = loadCapabilityGrid();
@@ -209,11 +258,8 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
       plugin,
       restrictingHostTargeted,
     );
-    return {
-      target,
-      ...(audienceHost.kind === 'grid' ? { host: audienceHost.id } : {}),
-      ...audience,
-    };
+    const host = hostForTarget(target);
+    return { target, ...(host === undefined ? {} : { host }), ...audience };
   });
 
   return { hosts, findings };

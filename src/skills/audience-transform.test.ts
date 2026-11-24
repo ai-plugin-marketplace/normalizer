@@ -12,8 +12,11 @@
  *   and must be a valid name of at most 64 characters that does not conflict with another skill.
  * - §4: `unavailable` is always reported with `[omitted]`.
  * - §5.3: `audience` and `audience-fallback` are removed from every host's output.
- * - §9: the implementation value of the prefix (currently `projection`), and which of `widen` and
- *   an enabled conditional-read projection applies, are open.
+ * - §4: the prefix is reported as `projection` with `widened`; the author's declaration is the
+ *   opt-in, so it needs no evaluation.
+ * - §5.1: `widen` replaces omission only; where the conditional-read projection is enabled, it is
+ *   used, and this package fails the build there until it can build the projection.
+ * - §7: a failing evaluation turns a native mapping's default off, with a warning.
  *
  * The native controls are the ones each host documents: `disable-model-invocation: true` and
  * `user-invocable: false` on Claude Code, and `policy.allow_implicit_invocation: false` in
@@ -34,7 +37,7 @@ import {
   projectAudienceForHost,
   resolveAgentOnlyFallback,
 } from './audience-transform.js';
-import type { SourceSkill } from './audience-transform.js';
+import type { AudienceHost, SourceSkill } from './audience-transform.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
 import { frontmatterValues, parseSkillFile } from './skill-file.js';
 
@@ -61,13 +64,23 @@ function skill(dirName: string, content: string, codexPolicyFile?: string): Sour
   };
 }
 
+/** Cursor, a host the model does not cover yet, whose output is built from the plugin. */
+const CURSOR: AudienceHost = { kind: 'uncovered', label: 'Cursor' };
+
+/** Vercel Skills, a host the model does not cover yet that installs from the authored source. */
+const VERCEL: AudienceHost = {
+  kind: 'source-installed',
+  label: 'Vercel Skills',
+  gap: "Vercel Skills installs skills by scanning the plugin's authored source.",
+};
+
 /**
- * Projects onto a grid host, or onto Cursor (a host the model does not cover) when `host` is
+ * Projects onto a grid host, onto the given host outside the grid, or onto Cursor when `host` is
  * `undefined`. The entries under `skills/` are the given skills' directories plus `otherEntries`.
  */
 function projectAudience(
   grid: Grid,
-  host: HostId | undefined,
+  host: HostId | AudienceHost | undefined,
   skills: readonly SourceSkill[],
   plugin: string,
   otherEntries: readonly string[] = [],
@@ -75,7 +88,7 @@ function projectAudience(
 ) {
   return projectAudienceForHost(
     grid,
-    host === undefined ? { kind: 'uncovered', label: 'Cursor' } : { kind: 'grid', id: host },
+    host === undefined ? CURSOR : typeof host === 'string' ? { kind: 'grid', id: host } : host,
     skills,
     [...skills.map((item) => item.dir.slice('skills/'.length)), ...otherEntries],
     plugin,
@@ -185,32 +198,37 @@ describe('decideAudience: the §5.1 table, read from the grid', () => {
   });
 });
 
-describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1, §9)', () => {
+// §5.1: `widen` replaces omission only; where the projection is enabled, the projection is used.
+describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1)', () => {
   it('omits by default and prefixes with widen while the projection is not enabled', () => {
-    expect(resolveAgentOnlyFallback('omit', false, 'codex')).toBe('omit');
-    expect(resolveAgentOnlyFallback('widen', false, 'codex')).toBe('prefix');
+    expect(resolveAgentOnlyFallback('omit', false)).toBe('omit');
+    expect(resolveAgentOnlyFallback('widen', false)).toBe('prefix');
   });
 
-  it('does not choose between widen and an enabled projection (§9 open question)', () => {
-    expect(() => resolveAgentOnlyFallback('widen', true, 'codex')).toThrow(
-      /audience-fallback: widen.*conditional-read projection is enabled for Codex/s,
-    );
+  it('uses an enabled projection whatever the fallback', () => {
+    expect(resolveAgentOnlyFallback('omit', true)).toBe('conditional-read');
+    expect(resolveAgentOnlyFallback('widen', true)).toBe('conditional-read');
   });
 
-  it('does not silently omit where the projection is enabled but cannot be built', () => {
-    expect(() => resolveAgentOnlyFallback('omit', true, 'codex')).toThrow(
-      /cannot build that projection/,
-    );
-  });
-
-  it('is reached through the grid: a verified projection on Codex stops the build', () => {
+  // The projection is not built yet, so the host's build fails instead of departing from §5.1.
+  it.each([
+    ['omit', 'audience: agent\n'],
+    ['widen', 'audience: agent\naudience-fallback: widen\n'],
+  ])('fails the build on Codex for %s when the projection is enabled there', (_label, extra) => {
     const grid = gridWithConditionalReadVerified('codex');
-    const widen = named('review', 'audience: agent\naudience-fallback: widen\n');
-    const omit = named('review', 'audience: agent\n');
-    expect(() => projectAudience(grid, 'codex', [widen], PLUGIN)).toThrow(/section 9/);
-    expect(() => projectAudience(grid, 'codex', [omit], PLUGIN)).toThrow(
-      /cannot build that projection/,
-    );
+    const result = projectAudience(grid, 'codex', [named('review', extra), named('plain')], PLUGIN);
+    expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['hard', 'projection-unsupported'],
+    ]);
+    expect(result.findings[0]?.message).toContain('"review"');
+    expect(result.findings[0]?.message).toContain('Codex');
+    expect(result.findings[0]?.message).toContain('conditional-read');
+    expect(result.outcomes.map((o) => [o.subject, o.implementation])).toEqual([
+      ['review', 'unavailable'],
+      ['plain', 'native'],
+    ]);
+    // Neither the prefix nor a rename is built.
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/review' }]);
   });
 
   it('is not consulted where the host hides the skill natively (Claude Code, verified projection)', () => {
@@ -457,8 +475,7 @@ policy:
       feature: 'skills.audience',
       subject: 'review',
       host: 'codex',
-      // §9 leaves the implementation value of the prefix open; the spec's current letter is a
-      // projection the author opted into.
+      // §4: a restriction the author chose to widen is `projection` with `widened`.
       implementation: 'projection',
       fidelity: ['widened'],
     });
@@ -578,53 +595,78 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
 });
 
 describe('projectAudienceForHost: a host the grid does not describe (§4.2)', () => {
-  it('removes the two source keys, changes nothing else, and reports no outcome', () => {
-    const skills = [
-      named('deploy', 'audience: user\n'),
-      named('review', 'audience: agent\naudience-fallback: widen\n'),
-      named('plain'),
-    ];
-    const result = projectAudience(GRID, undefined, skills, PLUGIN);
+  const skills = () => [
+    named('deploy', 'audience: user\n'),
+    named('review', 'audience: agent\naudience-fallback: widen\n'),
+    named('broken', 'audience: everyone\n'),
+    named('stated', 'audience: both\n'),
+    named('plain'),
+  ];
+
+  // Decision for hosts outside the grid: nothing there can enforce an audience, so a user-only or
+  // agent-only skill, or one with an unusable declaration, is left out; `widen` does not apply,
+  // since it is a fallback for the grid's agent-only statement.
+  it('leaves out every restricted or unreadable skill, and only strips the keys of the rest', () => {
+    const result = projectAudience(GRID, undefined, skills(), PLUGIN);
     expect(result.changes).toEqual([
+      { kind: 'remove', path: 'skills/deploy' },
+      { kind: 'remove', path: 'skills/review' },
+      { kind: 'remove', path: 'skills/broken' },
       {
         kind: 'write',
-        path: 'skills/deploy/SKILL.md',
-        content: '---\nname: deploy\ndescription: Does a thing.\n---\nBody.\n',
-      },
-      {
-        kind: 'write',
-        path: 'skills/review/SKILL.md',
-        content: '---\nname: review\ndescription: Does a thing.\n---\nBody.\n',
+        path: 'skills/stated/SKILL.md',
+        content: '---\nname: stated\ndescription: Does a thing.\n---\nBody.\n',
       },
     ]);
+    // Such a host reports no outcomes until it is re-expressed against the model.
     expect(result.outcomes).toEqual([]);
   });
 
-  it('warns that a restriction is not enforced there, naming the skill and the host (§3)', () => {
-    const skills = [
-      named('deploy', 'audience: user\n'),
-      named('review', 'audience: agent\n'),
-      named('broken', 'audience: everyone\n'),
-      named('stated', 'audience: both\n'),
-      named('plain'),
-    ];
-    const { findings } = projectAudience(GRID, undefined, skills, PLUGIN);
+  it('warns once per skill left out, naming the skill and the host', () => {
+    const { findings } = projectAudience(GRID, undefined, skills(), PLUGIN);
     expect(findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
-      ['soft', 'skill-audience-unenforced', 'ops'],
-      ['soft', 'skill-audience-unenforced', 'ops'],
-      ['soft', 'skill-audience-unenforced', 'ops'],
+      ['soft', 'skill-audience-omitted', 'ops'],
+      ['soft', 'skill-audience-omitted', 'ops'],
+      ['soft', 'skill-audience-omitted', 'ops'],
     ]);
     for (const [index, name] of ['deploy', 'review', 'broken'].entries()) {
       expect(findings[index]?.message).toContain(`"${name}"`);
       expect(findings[index]?.message).toContain('Cursor');
+      expect(findings[index]?.message).toContain('left out');
     }
   });
 
-  it('removes the keys even when their values are not a usable declaration', () => {
-    const result = projectAudience(
+  it('puts removals before writes, so the list applies one change at a time', () => {
+    const { changes } = projectAudience(
       GRID,
       undefined,
-      [named('deploy', 'audience: everyone\naudience-fallback: 3\n')],
+      [named('alpha', 'audience: both\n'), named('beta', 'audience: user\n')],
+      PLUGIN,
+    );
+    expect(changes.map((change) => change.kind)).toEqual(['remove', 'write']);
+  });
+
+  it('changes nothing for a plugin with no declarations', () => {
+    expect(projectAudience(GRID, undefined, [named('plain')], PLUGIN)).toEqual({
+      changes: [],
+      outcomes: [],
+      findings: [],
+    });
+  });
+});
+
+describe('projectAudienceForHost: a host that installs from the authored source (Vercel)', () => {
+  // Vercel scans the authored source, so a skill cannot be left out there: it is kept, with a
+  // warning that its restriction cannot be honoured.
+  it('keeps every skill, stripping the source keys from the build output', () => {
+    const result = projectAudience(
+      GRID,
+      VERCEL,
+      [
+        named('deploy', 'audience: user\n'),
+        named('broken', 'audience: everyone\naudience-fallback: 3\n'),
+        named('plain'),
+      ],
       PLUGIN,
     );
     expect(result.changes).toEqual([
@@ -633,7 +675,37 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
         path: 'skills/deploy/SKILL.md',
         content: '---\nname: deploy\ndescription: Does a thing.\n---\nBody.\n',
       },
+      {
+        kind: 'write',
+        path: 'skills/broken/SKILL.md',
+        content: '---\nname: broken\ndescription: Does a thing.\n---\nBody.\n',
+      },
     ]);
+    expect(result.outcomes).toEqual([]);
+  });
+
+  it('warns that the restriction cannot be honoured on Vercel, once per restricted skill', () => {
+    const { findings } = projectAudience(
+      GRID,
+      VERCEL,
+      [
+        named('deploy', 'audience: user\n'),
+        named('review', 'audience: agent\n'),
+        named('broken', 'audience: everyone\n'),
+        named('stated', 'audience: both\n'),
+      ],
+      PLUGIN,
+    );
+    expect(findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-unenforced'],
+      ['soft', 'skill-audience-unenforced'],
+      ['soft', 'skill-audience-unenforced'],
+    ]);
+    for (const [index, name] of ['deploy', 'review', 'broken'].entries()) {
+      expect(findings[index]?.message).toContain(`"${name}"`);
+      expect(findings[index]?.message).toContain('cannot be honoured');
+      expect(findings[index]?.message).toContain('authored source');
+    }
   });
 });
 
@@ -664,7 +736,7 @@ describe('removal of the source keys (§5.3)', () => {
         named('three', 'audience: agent\naudience-fallback: omit\n'),
         named('four', 'audience: both\naudience-fallback: widen\n'),
       ];
-      for (const host of ['claude-code', 'codex', undefined] as const) {
+      for (const host of ['claude-code', 'codex', undefined, VERCEL] as const) {
         const { changes } = projectAudience(GRID, host, skills, PLUGIN);
         const skillFiles = changes.flatMap((change) =>
           change.kind === 'write' && change.path.endsWith('/SKILL.md') ? [change] : [],
@@ -693,7 +765,7 @@ describe('removal of the source keys (§5.3)', () => {
           '---\r\nname: deploy\r\ndescription: Does a thing.\r\ndisable-model-invocation: true\r\n---\r\nBody.\r\n',
       },
     ]);
-    expect(projectAudience(GRID, undefined, [crlf], PLUGIN).changes).toEqual([
+    expect(projectAudience(GRID, VERCEL, [crlf], PLUGIN).changes).toEqual([
       {
         kind: 'write',
         path: 'skills/deploy/SKILL.md',
@@ -723,6 +795,160 @@ describe('decideAudience: the evidence gate for a native form (§3, §7)', () =>
     grid.hosts['claude-code'].skills.audience.userOnly.requiresAuthorChoice = true;
     // No declaration can make that choice, so the default fallback applies: omit.
     expect(decideAudience(grid, 'claude-code', { audience: 'user' }).kind).toBe('omit');
+  });
+
+  it('uses a native form while it is unverified', () => {
+    expect(decideAudience(GRID, 'claude-code', { audience: 'user' }).kind).toBe('native');
+  });
+});
+
+/** A failed evaluation of one statement, as the grid records it. */
+const FAILED_EVALUATION = {
+  kind: 'evaluation',
+  ref: 'evals/manifests/99.json',
+  arm: 'treatment',
+  hostVersion: '2.0.0',
+  model: 'test-model',
+  n: 10,
+  result: 'fail',
+  date: '2026-01-15',
+} as const;
+
+/** A copy of the shipped grid in which a native audience statement has a failed evaluation. */
+function gridWithFailedNative(
+  edit: (grid: Grid) => { evidence: unknown[] } | undefined,
+  evidence: object = FAILED_EVALUATION,
+): Grid {
+  const grid = structuredClone(GRID);
+  const statement = edit(grid);
+  if (statement === undefined) throw new Error('no such statement');
+  statement.evidence.push(evidence);
+  return grid;
+}
+
+// Decisions: a failing evaluation turns a native mapping's default off and adds a build warning
+// naming the statement, the host and the evaluation; the author's fallback then applies as on a
+// host without the mapping (widen replaces omission only).
+describe('projectAudienceForHost: a native form with a failed evaluation (§3, §8)', () => {
+  const claudeUserOnly = gridWithFailedNative(
+    (grid) => grid.hosts['claude-code'].skills.audience.userOnly,
+  );
+  // Claude Code's conditional-read projection is enabled in the shipped grid, and where it is, it
+  // applies instead of the author's fallback; a failure of it too leaves the fallback to apply.
+  const claudeAgentOnly = gridWithFailedNative((grid) => {
+    grid.hosts['claude-code'].skills.conditionalRead.evidence.push(FAILED_EVALUATION);
+    return grid.hosts['claude-code'].skills.audience.agentOnly;
+  });
+
+  it('reaches for the enabled conditional-read projection, which this package cannot build', () => {
+    const grid = gridWithFailedNative((g) => g.hosts['claude-code'].skills.audience.agentOnly);
+    const result = projectAudience(
+      grid,
+      'claude-code',
+      [named('review', 'audience: agent\naudience-fallback: widen\n')],
+      PLUGIN,
+    );
+    expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'native-form-refuted'],
+      ['hard', 'projection-unsupported'],
+    ]);
+  });
+
+  it('does not use the native form by default, and names the failed evaluations', () => {
+    expect(decideAudience(claudeUserOnly, 'claude-code', { audience: 'user' })).toEqual({
+      kind: 'omit',
+      mechanism: claudeUserOnly.hosts['claude-code'].skills.audience.userOnly.mechanism,
+      refuted: [FAILED_EVALUATION],
+    });
+  });
+
+  it('leaves a user-only skill out, with the refutation and the omission reported', () => {
+    const result = projectAudience(
+      claudeUserOnly,
+      'claude-code',
+      [named('deploy', 'audience: user\n')],
+      PLUGIN,
+    );
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    const [outcome] = result.outcomes;
+    expect(outcome).toMatchObject({
+      subject: 'deploy',
+      host: 'claude-code',
+      implementation: 'unavailable',
+      fidelity: ['omitted'],
+    });
+    expect(outcome?.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'native-form-refuted'],
+      ['soft', 'skill-audience-omitted'],
+    ]);
+    expect(result.findings).toEqual(outcome?.findings);
+    const message = outcome?.findings[0]?.message ?? '';
+    expect(message).toContain('"deploy"');
+    expect(message).toContain('Claude Code');
+    expect(message).toContain('skills.audience.userOnly');
+    expect(message).toContain('evals/manifests/99.json');
+    expect(message).toContain('treatment');
+    expect(message).toContain('2.0.0');
+  });
+
+  it('keeps an agent-only skill that declares widen under the prefix, reported as widened', () => {
+    const result = projectAudience(
+      claudeAgentOnly,
+      'claude-code',
+      [named('review', 'audience: agent\naudience-fallback: widen\n')],
+      PLUGIN,
+    );
+    expect(result.changes.map((change) => change.kind)).toEqual(['move', 'write']);
+    expect(result.outcomes[0]).toMatchObject({
+      implementation: 'projection',
+      fidelity: ['widened'],
+    });
+    expect(result.findings.map((f) => f.code)).toEqual([
+      'native-form-refuted',
+      'skill-audience-widened',
+    ]);
+  });
+
+  it('leaves an agent-only skill without widen out', () => {
+    const result = projectAudience(
+      claudeAgentOnly,
+      'claude-code',
+      [named('review', 'audience: agent\n')],
+      PLUGIN,
+    );
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/review' }]);
+    expect(result.findings.map((f) => f.code)).toEqual([
+      'native-form-refuted',
+      'skill-audience-omitted',
+    ]);
+  });
+
+  // The Codex user-only statement differs by scope; a failure in the scope a plugin skill is read
+  // in turns the policy file off, while the shipped failure, in the project scope, does not.
+  it('reads the failure from the plugin scope on Codex', () => {
+    const failedPlugin = gridWithFailedNative(
+      (grid) => grid.hosts.codex.skills.audience.userOnly.scopes?.plugin,
+    );
+    const failed = projectAudience(
+      failedPlugin,
+      'codex',
+      [named('deploy', 'audience: user\n')],
+      PLUGIN,
+    );
+    expect(failed.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(failed.findings[0]?.message).toContain('plugin scope');
+
+    const shipped = projectAudience(GRID, 'codex', [named('deploy', 'audience: user\n')], PLUGIN);
+    expect(shipped.changes.map((change) => change.kind)).toEqual(['write', 'write']);
+    expect(shipped.findings.map((f) => f.code)).not.toContain('native-form-refuted');
+  });
+
+  it('does not refute a native form over an inconclusive evaluation', () => {
+    const grid = gridWithFailedNative((g) => g.hosts['claude-code'].skills.audience.userOnly, {
+      ...FAILED_EVALUATION,
+      result: 'inconclusive',
+    });
+    expect(decideAudience(grid, 'claude-code', { audience: 'user' }).kind).toBe('native');
   });
 });
 

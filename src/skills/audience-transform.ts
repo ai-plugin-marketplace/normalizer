@@ -4,9 +4,10 @@
  * For a host the capability grid describes, the transform asks the grid how that host supports the
  * declared audience for a skill installed with a plugin, and builds what the answer calls for:
  *
- * - a `native` answer: the host's own control (a frontmatter key, or a policy file beside the
- *   skill);
- * - an `unavailable` answer: the skill is left out of that host with a warning, or, for an
+ * - a `native` answer that is enabled by default: the host's own control (a frontmatter key, or a
+ *   policy file beside the skill);
+ * - an `unavailable` answer, or a native one that a failed evaluation turns off by default (with a
+ *   warning naming the evaluation): the skill is left out of that host with a warning, or, for an
  *   agent-only skill whose author chose `audience-fallback: widen`, kept under the `agent-only-`
  *   prefix.
  *
@@ -14,9 +15,12 @@
  * module does own is how each native control is written, since the grid describes a control in
  * prose only, and the rules of the prefix fallback.
  *
- * For a host the unified model does not cover yet, the transform only removes the two source keys.
- * Those hosts are re-expressed against the model later; no outcome is reported for them, and a
- * restriction that is therefore not enforced there is reported as a warning.
+ * For a host the unified model does not cover yet, nothing can enforce an audience, so a restricted
+ * skill, or one whose declaration cannot be used, is left out with a warning, and every other skill
+ * only loses the two source keys. Those hosts are re-expressed against the model later; no outcome
+ * is reported for them. Vercel Skills is the one exception: it installs from the authored source,
+ * where a skill cannot be left out, so the skill is kept with a warning that its restriction cannot
+ * be honoured there.
  *
  * Only the declared audience is projected. Host keys an author writes by hand, such as
  * `disable-model-invocation`, are passed through unchanged; one that disagrees with the declaration
@@ -40,7 +44,7 @@ import { isMap, isScalar, parseDocument } from 'yaml';
 
 import { skillSupport } from '../capability-grid/lookup.js';
 import type { SkillFeature } from '../capability-grid/lookup.js';
-import type { Grid, HostId, SkillScope } from '../capability-grid/schema.js';
+import type { EvaluationEvidence, Grid, HostId, SkillScope } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { HostFileChange } from '../host-file-change.js';
 import type { FeatureOutcome } from '../outcome-report.js';
@@ -71,13 +75,10 @@ const MAX_SKILL_NAME_LENGTH = 64;
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
- * How the prefix fallback is reported: a projection whose fidelity list is `[widened]`. The
- * author's `audience-fallback: widen` counts as the opt-in that spec section 3 requires of a
- * projection without evaluation evidence.
- *
- * The implementation value of an author-chosen substitution is an open question (spec section 9,
- * "The implementation value of author-chosen and build-time substitutions"). This constant is the
- * only place that answers it; change it here when the question is settled.
+ * How the prefix fallback is reported: a projection whose fidelity list is `[widened]`, as spec
+ * section 4 reports every restriction the author chose to widen. The author's
+ * `audience-fallback: widen` is the opt-in that spec section 3 requires, so the prefix needs no
+ * evaluation; the evidence gate applies only to projections that emulate a feature.
  */
 const PREFIX_FALLBACK_REPORT = {
   implementation: 'projection',
@@ -145,6 +146,12 @@ const AUDIENCE_PHRASES: Readonly<Record<AudienceFeature, string>> = {
  *   (audience `both`). `fidelity` is the grid's statement of how that form departs from the intent.
  * - `omit`: leave the skill out of the host's output.
  * - `prefix`: keep the skill under the `agent-only-` prefix.
+ * - `conditional-read`: reach the agent-only skill through the conditional-read projection, which
+ *   the grid enables for the host. `mechanism` is the grid's description of the projection.
+ *
+ * `refuted`, on every kind but `native`, is set when the host has a native form for the audience but
+ * the grid records failed evaluations of it (listed), so it is not used by default and the
+ * author's fallback applies as on a host without one.
  */
 export type AudienceDecision =
   | {
@@ -156,49 +163,34 @@ export type AudienceDecision =
     }
   | {
       readonly kind: 'omit';
-      /** The grid's description of why the host cannot honour the audience. */
+      /** The grid's description of the host's form, or of why it cannot honour the audience. */
       readonly mechanism: string;
+      readonly refuted?: readonly EvaluationEvidence[];
     }
-  | { readonly kind: 'prefix'; readonly mechanism: string };
+  | {
+      readonly kind: 'prefix';
+      readonly mechanism: string;
+      readonly refuted?: readonly EvaluationEvidence[];
+    }
+  | {
+      readonly kind: 'conditional-read';
+      readonly mechanism: string;
+      readonly refuted?: readonly EvaluationEvidence[];
+    };
 
 /**
- * Chooses between leaving an agent-only skill out and keeping it under the prefix, on a host that
- * cannot hide it. This is the single place where the author's fallback meets the conditional-read
- * projection.
+ * Chooses what an agent-only skill gets on a host that cannot hide it. This is the single place
+ * where the author's fallback meets the conditional-read projection (spec section 5.1).
  *
- * `omit` never widens: the skill is reached through the conditional-read projection where the grid
- * enables it for the host, and is left out otherwise. `widen` selects the prefix.
- *
- * Two combinations have no answer yet and throw rather than pick one:
- *
- * - `widen` on a host where the conditional-read projection is enabled. Which of the two applies is
- *   an open question (spec section 9, "Which applies where the conditional-read projection is
- *   enabled for a host and a skill declares `audience-fallback: widen`").
- * - `omit` on such a host. The spec calls for the projection, which this package does not build
- *   yet; leaving the skill out instead would silently contradict the spec.
- *
- * Neither is reachable with the grid as shipped: the projection is not enabled on any host that
- * lacks a native agent-only control.
+ * Where the grid enables the conditional-read projection for the host, by default once verified,
+ * the projection is used whatever the fallback: `widen` replaces omission only. Otherwise `omit`
+ * leaves the skill out and `widen` selects the `agent-only-` prefix.
  */
 export function resolveAgentOnlyFallback(
   fallback: SkillAudienceFallback,
   conditionalReadEnabled: boolean,
-  host: HostId,
-): 'omit' | 'prefix' {
-  if (conditionalReadEnabled) {
-    if (fallback === 'widen') {
-      throw new Error(
-        `An agent-only skill declares audience-fallback: widen, and the conditional-read ` +
-          `projection is enabled for ${HOST_LABELS[host]}. The unified model does not yet say ` +
-          `which of the two applies (section 9), so the build cannot choose.`,
-      );
-    }
-    throw new Error(
-      `The conditional-read projection is enabled for ${HOST_LABELS[host]}, so an agent-only ` +
-        `skill must be reached through it there (unified model, section 5.1), but this package ` +
-        `cannot build that projection yet.`,
-    );
-  }
+): 'conditional-read' | 'omit' | 'prefix' {
+  if (conditionalReadEnabled) return 'conditional-read';
   return fallback === 'widen' ? 'prefix' : 'omit';
 }
 
@@ -206,8 +198,10 @@ export function resolveAgentOnlyFallback(
  * Decides what to build for one declared audience on one host, from the grid alone.
  *
  * A host form the grid marks as needing the author's choice is treated as not available by default,
- * since no declaration exists to make that choice. The grid records no projection for an audience
- * today; one would need building here first, so it is reported as an error rather than ignored.
+ * since no declaration exists to make that choice. So is a native form with a failed evaluation in
+ * its evidence; the decision then names those evaluations. The grid records no projection for an
+ * audience today; one would need building here first, so it is reported as an error rather than
+ * ignored.
  */
 export function decideAudience(
   grid: Grid,
@@ -215,8 +209,17 @@ export function decideAudience(
   declaration: SkillAudienceDeclaration,
 ): AudienceDecision {
   const feature = AUDIENCE_FEATURES[declaration.audience];
-  const { support, enabledByDefault } = skillSupport(grid, host, feature, EMITTED_SKILL_SCOPE);
+  const { support, enabledByDefault, failedEvaluations } = skillSupport(
+    grid,
+    host,
+    feature,
+    EMITTED_SKILL_SCOPE,
+  );
   const { mechanism } = support;
+  const refuted =
+    support.implementation === 'native' && failedEvaluations.length > 0
+      ? { refuted: failedEvaluations }
+      : {};
 
   if (support.implementation === 'projection') {
     throw new Error(
@@ -244,16 +247,25 @@ export function decideAudience(
 
   if (declaration.audience !== 'agent') {
     // No fallback other than omission can be declared for these audiences (spec section 5.1).
-    return { kind: 'omit', mechanism };
+    return { kind: 'omit', mechanism, ...refuted };
   }
 
   const conditionalRead = skillSupport(grid, host, 'conditionalRead', EMITTED_SKILL_SCOPE);
-  const fallback = resolveAgentOnlyFallback(
-    declaration.fallback,
-    conditionalRead.enabledByDefault,
-    host,
-  );
-  return { kind: fallback, mechanism };
+  const fallback = resolveAgentOnlyFallback(declaration.fallback, conditionalRead.enabledByDefault);
+  return fallback === 'conditional-read'
+    ? { kind: fallback, mechanism: conditionalRead.support.mechanism, ...refuted }
+    : { kind: fallback, mechanism, ...refuted };
+}
+
+/** The grid statement a declared audience is read from, as a diagnostic names it. */
+function gridStatement(declaration: SkillAudienceDeclaration): string {
+  return `skills.audience.${AUDIENCE_FEATURES[declaration.audience]}, ${EMITTED_SKILL_SCOPE} scope`;
+}
+
+/** How one evaluation is named in a diagnostic: its manifest, arm, host version and model. */
+function describeEvaluation(evaluation: EvaluationEvidence): string {
+  const arm = evaluation.arm === undefined ? '' : `, arm ${evaluation.arm}`;
+  return `${evaluation.ref}${arm} (host version ${evaluation.hostVersion}, model ${evaluation.model}, ${evaluation.date})`;
 }
 
 /**
@@ -295,10 +307,25 @@ export type AudienceHost =
       readonly id: HostId;
     }
   | {
-      /** A host the unified model does not cover yet (spec section 4.2). */
+      /**
+       * A host the unified model does not cover yet (spec section 4.2), whose output is built from
+       * the plugin, so a skill can be left out of it.
+       */
       readonly kind: 'uncovered';
       /** How the host is named in a diagnostic. */
       readonly label: string;
+    }
+  | {
+      /**
+       * A host the unified model does not cover yet that installs a plugin's skills by scanning its
+       * authored source rather than a built output. Nothing a build leaves out stays out there, so
+       * a restricted skill is kept and reported instead; see {@link projectOntoSourceInstalledHost}.
+       */
+      readonly kind: 'source-installed';
+      /** How the host is named in a diagnostic. */
+      readonly label: string;
+      /** The recorded gap that makes omission impossible there, as a sentence for diagnostics. */
+      readonly gap: string;
     };
 
 /** What the audience transform produced for one host. */
@@ -486,30 +513,64 @@ function authoredRestrictionFindings(
   return findings;
 }
 
+/** The changes that carry a skill emitted in place: the source keys removed, when it states any. */
+function emitInPlace(skill: SourceSkill): HostFileChange[] {
+  return statesSourceKey(skill)
+    ? [{ kind: 'write', path: `${skill.dir}/SKILL.md`, content: renderHostSkillFile(skill) }]
+    : [];
+}
+
+/** How a skill's audience is described in a diagnostic on a host the model does not cover yet. */
+function restrictionPhrase(declaration: SkillAudienceDeclaration | undefined): string {
+  return declaration === undefined
+    ? 'its audience declaration cannot be used as written'
+    : `it is declared for the ${declaration.audience} only`;
+}
+
 /**
- * What a host the unified model does not cover yet gets for one skill: the skill is emitted with
- * the source keys removed, and a restriction it declares, or one that cannot be read, is reported
- * as not enforced there.
- *
- * This is the one place that decides how such a host treats a restricted skill. Those hosts are
- * re-expressed against the model later (spec section 4.2), and until then nothing here can enforce
- * an audience on them; whether the skill should be left out instead (spec section 3) is undecided.
- * Switching to omission means returning a `remove` of `skill.dir` here in place of the write.
+ * What a host the unified model does not cover yet gets for one skill. Nothing on such a host can
+ * enforce an audience, so a skill restricted to the user or to the agent, or whose declaration
+ * cannot be used, is left out of its output with a warning (spec section 3: a restriction is never
+ * silently dropped). A skill for both is emitted with the source keys removed. Those hosts report
+ * no outcomes until they are re-expressed against the model (spec section 4.2).
  */
 function projectOntoUncoveredHost(
   skill: SourceSkill,
   label: string,
   plugin: string,
 ): { readonly changes: HostFileChange[]; readonly findings: Finding[] } {
-  const changes: HostFileChange[] = statesSourceKey(skill)
-    ? [{ kind: 'write', path: `${skill.dir}/SKILL.md`, content: renderHostSkillFile(skill) }]
-    : [];
+  const { declaration } = skill;
+  if (declaration?.audience === 'both') return { changes: emitInPlace(skill), findings: [] };
+  return {
+    changes: [{ kind: 'remove', path: skill.dir }],
+    findings: [
+      {
+        severity: 'soft',
+        code: 'skill-audience-omitted',
+        plugin,
+        message: `skill "${skill.name}" on ${label}: left out, because ${restrictionPhrase(declaration)} and ${label} has no way to enforce that`,
+        hint: `confirm the plugin still works on ${label} without this skill`,
+      },
+    ],
+  };
+}
+
+/**
+ * The one exception to {@link projectOntoUncoveredHost}: a host that installs skills from the
+ * plugin's authored source (Vercel Skills) would still find a skill the build leaves out, so
+ * omission is impossible there. The skill is kept, with the source keys removed from the build's
+ * own output, and a restriction it declares, or one that cannot be read, is reported as one that
+ * cannot be honoured on that host.
+ */
+function projectOntoSourceInstalledHost(
+  skill: SourceSkill,
+  label: string,
+  gap: string,
+  plugin: string,
+): { readonly changes: HostFileChange[]; readonly findings: Finding[] } {
+  const changes = emitInPlace(skill);
   const { declaration } = skill;
   if (declaration?.audience === 'both') return { changes, findings: [] };
-  const intent =
-    declaration === undefined
-      ? 'its audience declaration cannot be used as written, and the skill is emitted there for both the user and the agent'
-      : `it is declared for the ${declaration.audience} only, and that restriction is not enforced there: the skill is emitted for both the user and the agent`;
   return {
     changes,
     findings: [
@@ -517,7 +578,7 @@ function projectOntoUncoveredHost(
         severity: 'soft',
         code: 'skill-audience-unenforced',
         plugin,
-        message: `skill "${skill.name}" on ${label}: ${intent}`,
+        message: `skill "${skill.name}" on ${label}: ${restrictionPhrase(declaration)}, and that restriction cannot be honoured there. ${gap} The skill is available to both the user and the agent there.`,
         hint: `confirm the skill may be invoked by both the user and the agent on ${label}, or stop targeting ${label} with this plugin`,
       },
     ],
@@ -531,8 +592,10 @@ function projectOntoUncoveredHost(
  * it is a readable skill, so that a renamed skill is never moved onto something that is already
  * there.
  *
- * For a host the unified model does not cover yet, only the source keys are removed, no outcome is
- * reported, and a restriction that is therefore not enforced is reported as a `soft` finding.
+ * For a host the unified model does not cover yet, no outcome is reported: a restricted skill, or one
+ * whose declaration cannot be used, is left out with a `soft` finding, and every other skill only
+ * loses the source keys. On a host that installs from the authored source, the restricted skill is
+ * kept instead, with a `soft` finding that its restriction cannot be honoured there.
  *
  * For a host the grid describes, the result holds one outcome per skill with a usable declaration.
  * A skill whose declaration cannot be used is left out of the host's output without an outcome: its
@@ -560,12 +623,19 @@ export function projectAudienceForHost(
   const conflicts = skills.flatMap((skill) =>
     authoredRestrictionFindings(skill, audienceHost, restrictingHostTargeted, plugin),
   );
-  if (audienceHost.kind === 'uncovered') {
+  if (audienceHost.kind !== 'grid') {
     const projected = skills.map((skill) =>
-      projectOntoUncoveredHost(skill, audienceHost.label, plugin),
+      audienceHost.kind === 'uncovered'
+        ? projectOntoUncoveredHost(skill, audienceHost.label, plugin)
+        : projectOntoSourceInstalledHost(skill, audienceHost.label, audienceHost.gap, plugin),
     );
+    const changes = projected.flatMap((item) => item.changes);
     return {
-      changes: projected.flatMap((item) => item.changes),
+      // Removals first, as on every host, so the list can be applied one change at a time.
+      changes: [
+        ...changes.filter((change) => change.kind === 'remove'),
+        ...changes.filter((change) => change.kind !== 'remove'),
+      ],
       outcomes: [],
       findings: [...projected.flatMap((item) => item.findings), ...conflicts],
     };
@@ -606,12 +676,46 @@ export function projectAudienceForHost(
     const decision = decideAudience(grid, host, declaration);
     const phrase = AUDIENCE_PHRASES[AUDIENCE_FEATURES[declaration.audience]];
 
+    const refutedFindings =
+      decision.kind !== 'native' && decision.refuted !== undefined
+        ? [
+            makeFinding(
+              'soft',
+              'native-form-refuted',
+              skill,
+              `${label}'s own form for ${phrase} (grid statement ${gridStatement(declaration)}) is not used by default, because the capability grid records a failed evaluation of it: ${decision.refuted.map(describeEvaluation).join('; ')}. ${decision.mechanism}`,
+              `the skill's audience-fallback applies on ${label} instead; confirm the plugin still works there`,
+            ),
+          ]
+        : [];
+
+    if (decision.kind === 'conditional-read') {
+      // The spec calls for the projection here; leaving the skill out or widening it instead would
+      // silently depart from it, so the build fails for this host until the projection is built.
+      const finding = makeFinding(
+        'hard',
+        'projection-unsupported',
+        skill,
+        `the capability grid enables the conditional-read projection for ${phrase} on ${label}, so the skill must be reached through it there, but this package cannot build that projection yet. ${decision.mechanism}`,
+        `stop targeting ${label} with this plugin until the conditional-read projection is supported, or remove the skill's agent-only restriction`,
+      );
+      return {
+        skill,
+        emitted: false,
+        outputName: skill.name,
+        prefixed: false,
+        outcome: { ...leftOut(skill, finding), findings: [...refutedFindings, finding] },
+      };
+    }
+
     if (decision.kind === 'omit') {
       const finding = makeFinding(
         'soft',
         'skill-audience-omitted',
         skill,
-        `left out, because ${label} cannot enforce ${phrase}. ${decision.mechanism}`,
+        refutedFindings.length > 0
+          ? `left out, because ${label}'s own form for ${phrase} failed an evaluation and is not used by default`
+          : `left out, because ${label} cannot enforce ${phrase}. ${decision.mechanism}`,
         declaration.audience === 'agent'
           ? `confirm the plugin still works on ${label} without this skill, or set audience-fallback: widen to keep it there under the "${AGENT_ONLY_PREFIX}" prefix`
           : `confirm the plugin still works on ${label} without this skill`,
@@ -621,7 +725,7 @@ export function projectAudienceForHost(
         emitted: false,
         outputName: skill.name,
         prefixed: false,
-        outcome: leftOut(skill, finding),
+        outcome: { ...leftOut(skill, finding), findings: [...refutedFindings, finding] },
       };
     }
 
@@ -639,7 +743,11 @@ export function projectAudienceForHost(
         emitted: true,
         outputName,
         prefixed: true,
-        outcome: { ...outcomeBase(skill), ...PREFIX_FALLBACK_REPORT, findings: [finding] },
+        outcome: {
+          ...outcomeBase(skill),
+          ...PREFIX_FALLBACK_REPORT,
+          findings: [...refutedFindings, finding],
+        },
       };
     }
 

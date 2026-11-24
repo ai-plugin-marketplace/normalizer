@@ -244,7 +244,7 @@ const scopedSupportSchema = z
  *
  * A `projection` is subject to the evidence gate: it counts as verified, and is enabled by
  * default, only with a passing evaluation. A `native` mapping is enabled by default and stays
- * unverified until evaluated. Either is off by default when `requiresAuthorChoice` is set, and
+ * unverified until evaluated; a failing evaluation turns that default off. Either is off by default when `requiresAuthorChoice` is set, and
  * an override of such a statement must set it too.
  */
 export const supportSchema = z
@@ -830,12 +830,26 @@ export const gridSchema = z
 export type Grid = z.infer<typeof gridSchema>;
 
 /**
- * Whether a statement's evidence verifies it: at least one evaluation reached a passing result
- * (`pass`, or `conclusive` for a characterisation), and no evaluation failed. Documentation,
- * source reading and observations never verify on their own, and an inconclusive evaluation
- * neither verifies nor refutes.
+ * How a statement came by the evidence it is read with: cited by the statement itself, or inherited
+ * from its enclosing entry because it cites none of its own (a power from its moment, a tool entry
+ * from its tool scope).
  */
-export function isVerified(evidence: readonly Evidence[]): boolean {
+export type EvidenceAttachment = 'own' | 'inherited';
+
+/**
+ * Whether a statement's evidence verifies it: at least one evaluation reached a passing result,
+ * and no evaluation failed. Documentation, source reading and observations never verify on their
+ * own, and an inconclusive evaluation neither verifies nor refutes.
+ *
+ * A `pass` verifies the statement it is attached to and the statements that inherit it. A
+ * `conclusive` characterisation verifies only the statement it is attached to: its criterion
+ * establishes that one fact, so inherited evidence never counts it. A `fail` refutes whichever
+ * statement reads it, own or inherited.
+ */
+export function isVerified(
+  evidence: readonly Evidence[],
+  attachment: EvidenceAttachment = 'own',
+): boolean {
   let passed = false;
   for (const item of evidence) {
     if (item.kind !== 'evaluation') {
@@ -844,9 +858,19 @@ export function isVerified(evidence: readonly Evidence[]): boolean {
     if (item.result === 'fail') {
       return false;
     }
-    if (item.result === 'pass' || item.result === 'conclusive') {
+    if (item.result === 'pass' || (item.result === 'conclusive' && attachment === 'own')) {
       passed = true;
     }
   }
   return passed;
+}
+
+/** One evaluation cited as evidence; see {@link evidenceSchema}. */
+export type EvaluationEvidence = Extract<Evidence, { kind: 'evaluation' }>;
+
+/** The evaluations in `evidence` that failed, in the order cited. */
+export function failedEvaluations(evidence: readonly Evidence[]): readonly EvaluationEvidence[] {
+  return evidence.filter(
+    (item): item is EvaluationEvidence => item.kind === 'evaluation' && item.result === 'fail',
+  );
 }
