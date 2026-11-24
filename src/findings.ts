@@ -75,7 +75,8 @@
  *   the name of something else under that host's `skills/`. Always `hard`: the build fails for that host.
  * - `skill-frontmatter-removed` — a frontmatter key an author wrote is taken out of one host's
  *   `SKILL.md`, because that host does not accept it. `soft` for a key that only configures the
- *   skill. `hard` for a key that restricts the skill (`allowed-tools`, `disallowed-tools`, `paths`,
+ *   skill, which includes `allowed-tools`: it pre-approves tools, so without it the skill only
+ *   asks for permission more often. `hard` for a key that restricts the skill (`disallowed-tools`, `paths`,
  *   `disable-model-invocation`, `user-invocable`): taking it out lifts the restriction on that
  *   host, which the author has not chosen, so the build fails for that host.
  * - `skill-frontmatter-unrecorded` — a frontmatter key is kept as written on one host, although

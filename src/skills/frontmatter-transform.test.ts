@@ -323,7 +323,8 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
     expect(keys(result)).toEqual(['name', 'description']);
   });
 
-  it('fails the host for allowed-tools on a host whose form cannot carry it (§3)', () => {
+  // `allowed-tools` pre-approves tools; without it the skill asks more, the safe direction (§3).
+  it('only warns for allowed-tools on a host whose form cannot carry it', () => {
     const grid = editedGrid((g) => {
       g.hosts.codex.skills.frontmatter.keys['allowed-tools'] = {
         handling: 'remove',
@@ -332,7 +333,11 @@ describe('a host that accepts only the floor: keys are removed (Claude.ai, §5.3
     });
     const result = project('codex', skill('allowed-tools: Read Grep\n'), grid);
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
-      ['hard', 'skill-frontmatter-removed'],
+      ['soft', 'skill-frontmatter-removed'],
+    ]);
+    expect(keys(result)).toEqual(['name', 'description']);
+    expect(result.outcomes.map((o) => [o.feature, o.implementation, o.fidelity])).toEqual([
+      ['skills.frontmatter.allowed-tools', 'unavailable', ['omitted']],
     ]);
     expect(result.findings[0]?.message).toContain('"allowed-tools"');
     expect(result.findings[0]?.message).toContain('Codex');

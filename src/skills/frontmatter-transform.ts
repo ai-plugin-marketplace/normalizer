@@ -58,7 +58,6 @@ const SKILL_FRONTMATTER_FEATURE_PREFIX = 'skills.frontmatter.';
  * The frontmatter keys that restrict a skill, each with whether a given value does so. Taking one
  * of these out of a host's form relaxes a restriction the author wrote (unified model, section 3).
  *
- * - `allowed-tools`: the tools the skill is cleared to use.
  * - `disallowed-tools`: tools taken away while the skill is active.
  * - `paths`: the files whose presence lets the skill load by itself.
  * - `disable-model-invocation`: keeps the agent from invoking the skill, unless it is `false`.
@@ -67,12 +66,14 @@ const SKILL_FRONTMATTER_FEATURE_PREFIX = 'skills.frontmatter.';
  * For the last two, any value other than the documented default counts, including one the host may
  * not accept (a quoted `"true"`): what the author meant is then unknown, and the safe reading is
  * that a restriction was meant.
+ *
+ * `allowed-tools` is not one of them. It pre-approves tools, so without it a skill asks for
+ * permission more often: taking it out is the safe direction, and only configures the skill.
  */
 const RESTRICTING_KEYS: ReadonlyMap<string, (value: unknown) => boolean> = new Map<
   string,
   (value: unknown) => boolean
 >([
-  ['allowed-tools', () => true],
   ['disallowed-tools', () => true],
   ['paths', () => true],
   ['disable-model-invocation', (value) => value !== false],

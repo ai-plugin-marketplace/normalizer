@@ -87,7 +87,7 @@ relocates or removes each key an author wrote, as the host requires:
 - A relocated or removed key is reported as an outcome with the feature `skills.frontmatter.<key>`.
 - If `agents/openai.yaml` cannot be edited, the build fails for Codex and the key is left in place.
 - A key that a host does not accept is removed with a warning (`skill-frontmatter-removed`). When
-  that key restricts the skill (`allowed-tools`, `disallowed-tools`, `paths`,
+  that key restricts the skill (`disallowed-tools`, `paths`,
   `disable-model-invocation`, `user-invocable`), removing it would lift the restriction, so the
   finding is `hard` and the build fails for that host. No host this package builds for removes a key
   today.

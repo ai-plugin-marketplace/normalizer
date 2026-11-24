@@ -251,7 +251,7 @@ export interface PluginProjection {
  *   `agents/openai.yaml` keeps its other content, and is written once when the declared audience
  *   changes it too. A file that cannot be edited fails the build for Codex.
  * - A key a host does not accept is removed with a warning. When the key restricts the skill
- *   (`allowed-tools`, `disallowed-tools`, `paths`, `disable-model-invocation`, `user-invocable`),
+ *   (`disallowed-tools`, `paths`, `disable-model-invocation`, `user-invocable`),
  *   removing it would lift the restriction, so the build fails for that host instead. No host this
  *   package targets removes a key today.
  * - On a target the model does not cover yet, the keys are left as written.
