@@ -18,6 +18,7 @@ import {
   isVerified,
   momentEntrySchema,
   supportSchema,
+  targetsFileSchema,
 } from './schema.js';
 import type { Evidence } from './schema.js';
 
@@ -181,6 +182,17 @@ describe('isVerified', () => {
 
   it('does not verify when any evaluation failed, even beside a passing one', () => {
     expect(isVerified([evaluation('pass'), evaluation('fail')])).toBe(false);
+  });
+
+  // A conclusive characterisation verifies only the statement it is attached to.
+  it('does not count a conclusive result toward inherited evidence', () => {
+    expect(isVerified([evaluation('conclusive')], 'inherited')).toBe(false);
+    expect(isVerified([evaluation('conclusive')], 'own')).toBe(true);
+  });
+
+  it('counts a pass, and refutes on a fail, whether evidence is own or inherited', () => {
+    expect(isVerified([evaluation('pass')], 'inherited')).toBe(true);
+    expect(isVerified([evaluation('pass'), evaluation('fail')], 'inherited')).toBe(false);
   });
 
   it('does not verify an empty list', () => {
@@ -760,5 +772,68 @@ describe('skill entries', () => {
       { subject: 'explicit-load-body', amount: 0, unit: 'bytes', appliesTo: 'x', evidence: [DOC] },
     ];
     expectIssueAt(hostFileSchema, skillsWith({ limits }), 'skills.limits.0.amount');
+  });
+});
+
+// Spec sections 4.2 and 7: the grid records known gaps of build targets that are not hosts, apart
+// from the hosts, each with evidence.
+describe('targetsFileSchema', () => {
+  const gap = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    feature: 'skills.audience',
+    gap: 'Installs skills from the authored source.',
+    evidence: [DOC],
+    ...overrides,
+  });
+  const file = (targets: unknown): unknown => ({ schemaVersion: 1, targets });
+
+  it('accepts a gap with evidence for a target that is not a host', () => {
+    expect(targetsFileSchema.safeParse(file({ vercel: { gaps: [gap()] } })).success).toBe(true);
+  });
+
+  it('accepts a file that records no gaps', () => {
+    expect(targetsFileSchema.safeParse(file({})).success).toBe(true);
+  });
+
+  it('rejects a grid host under targets, so nothing about hosts is recorded there', () => {
+    expect(targetsFileSchema.safeParse(file({ codex: { gaps: [gap()] } })).success).toBe(false);
+  });
+
+  it('rejects a gap without evidence', () => {
+    expectIssueAt(
+      targetsFileSchema,
+      file({ vercel: { gaps: [gap({ evidence: [] })] } }),
+      'targets.vercel.gaps.0.evidence',
+    );
+  });
+
+  it('rejects a feature the model does not name', () => {
+    expectIssueAt(
+      targetsFileSchema,
+      file({ vercel: { gaps: [gap({ feature: 'skills' })] } }),
+      'targets.vercel.gaps.0.feature',
+    );
+  });
+
+  it('rejects an empty gap text', () => {
+    expectIssueAt(
+      targetsFileSchema,
+      file({ vercel: { gaps: [gap({ gap: ' ' })] } }),
+      'targets.vercel.gaps.0.gap',
+    );
+  });
+
+  it('rejects two gaps for one feature', () => {
+    expectIssueAt(
+      targetsFileSchema,
+      file({ vercel: { gaps: [gap(), gap()] } }),
+      'targets.vercel.gaps.1.feature',
+    );
+  });
+
+  it('rejects a target entry with no gaps, and unknown keys', () => {
+    expectIssueAt(targetsFileSchema, file({ vercel: { gaps: [] } }), 'targets.vercel.gaps');
+    expect(
+      targetsFileSchema.safeParse(file({ vercel: { gaps: [gap()], hooks: {} } })).success,
+    ).toBe(false);
   });
 });

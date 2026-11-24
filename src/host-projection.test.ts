@@ -10,6 +10,9 @@
  *   reported for them.
  * - §5.1: the audience table, the omission default with its warning, and the `agent-only-` prefix.
  * - §5.3: `audience` and `audience-fallback` exist only in the source.
+ * - Outside the grid, a restricted skill is left out with a warning per skill and target; Vercel
+ *   Skills installs from the authored source, so there it stays, with a warning that the
+ *   restriction cannot be honoured.
  *
  * @see ../docs/specs/unified-model.md sections 4, 4.1, 4.2, 5.1 and 5.3
  * @see https://code.claude.com/docs/en/skills.md#control-who-invokes-a-skill
@@ -22,7 +25,8 @@ import * as path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { projectPluginForHosts } from './index.js';
+import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
+import { hostForTarget, projectPluginForHosts } from './index.js';
 import type { FeatureOutcome, HostFileChange, HostProjection, HostTarget } from './index.js';
 
 let workDir: string;
@@ -188,26 +192,53 @@ describe('projectPluginForHosts: one skill of each audience', () => {
     expect(read(out, 'skills/agent-only-review/scripts/check.sh')).toBe('#!/bin/sh\nexit 0\n');
   });
 
-  it('a host outside the model: source keys removed, nothing else changed, nothing reported', () => {
+  it('a host outside the model: restricted skills left out with a warning each, no outcomes', () => {
     writePlugin();
-    const targets = ['cursor', 'gemini', 'kiro', 'open-plugins', 'vercel'] as const;
+    const targets = ['cursor', 'gemini', 'kiro', 'open-plugins'] as const;
     const { hosts, findings } = projectPluginForHosts({ pluginDir, targets });
     expect(findings).toEqual([]);
     expect(hosts.map((host) => host.target)).toEqual(targets);
     for (const host of hosts) {
       expect(host.host).toBeUndefined();
       expect(host.outcomes).toEqual([]);
-      // Nothing on these hosts enforces an audience, so each restricted skill is a warning (§3).
       expect(host.findings.map((f) => [f.severity, f.code])).toEqual([
-        ['soft', 'skill-audience-unenforced'],
-        ['soft', 'skill-audience-unenforced'],
-        ['soft', 'skill-audience-unenforced'],
+        ['soft', 'skill-audience-omitted'],
+        ['soft', 'skill-audience-omitted'],
+        ['soft', 'skill-audience-omitted'],
       ]);
-      const out = applyTo(host);
-      expect(tree(out)).toEqual(tree(pluginDir));
-      for (const name of ['deploy', 'triage', 'review', 'plain']) {
-        expect(read(out, `skills/${name}/SKILL.md`)).toBe(skillMd(name));
+      for (const [index, name] of ['deploy', 'review', 'triage'].entries()) {
+        expect(host.findings[index]?.message).toContain(`"${name}"`);
       }
+      const out = applyTo(host);
+      expect(tree(out)).toEqual(['.claude-plugin/plugin.json', 'skills/plain/SKILL.md']);
+      expect(read(out, 'skills/plain/SKILL.md')).toBe(skillMd('plain'));
+    }
+  });
+
+  it('Vercel Skills: every skill kept, with a warning that each restriction cannot be honoured', () => {
+    writePlugin();
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['vercel'] });
+    expect(findings).toEqual([]);
+    const vercel = hostFor(hosts, 'vercel');
+    expect(vercel.host).toBeUndefined();
+    expect(vercel.outcomes).toEqual([]);
+    expect(vercel.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-unenforced'],
+      ['soft', 'skill-audience-unenforced'],
+      ['soft', 'skill-audience-unenforced'],
+    ]);
+    // The warning quotes the gap the capability grid records for Vercel Skills.
+    const gap = targetGap(loadCapabilityGrid(), 'vercel', 'skills.audience')?.gap;
+    expect(gap).toBeDefined();
+    for (const finding of vercel.findings) {
+      expect(finding.message).toContain('Vercel');
+      expect(finding.message).toContain('cannot be honoured');
+      expect(finding.message).toContain(gap);
+    }
+    const out = applyTo(vercel);
+    expect(tree(out)).toEqual(tree(pluginDir));
+    for (const name of ['deploy', 'triage', 'review', 'plain']) {
+      expect(read(out, `skills/${name}/SKILL.md`)).toBe(skillMd(name));
     }
   });
 
@@ -356,13 +387,13 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
 
   it.each(HIDDEN)('reads the declaration behind %s', (_label, content) => {
     write(pluginDir, 'skills/deploy/SKILL.md', content);
-    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'cursor'] });
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'vercel'] });
     expect(findings).toEqual([]);
     const out = applyTo(hostFor(hosts, 'claude'));
     expect(read(out, 'skills/deploy/SKILL.md')).toBe(
       '\uFEFF---\nname: deploy\ndescription: Does deploy.\ndisable-model-invocation: true\n---\nBody.\n',
     );
-    expect(read(applyTo(hostFor(hosts, 'cursor')), 'skills/deploy/SKILL.md')).toBe(
+    expect(read(applyTo(hostFor(hosts, 'vercel')), 'skills/deploy/SKILL.md')).toBe(
       '\uFEFF---\nname: deploy\ndescription: Does deploy.\n---\nBody.\n',
     );
   });
@@ -765,5 +796,31 @@ describe('projectPluginForHosts: two entries under skills/ that are one director
     write(pluginDir, 'skills/a/sub/SKILL.md', skillMd('sub'));
     fs.symlinkSync('a/sub', path.join(pluginDir, 'skills', 'c'));
     expectEntangled('skills/a', 'skills/c');
+  });
+});
+
+describe('hostForTarget', () => {
+  // The table on HostTarget: claude is claude-code, codex is codex; the rest are not in the model.
+  it('maps each target to its host in the unified model', () => {
+    expect(hostForTarget('claude')).toBe('claude-code');
+    expect(hostForTarget('codex')).toBe('codex');
+    for (const target of ['cursor', 'gemini', 'kiro', 'open-plugins', 'vercel'] as const) {
+      expect(hostForTarget(target)).toBeUndefined();
+    }
+  });
+
+  it('is the host every projection and outcome reports', () => {
+    write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+    const targets = ['claude', 'codex', 'cursor', 'vercel'] as const;
+    for (const host of projectPluginForHosts({ pluginDir, targets }).hosts) {
+      expect(host.host).toBe(hostForTarget(host.target));
+      for (const outcome of host.outcomes) {
+        expect(outcome.host).toBe(hostForTarget(host.target));
+      }
+    }
+  });
+
+  it('rejects a target that is not a HostTarget', () => {
+    expect(() => hostForTarget('windsurf' as HostTarget)).toThrow('Unknown host target: windsurf');
   });
 });

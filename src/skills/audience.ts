@@ -43,16 +43,14 @@ export type SkillAudience = 'user' | 'agent' | 'both';
  * - `omit`: never widens. Where the conditional-read projection is enabled for the host, the skill
  *   is reached through it. Otherwise the skill is left out of that host's output, and the build
  *   warns, naming the skill and host. The default.
- * - `widen`: selects the `agent-only-` prefix fallback on a host that cannot hide the skill,
+ * - `widen`: replaces omission only. On a host that cannot hide the skill and where the
+ *   conditional-read projection is not enabled, it selects the `agent-only-` prefix fallback,
  *   including the build failures that fallback can raise (an overlong or colliding prefixed name).
  *   Users can still invoke the prefixed skill there, so that host's fidelity list includes
- *   `widened`.
+ *   `widened`. Where the projection is enabled, the projection is used instead.
  *
  * @public
  */
-// TODO: whether `widen` or the conditional-read projection applies on a host where the projection
-// is enabled is an open question in the unified model (section 9); `widen` must not be documented as
-// taking precedence until that is settled.
 export type SkillAudienceFallback = 'omit' | 'widen';
 
 /**

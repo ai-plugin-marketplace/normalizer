@@ -33,7 +33,7 @@ export type {
 
 // Host projection: the entry point that carries a plugin's authored features to each targeted
 // host and reports the outcome of each.
-export { projectPluginForHosts } from './host-projection.js';
+export { hostForTarget, projectPluginForHosts } from './host-projection.js';
 export type {
   HostProjection,
   HostTarget,

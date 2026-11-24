@@ -179,13 +179,21 @@ statement it did not test read as verified.
 
 ### Verified or unverified
 
-A statement is **verified** when its evidence includes at least one evaluation with result `pass`
-or `conclusive`, and no evaluation with result `fail`. Everything else reads as **unverified**:
+A statement is **verified** when its evidence includes at least one evaluation with result `pass`,
+or a `conclusive` characterisation attached to the statement itself, and no evaluation with result
+`fail`. Everything else reads as **unverified**:
 
 - documentation, source reading and observations never verify on their own;
 - an `inconclusive` evaluation neither verifies nor refutes;
 - a failing evaluation keeps a statement unverified even beside a passing one, until the statement
-  is corrected to what the evaluation showed and re-evaluated.
+  is corrected to what the evaluation showed and re-evaluated;
+- an evaluation, including a `conclusive` characterisation, verifies only the statement it is
+  attached to. A statement that inherits its enclosing entry's evidence is verified by an inherited
+  `pass` and refuted by an inherited `fail`, but never verified by an inherited `conclusive`
+  result, whose criterion establishes only the fact it was attached to.
+
+A verification holds for later host versions until a run against a later version fails. Each
+evaluation records the host version it ran on, so the grid shows how recent it is.
 
 ### Enabled by default
 
@@ -194,12 +202,39 @@ the author's opt-in. This applies the evidence gate of spec sections 3 and 8:
 
 | Implementation | Enabled by default                                                      |
 | -------------- | ----------------------------------------------------------------------- |
-| `native`       | Yes, even while unverified. It stays marked unverified until evaluated. |
+| `native`       | Yes, even while unverified, unless a failing evaluation contradicts it. |
 | `projection`   | Only when verified. Until then the author must opt in.                  |
 | `unavailable`  | Never. The author's declared fallback applies.                          |
 
+A native mapping stays marked unverified until an evaluation passes, and is used by default
+whatever its other evidence. A failing evaluation in its evidence contradicts it: the mapping is
+not used by default, the author's declared fallback applies as on a host without it, and the build
+warns, naming the grid statement, the host and each failing evaluation.
+
+The `projection` rule is the evidence gate on projections that emulate a feature: conditional read,
+the dynamic-context projections and synthesized moments. A fallback the author declares, such as
+the `agent-only-` prefix chosen by `audience-fallback: widen`, is the author's opt-in and needs no
+evaluation; it is not a grid statement.
+
 A synthesized moment is a `projection` and follows the same rule. A statement with
 `requiresAuthorChoice` is never enabled by default, however strong its evidence.
+
+## Targets outside the grid
+
+A plugin may be built for targets the grid does not describe: Cursor, Gemini CLI, Kiro and the Open
+Plugins and Vercel Skills formats. Nothing confirms that they enforce a skill's audience, so a
+skill restricted to the user or to the agent, or whose audience declaration cannot be used, is left
+out of each of them with a warning per skill and target, except where a gap below makes that
+impossible. They report no outcomes.
+
+The grid records the known gaps of these targets in `data/targets.json`, a section of its own kept
+apart from the hosts so that nothing stated about hosts applies to them. Each gap names the target,
+the feature it concerns (as outcomes name features), a sentence a build warning quotes, and the
+evidence for it, as every grid statement does. `targetGap` reads one.
+
+| Target        | Feature           | Gap                                                                                                                                                                                    |
+| ------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel Skills | `skills.audience` | Installs skills by scanning the plugin's authored source, so a build cannot leave a skill out. A restricted skill stays available to both the user and the agent, and the build warns. |
 
 ## Loading
 
