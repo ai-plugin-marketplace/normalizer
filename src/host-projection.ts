@@ -24,6 +24,8 @@ import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
 import { NON_HOST_TARGET_IDS } from './capability-grid/schema.js';
 import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
+import { readHookSource } from './hooks/declaration.js';
+import { projectHooksForHost } from './hooks/projection.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
 import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
@@ -293,6 +295,8 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
 
   const grid = loadCapabilityGrid();
   const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
+  const hookSource = readHookSource(input.pluginDir, plugin);
+  const targetedHookHosts = targets.map(hostForTarget).filter((host): host is string => host !== undefined);
 
   const restrictingHostTargeted = targets.some((target) => {
     const audienceHost = AUDIENCE_HOSTS[target];
@@ -310,8 +314,12 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
       restrictingHostTargeted,
     );
     const host = hostForTarget(target);
+    if ((host === 'claude-code' || host === 'codex') && hookSource.kind === 'portable') {
+      const hookProjection = projectHooksForHost(input.pluginDir, plugin, grid, host, hookSource.hooks, targetedHookHosts);
+      return { target, host, changes: [...projected.changes, ...hookProjection.changes], outcomes: [...projected.outcomes, ...hookProjection.outcomes], findings: [...projected.findings, ...hookProjection.findings] };
+    }
     return { target, ...(host === undefined ? {} : { host }), ...projected };
   });
 
-  return { hosts, findings };
+  return { hosts, findings: [...findings, ...hookSource.findings] };
 }

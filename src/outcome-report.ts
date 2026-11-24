@@ -43,6 +43,8 @@ export type FeatureOutcome =
       readonly implementation: Extract<Implementation, 'unavailable'>;
       /** Always `[omitted]` for an unavailable feature. */
       readonly fidelity: readonly ['omitted'];
+      /** Inclusive minimum version needed by the emitted host setting, if any. */
+      readonly requiredHostVersion?: string;
       /** Findings that explain the omission, such as a host with no agent-only control. */
       readonly findings: readonly Finding[];
     }
@@ -61,6 +63,8 @@ export type FeatureOutcome =
       readonly implementation: Exclude<Implementation, 'unavailable'>;
       /** Every departure from the author's intent; empty means full fidelity. */
       readonly fidelity: readonly Exclude<FidelityOutcome, 'omitted'>[];
+      /** Inclusive minimum version needed by the emitted host setting, if any. */
+      readonly requiredHostVersion?: string;
       /** Findings that explain each departure in `fidelity`; empty when fully faithful. */
       readonly findings: readonly Finding[];
     };
