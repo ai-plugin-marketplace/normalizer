@@ -7,11 +7,20 @@ describe('hook limits', () => {
   it('accepts positive finite deadlines and context limits and rejects invalid values', () => {
     const moment = loadCapabilityGrid().hosts['claude-code'].hooks.moments['before-tool'];
     expect(moment).toBeDefined();
-    expect(momentEntrySchema.safeParse({ ...moment, invocationDeadline: 12, contextLimit: { amount: 50, unit: 'code-points' } }).success).toBe(true);
+    expect(
+      momentEntrySchema.safeParse({
+        ...moment,
+        invocationDeadline: 12,
+        contextLimit: { amount: 50, unit: 'code-points' },
+      }).success,
+    ).toBe(true);
     for (const invocationDeadline of [0, -1, Infinity]) {
       expect(momentEntrySchema.safeParse({ ...moment, invocationDeadline }).success).toBe(false);
     }
-    expect(momentEntrySchema.safeParse({ ...moment, contextLimit: { amount: 0, unit: 'characters' } }).success).toBe(false);
+    expect(
+      momentEntrySchema.safeParse({ ...moment, contextLimit: { amount: 0, unit: 'characters' } })
+        .success,
+    ).toBe(false);
   });
   it('records documented first-slice budgets with evidence', () => {
     const grid = loadCapabilityGrid();
@@ -20,6 +29,9 @@ describe('hook limits', () => {
         expect(grid.hosts[host].hooks.moments[moment]).toMatchObject({ invocationDeadline: 600 });
       }
     }
-    expect(grid.hosts['claude-code'].hooks.moments['before-tool']?.contextLimit).toEqual({ amount: 10000, unit: 'code-points' });
+    expect(grid.hosts['claude-code'].hooks.moments['before-tool']?.contextLimit).toEqual({
+      amount: 10000,
+      unit: 'code-points',
+    });
   });
 });

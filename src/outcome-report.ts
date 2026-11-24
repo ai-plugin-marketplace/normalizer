@@ -3,8 +3,7 @@
  *
  * For every feature an author states, and every host the plugin targets, the normalizer reports what
  * it built: how the host implements the feature, how faithfully that honours the author's intent, and
- * the findings that explain any loss. The record is the same for every feature in the model (skills
- * now, hooks later); only the feature identifier and the findings differ.
+ * the findings that explain any loss. The record is the same for skills and hooks; only the feature identifier and findings differ.
  *
  * @see ../docs/specs/unified-model.md section 4 (implementation and fidelity) and section 4.1 (host
  *   targeting)

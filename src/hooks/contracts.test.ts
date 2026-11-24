@@ -13,12 +13,22 @@ describe('handler contract schemas', () => {
     const base = { version: 1, host: 'codex', moment: 'session-start', session: 's', cwd: '/tmp' };
     expect(eventValidator.validate(base).valid).toBe(true);
     expect(eventValidator.validate({ ...base, moment: 'before-tool' }).valid).toBe(false);
-    expect(eventValidator.validate({ ...base, moment: 'before-tool', tool: 'shell', nativeTool: 'Bash', input: {} }).valid).toBe(true);
+    expect(
+      eventValidator.validate({
+        ...base,
+        moment: 'before-tool',
+        tool: 'shell',
+        nativeTool: 'Bash',
+        input: {},
+      }).valid,
+    ).toBe(true);
     expect(eventValidator.validate({ ...base, version: 2 }).valid).toBe(false);
   });
   it('allows unknown answer fields but rejects invalid known fields', () => {
     expect(answerValidator.validate({}).valid).toBe(true);
-    expect(answerValidator.validate({ decision: 'block', reason: 'No', extra: true }).valid).toBe(true);
+    expect(answerValidator.validate({ decision: 'block', reason: 'No', extra: true }).valid).toBe(
+      true,
+    );
     expect(answerValidator.validate({ decision: 'ask' }).valid).toBe(false);
     expect(answerValidator.validate({ context: 10 }).valid).toBe(false);
   });

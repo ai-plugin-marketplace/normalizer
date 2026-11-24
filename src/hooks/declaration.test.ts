@@ -17,10 +17,13 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-hooks-'));
   write('handlers/guard.sh', '#!/bin/sh\nexit 0\n');
 });
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
 
 const declaration = (body: string) => `version: 1\nhooks:\n  guard:\n${body}\n`;
-const valid = '    moment: before-tool\n    tools: [shell]\n    handler: ./handlers/guard.sh\n    powers: [block]';
+const valid =
+  '    moment: before-tool\n    tools: [shell]\n    handler: ./handlers/guard.sh\n    powers: [block]';
 
 describe('portable hook source (§6.3, §6.7)', () => {
   it('accepts an ordered version 1 declaration with a valid handler', () => {
@@ -36,7 +39,10 @@ describe('portable hook source (§6.3, §6.7)', () => {
     ['unknown power', valid.replace('[block]', '[invent]')],
     ['unsupported power', valid.replace('[block]', '[change-input]')],
     ['unsupported moment', valid.replace('before-tool', 'after-tool')],
-    ['session start block', valid.replace('before-tool', 'session-start').replace('    tools: [shell]\n', '')],
+    [
+      'session start block',
+      valid.replace('before-tool', 'session-start').replace('    tools: [shell]\n', ''),
+    ],
     ['missing tool matcher', valid.replace('    tools: [shell]\n', '')],
     ['unknown matcher', valid.replace('[shell]', '[web]')],
     ['missing handler', valid.replace('./handlers/guard.sh', './handlers/missing')],
@@ -53,7 +59,10 @@ describe('portable hook source (§6.3, §6.7)', () => {
 
   it('rejects a handler symlink that escapes the plugin', () => {
     fs.symlinkSync('/bin/sh', path.join(root, 'handlers', 'external'));
-    write('hooks/hooks.yaml', declaration(valid.replace('./handlers/guard.sh', './handlers/external')));
+    write(
+      'hooks/hooks.yaml',
+      declaration(valid.replace('./handlers/guard.sh', './handlers/external')),
+    );
     expect(readHookSource(root, 'example').findings[0]?.code).toBe('hook-declaration-invalid');
   });
 
@@ -62,7 +71,8 @@ describe('portable hook source (§6.3, §6.7)', () => {
     expect(readHookSource(root, 'example').findings[0]?.code).toBe('hook-legacy-source');
     write('hooks/hooks.yaml', declaration(valid));
     expect(readHookSource(root, 'example').findings[0]).toMatchObject({
-      code: 'hook-source-conflict', severity: 'hard',
+      code: 'hook-source-conflict',
+      severity: 'hard',
     });
   });
 });

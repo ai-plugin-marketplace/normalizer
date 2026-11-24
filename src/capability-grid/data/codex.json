@@ -17,9 +17,7 @@
         "scopes": {
           "project": {
             "implementation": "native",
-            "fidelity": [
-              "weaker"
-            ],
+            "fidelity": ["weaker"],
             "mechanism": "The policy removes the skill from implicit selection but does not hide its file: a project skill lives in the workspace, where the agent can find and follow it by searching.",
             "evidence": [
               {
@@ -89,9 +87,7 @@
       },
       "agentOnly": {
         "implementation": "unavailable",
-        "fidelity": [
-          "omitted"
-        ],
+        "fidelity": ["omitted"],
         "mechanism": "The documented `agents/openai.yaml` policy has no setting that hides a skill from explicit `$name` invocation.",
         "evidence": [
           {
@@ -712,10 +708,7 @@
             },
             {
               "tool": "apply_patch",
-              "aliases": [
-                "Edit",
-                "Write"
-              ]
+              "aliases": ["Edit", "Write"]
             },
             {
               "pattern": "mcp__.*",
@@ -723,9 +716,7 @@
             },
             {
               "tool": "spawn_agent",
-              "aliases": [
-                "Agent"
-              ],
+              "aliases": ["Agent"],
               "note": "The one other local function tool the documentation names. Other local function tools use the same hook path but are not named, so they are not recorded."
             }
           ],
@@ -845,10 +836,7 @@
             },
             {
               "tool": "apply_patch",
-              "aliases": [
-                "Edit",
-                "Write"
-              ],
+              "aliases": ["Edit", "Write"],
               "coversFailedCalls": false,
               "evidence": [
                 {
@@ -884,9 +872,7 @@
             },
             {
               "tool": "spawn_agent",
-              "aliases": [
-                "Agent"
-              ],
+              "aliases": ["Agent"],
               "note": "The one other local function tool the documentation names. Other local function tools use the same hook path but are not named, so they are not recorded.",
               "coversFailedCalls": "unknown",
               "evidence": [
@@ -949,10 +935,7 @@
             },
             {
               "tool": "apply_patch",
-              "aliases": [
-                "Edit",
-                "Write"
-              ],
+              "aliases": ["Edit", "Write"],
               "note": "The `PostToolUse` section says `continue: false` replaces the tool result with the feedback text, and the code-mode table is not limited to Bash; its `decision: \"block\"` example names a Bash command only. Not yet evaluated for this tool.",
               "evidence": [
                 {
@@ -985,9 +968,7 @@
             },
             {
               "tool": "spawn_agent",
-              "aliases": [
-                "Agent"
-              ],
+              "aliases": ["Agent"],
               "note": "The `PostToolUse` section says `continue: false` replaces the tool result with the feedback text, and the code-mode table is not limited to Bash; its `decision: \"block\"` example names a Bash command only. Not yet evaluated for this tool.",
               "evidence": [
                 {

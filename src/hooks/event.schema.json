@@ -16,6 +16,18 @@
     "input": { "type": "object" }
   },
   "allOf": [
-    { "if": { "properties": { "moment": { "const": "before-tool" } } }, "then": { "required": ["tool", "nativeTool", "input"] }, "else": { "not": { "anyOf": [{ "required": ["tool"] }, { "required": ["nativeTool"] }, { "required": ["input"] }] } } }
+    {
+      "if": { "properties": { "moment": { "const": "before-tool" } } },
+      "then": { "required": ["tool", "nativeTool", "input"] },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["tool"] },
+            { "required": ["nativeTool"] },
+            { "required": ["input"] }
+          ]
+        }
+      }
+    }
   ]
 }

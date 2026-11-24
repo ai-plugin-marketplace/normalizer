@@ -3,10 +3,15 @@ import { escapeForShSingleQuotes } from '../shell-quoting.js';
 import type { PortableHook } from './declaration.js';
 
 /** Host-specific hooks and documented context limits consumed by the dispatcher. */
-export type FrontDoorConfig = Readonly<Record<string, {
-  readonly hooks: readonly PortableHook[];
-  readonly limits?: Readonly<Record<string, number>>;
-}>>;
+export type FrontDoorConfig = Readonly<
+  Record<
+    string,
+    {
+      readonly hooks: readonly PortableHook[];
+      readonly limits?: Readonly<Record<string, number>>;
+    }
+  >
+>;
 
 /** Render a self-contained dispatcher; handler paths and arguments are data, never shell code. */
 export function renderFrontDoor(config: FrontDoorConfig): string {
@@ -52,7 +57,7 @@ run_one() {
   timeout=\x24(printf '%s' "\x24item" | jq -r '.timeout')
   "\x24root/\x24handler" < "\x24tmp/event" > "\x24tmp/out.\x24index" 2> "\x24tmp/err.\x24index" &
   child=\x24!
-  ( sleep "\x24timeout"; kill "\x24child" 2>/dev/null ) >/dev/null 2>&1 &
+  ( sleep "\x24timeout"; kill -KILL "\x24child" 2>/dev/null ) >/dev/null 2>&1 &
   timer=\x24!
   wait "\x24child"
   status=\x24?
@@ -68,15 +73,15 @@ i=0
 while [ "\x24i" -lt "\x24count" ]; do
   item=\x24(jq -c ".[\x24i]" "\x24tmp/hooks")
   id=\x24(printf '%s' "\x24item" | jq -r '.id')
-  if [ "\x24(cat "\x24tmp/status.\x24i")" = 0 ] && jq -e --argjson hook "\x24item" '
-    type == "object" and
+  if [ "\x24(cat "\x24tmp/status.\x24i")" = 0 ] && jq -se --argjson hook "\x24item" '
+    length == 1 and (.[0] | type == "object" and
     (if has("decision") then (.decision == "allow" or .decision == "block") else true end) and
     (if has("reason") then (.reason | type == "string") else true end) and
     (if has("context") then (.context | type == "string") else true end) and
     (if .decision == "block" then (\x24hook.powers | index("block")) != null else true end) and
-    (if (.context // "") != "" then (\x24hook.powers | index("add-context")) != null else true end)
+    (if (.context // "") != "" then (\x24hook.powers | index("add-context")) != null else true end))
   ' "\x24tmp/out.\x24i" >/dev/null 2>&1; then
-    answer=\x24(jq -c '{decision: (.decision // "allow"), reason: (.reason // ""), context: (.context // "")}' "\x24tmp/out.\x24i")
+    answer=\x24(jq -sc '.[0] | {decision: (.decision // "allow"), reason: (.reason // ""), context: (.context // "")}' "\x24tmp/out.\x24i")
   else
     printf 'hook %s failed or returned an invalid answer\\n' "\x24id" >&2
     if printf '%s' "\x24item" | jq -e '.powers | index("block") != null' >/dev/null; then
