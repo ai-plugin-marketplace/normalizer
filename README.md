@@ -85,7 +85,8 @@ relocates or removes each key an author wrote, as the host requires:
 - An existing `agents/openai.yaml` keeps its other content. Each file is written at most once per
   host, also when the declared audience changes it too.
 - `disable-model-invocation` is read as Claude Code reads a boolean field: `yes`, `on` and `1` state
-  true, `no`, `off` and `0` state false, in any letter case. Any other value is kept with a warning.
+  true, `no`, `off` and `0` state false, in any letter case. Any other value, including another
+  spelling of those numbers such as `1.0`, is kept with a warning.
 - If the existing `agents/openai.yaml` itself states `policy.allow_implicit_invocation: true`, that
   file is the statement about Codex: it is kept, `disable-model-invocation` is not carried over, and
   a `skill-audience-conflict` warning names both. A declared `audience: user` overrides the file.
@@ -98,7 +99,12 @@ relocates or removes each key an author wrote, as the host requires:
     is left out of that host and the build fails for it with a `hard` finding;
   - where a host keeps the key but does not read it, the restriction does not apply there, and a
     `skill-frontmatter-unenforced` warning says so. On Codex that is `paths`, `disallowed-tools` and
-    `user-invocable: false`.
+    `user-invocable: false`. A `paths` or `disallowed-tools` key with no value or an empty list
+    restricts nothing and is not reported;
+  - where a skill also declares an `audience` of `user` or `agent`, the host is built from that
+    declaration. An invocation key the host does not read is then not reported when it restricts
+    the skill to the declared audience, and is a `skill-audience-conflict` warning when it restricts
+    it to the other one (`audience: user` with `user-invocable: false` on Codex).
 - No host this package builds for removes a key today.
 - For Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills, the keys are left as written.
 

@@ -713,17 +713,157 @@ describe('author input never makes the transform throw', () => {
   });
 });
 
-describe('a declared audience supersedes a hand-written invocation key a host does not read', () => {
-  // The host is built from the declaration, and the audience outcome reports how it fared.
-  it.each(['audience: user\n', 'audience: agent\naudience-fallback: widen\n'])(
-    'does not warn about user-invocable: false on Codex beside %j',
-    (declared) => {
-      expect(project('codex', skill(`${declared}user-invocable: false\n`)).findings).toEqual([]);
+describe('a hand-written invocation key a host does not read, beside a declared audience', () => {
+  // The key says what the declaration says: the host is built from the declaration, and the
+  // audience outcome reports how it fared.
+  it('does not warn where the key restricts the skill to the declared audience', () => {
+    const result = project(
+      'codex',
+      skill('audience: agent\naudience-fallback: widen\nuser-invocable: false\n'),
+    );
+    expect(result.findings).toEqual([]);
+  });
+
+  // The key keeps the user out; on Codex, which does not read it, the user can invoke the skill.
+  it.each(['false', 'no', '0'])(
+    'warns where user-invocable: %s contradicts a declared user-only audience, on Codex alone',
+    (value) => {
+      const source = skill(`audience: user\nuser-invocable: ${value}\n`);
+      const result = project('codex', source);
+      expect(result.skill).toBe(source);
+      expect(result.findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
+        ['soft', 'skill-audience-conflict', 'ops'],
+      ]);
+      const message = result.findings[0]?.message ?? '';
+      expect(message).toContain('skill "deploy" on Codex');
+      expect(message).toContain('"user-invocable"');
+      expect(message).toContain('declared audience is user');
     },
   );
+
+  it('does not warn for user-invocable: true beside a declared user-only audience', () => {
+    expect(project('codex', skill('audience: user\nuser-invocable: true\n')).findings).toEqual([]);
+  });
 
   it('still warns about a key that restricts something else', () => {
     const result = project('codex', skill('audience: user\npaths: "src/**"\n'));
     expect(result.findings.map((f) => f.code)).toEqual(['skill-frontmatter-unenforced']);
+  });
+});
+
+describe('the conflict messages name a file that exists where the author looks', () => {
+  it('a relocated key on an agent-only skill names the file beside the skill, not a source path', () => {
+    // A widened skill's directory is renamed in the output, so its source path is not there.
+    const result = project(
+      'codex',
+      skill('audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n'),
+    );
+    const message = result.findings[0]?.message ?? '';
+    expect(message).toContain('agents/openai.yaml beside the skill');
+    expect(message).not.toContain('skills/deploy/');
+  });
+
+  it('a hand-written policy file that wins is named by its source path, the file to edit', () => {
+    const result = project(
+      'codex',
+      skill('disable-model-invocation: true\n', {
+        kind: 'file',
+        content: 'policy:\n  allow_implicit_invocation: true\n',
+      }),
+    );
+    expect(result.findings[0]?.message).toContain('skills/deploy/agents/openai.yaml');
+  });
+
+  it('an invalid policy file is described in one clause, with no trailing colon', () => {
+    const result = project(
+      'codex',
+      skill('disable-model-invocation: true\n', { kind: 'file', content: 'policy: [unclosed\n' }),
+    );
+    const message = result.findings[0]?.message ?? '';
+    expect(message).toMatch(/is not valid YAML: [^\n]*[^:\s], so the frontmatter key/);
+  });
+});
+
+describe('a hand-written policy stated through an alias (Codex resolves aliases)', () => {
+  it('wins over the relocated key like a literal true', () => {
+    const source = skill('disable-model-invocation: true\n', {
+      kind: 'file',
+      content: 'x: &t true\npolicy:\n  allow_implicit_invocation: *t\n',
+    });
+    const result = project('codex', source);
+    expect(result.skill).toBe(source);
+    expect(result.findings.map((f) => f.code)).toEqual(['skill-audience-conflict']);
+  });
+});
+
+// Claude Code documents `1` and `0`; other spellings of those numbers are not documented booleans.
+describe('numbers that are not spelled 1 or 0', () => {
+  it.each(['1.0', '0x1', '+1', '0.0', '-0', '0x0', '0o0'])(
+    'keeps disable-model-invocation: %s on Codex with a warning, as an unknown value',
+    (value) => {
+      const source = skill(`disable-model-invocation: ${value}\n`);
+      const result = project('codex', source);
+      expect(result.skill).toBe(source);
+      expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
+        ['soft', 'schema-invalid'],
+      ]);
+    },
+  );
+
+  it.each(['0.0', '-0', '0x0'])(
+    'does not read user-invocable: %s as false-or-true: it counts as a restriction',
+    (value) => {
+      const result = project('codex', skill(`user-invocable: ${value}\n`));
+      expect(result.findings.map((f) => f.code)).toEqual(['skill-frontmatter-unenforced']);
+    },
+  );
+
+  it.each(['0.0', '-0'])(
+    'does not read disable-model-invocation: %s as "no restriction" where the key is removed',
+    (value) => {
+      const result = project('claude-ai-chat', skill(`disable-model-invocation: ${value}\n`));
+      expect(result.findings.map((f) => f.severity)).toEqual(['hard']);
+    },
+  );
+});
+
+// A key with no value, or an empty list, names no path and no tool: it restricts nothing.
+describe('paths and disallowed-tools that hold nothing', () => {
+  it.each([
+    'paths:\n',
+    'paths: []\n',
+    'paths: ""\n',
+    'disallowed-tools:\n',
+    'disallowed-tools: []\n',
+  ])(
+    '%j is not a restriction: no warning on Codex, and only a soft removal on Claude.ai',
+    (line) => {
+      expect(project('codex', skill(line)).findings).toEqual([]);
+      const removed = project('claude-ai-chat', skill(line));
+      expect(removed.findings.map((f) => [f.severity, f.code])).toEqual([
+        ['soft', 'skill-frontmatter-removed'],
+      ]);
+      expect(removed.skill.leftOutFindings).toBeUndefined();
+    },
+  );
+
+  it('a list with an entry is a restriction', () => {
+    expect(project('codex', skill('paths: ["src/**"]\n')).findings.map((f) => f.code)).toEqual([
+      'skill-frontmatter-unenforced',
+    ]);
+  });
+});
+
+// "One outcome per authored feature and subject": no two keys of a skill share a subject.
+describe('keys that are written alike', () => {
+  it('gives a quoted "1" and a plain 1 different subjects', () => {
+    const result = project('claude-ai-chat', skill('"1": a\n1: b\n'));
+    expect(result.outcomes.map((o) => o.subject)).toEqual(['deploy#1', 'deploy#1 (2)']);
+    expect(keys(result)).toEqual(['name', 'description']);
+  });
+
+  it('names an alias used as a key by the alias', () => {
+    const result = project('claude-ai-chat', skill('metadata:\n  k: &k owner\n*k : ops\n'));
+    expect(result.outcomes.map((o) => o.subject)).toEqual(['deploy#*k']);
   });
 });

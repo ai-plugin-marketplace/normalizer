@@ -41,7 +41,7 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
  */
 
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isAlias, isMap, isScalar, parseDocument } from 'yaml';
 
 import { skillSupport } from '../capability-grid/lookup.js';
 import type { SkillFeature } from '../capability-grid/lookup.js';
@@ -52,7 +52,7 @@ import type { FeatureOutcome } from '../outcome-report.js';
 import type { FidelityOutcome } from '../outcome.js';
 import type { SkillAudienceDeclaration, SkillAudienceFallback } from './audience.js';
 import { readClaudeCodeBoolean } from './claude-code-boolean.js';
-import { frontmatterValues, removeFrontmatterKey, renderSkillFile } from './skill-file.js';
+import { removeFrontmatterKey, renderSkillFile } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
 /** The feature identifier under which audience outcomes are reported. */
@@ -459,7 +459,8 @@ export function codexPolicyFileContent(
   if (firstError !== undefined) {
     // The library's message continues with the offending lines and a caret under the position;
     // only its first line reads as part of a sentence.
-    return { problem: `is not valid YAML: ${firstError.message.split('\n')[0] ?? ''}` };
+    const firstLine = (firstError.message.split('\n')[0] ?? '').replace(/:\s*$/, '');
+    return { problem: `is not valid YAML: ${firstLine}` };
   }
   if (document.contents !== null && !isMap(document.contents)) {
     return { problem: 'does not hold a mapping of keys at its top level' };
@@ -491,7 +492,10 @@ export function statedImplicitInvocation(existing: string): boolean | undefined 
   const document = parseDocument(existing.startsWith(BOM) ? existing.slice(BOM.length) : existing);
   if (document.errors.length > 0 || !isMap(document.contents)) return undefined;
   if (!isMap(document.get('policy', true))) return undefined;
-  const stated: unknown = document.getIn(['policy', 'allow_implicit_invocation']);
+  // Codex's reader resolves an alias, so a value given through one is a statement too.
+  const node: unknown = document.getIn(['policy', 'allow_implicit_invocation'], true);
+  const resolved = isAlias(node) ? node.resolve(document) : node;
+  const stated: unknown = isScalar(resolved) ? resolved.value : undefined;
   return typeof stated === 'boolean' ? stated : undefined;
 }
 
@@ -548,7 +552,13 @@ function authoredRestrictionFindings(
 ): Finding[] {
   const { declaration } = skill;
   if (declaration === undefined) return [];
-  const values = frontmatterValues(skill.file);
+  const { frontmatter } = skill.file;
+  /** The key's value node, following an alias, so that its spelling can be read. */
+  const valueNode = (key: string): unknown => {
+    if (frontmatter === undefined) return undefined;
+    const node: unknown = frontmatter.get(key, true);
+    return isAlias(node) ? node.resolve(frontmatter) : node;
+  };
   const restrictingLabel = HOST_LABELS[AUTHORED_RESTRICTIONS_HOST];
   const onRestrictingHost =
     audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
@@ -556,7 +566,7 @@ function authoredRestrictionFindings(
 
   const findings: Finding[] = [];
   for (const { key, value, restrictsTo } of AUTHORED_RESTRICTIONS) {
-    if (readClaudeCodeBoolean(values[key]) !== value || declaration.audience === restrictsTo) {
+    if (readClaudeCodeBoolean(valueNode(key)) !== value || declaration.audience === restrictsTo) {
       continue;
     }
     const stated = `${key}: ${String(value)}`;

@@ -243,6 +243,8 @@ describe('Codex: a hand-written disable-model-invocation (§5.3)', () => {
     ]);
     expect(result.findings[1]?.message).toContain('skill "triage" on Codex');
     expect(result.findings[1]?.message).toContain('declared audience is agent');
+    // The skill's directory is renamed in the output, so no source path is named.
+    expect(result.findings[1]?.message).not.toContain('skills/triage/');
     const out = apply(result);
     expect(out.exists('skills/triage')).toBe(false);
     expect(out.read('skills/agent-only-triage/SKILL.md')).toBe(

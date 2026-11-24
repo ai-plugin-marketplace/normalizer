@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
+import { parse, parseDocument } from 'yaml';
 
 import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 
@@ -48,6 +48,29 @@ describe('readClaudeCodeBoolean', () => {
       expect(readClaudeCodeBoolean(yamlValue(text))).toBeUndefined();
     },
   );
+
+  // Given the YAML node, a number counts only when it is spelled as the page spells it.
+  describe('given the scalar node', () => {
+    const node = (text: string): unknown => parseDocument(`key: ${text}\n`).get('key', true);
+
+    it.each([
+      ['1', true],
+      ['0', false],
+      ['true', true],
+      ['No', false],
+      ['"1"', true],
+      ['"off"', false],
+    ])('reads %s as %s', (text, expected) => {
+      expect(readClaudeCodeBoolean(node(text))).toBe(expected);
+    });
+
+    it.each(['1.0', '0.0', '0x1', '0x0', '+1', '-0', '0o1', '1e0', '2'])(
+      'does not read %s, another spelling or another number, as a boolean',
+      (text) => {
+        expect(readClaudeCodeBoolean(node(text))).toBeUndefined();
+      },
+    );
+  });
 
   it('does not read a missing value as a boolean', () => {
     expect(readClaudeCodeBoolean(undefined)).toBeUndefined();

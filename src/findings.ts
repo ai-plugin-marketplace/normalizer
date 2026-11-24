@@ -58,7 +58,8 @@
  *   on the targeted host where it has an effect. Always `soft`. The cases are:
  *   the key and the declared audience together leave nobody able to invoke the skill on Claude
  *   Code; the key, carried to another host's own form, restricts the skill there to the other
- *   audience than the declared one; a hand-written `agents/openai.yaml` states
+ *   audience than the declared one; the key restricts the skill to the other audience than the
+ *   declared one on a host that does not read it, where the declared audience is what applies; a hand-written `agents/openai.yaml` states
  *   `policy.allow_implicit_invocation: true` against a `disable-model-invocation` key, and the file
  *   is kept as the statement about Codex; and, on a target the unified model does not cover yet,
  *   a restriction that Claude Code applies through the key is absent.

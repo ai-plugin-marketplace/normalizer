@@ -36,7 +36,7 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
  */
 
-import { isAlias, isMap, isNode, isScalar } from 'yaml';
+import { isAlias, isMap, isNode, isScalar, isSeq } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 import { frontmatterHandling } from '../capability-grid/lookup.js';
@@ -71,9 +71,12 @@ const SKILL_FRONTMATTER_FEATURE = 'skills.frontmatter';
  * - `disable-model-invocation`: keeps the agent from invoking the skill, unless it states false.
  * - `user-invocable`: keeps the user from invoking the skill, unless it states true.
  *
- * The last two are Claude Code boolean fields and are read as Claude Code reads them. Any value
- * that does not state the documented default counts, including one that is not a boolean at all:
- * what the author meant is then unknown, and the safe reading is that a restriction was meant.
+ * The first two restrict nothing when they hold no value or an empty list. The last two are
+ * Claude Code boolean fields and are read as Claude Code reads them. Any value that does not state
+ * the documented default counts, including one that is not a boolean at all: what the author meant
+ * is then unknown, and the safe reading is that a restriction was meant.
+ *
+ * Each predicate takes the value's YAML node, with an alias already followed.
  *
  * `allowed-tools` is not one of them. It pre-approves tools, so without it a skill asks for
  * permission more often: taking it out is the safe direction, and only configures the skill.
@@ -82,17 +85,28 @@ const RESTRICTING_KEYS: ReadonlyMap<string, (value: unknown) => boolean> = new M
   string,
   (value: unknown) => boolean
 >([
-  ['disallowed-tools', () => true],
-  ['paths', () => true],
+  ['disallowed-tools', (value) => !statesNothing(value)],
+  ['paths', (value) => !statesNothing(value)],
   ['disable-model-invocation', (value) => readClaudeCodeBoolean(value) !== false],
   ['user-invocable', (value) => readClaudeCodeBoolean(value) !== true],
 ]);
 
+/** Whether a value node holds nothing: no value, an empty string or an empty list. */
+function statesNothing(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (isScalar(value)) return value.value === null || value.value === '';
+  return isSeq(value) && value.items.length === 0;
+}
+
 /**
  * The restricting keys that say who may invoke a skill, which is what a declared audience says in
- * host-neutral terms.
+ * host-neutral terms, each with the audience it restricts the skill to and whom it keeps out.
  */
-const AUDIENCE_KEYS: ReadonlySet<string> = new Set(['disable-model-invocation', 'user-invocable']);
+const AUDIENCE_KEYS: ReadonlyMap<string, { restrictsTo: 'user' | 'agent'; keepsOut: string }> =
+  new Map([
+    ['disable-model-invocation', { restrictsTo: 'user', keepsOut: 'agent' }],
+    ['user-invocable', { restrictsTo: 'agent', keepsOut: 'user' }],
+  ]);
 
 /**
  * How a relocated key is written on a host.
@@ -145,20 +159,37 @@ export interface SkillFrontmatterResult {
 
 /**
  * How a top-level key is named in lookups and reports. A key is normally a plain string. One that
- * is not is named as the author wrote it when it is a scalar (`1`, `~`, `true`), and by its JSON
- * form when it is a collection (`["a","b"]`). No grid entry lists such a key, so it follows the
- * host's rule for unlisted keys.
+ * is not is named as the author wrote it when it is a scalar (`1`, `~`, `true`) or an alias (`*k`),
+ * and by its JSON form when it is a collection (`["a","b"]`). No grid entry lists such a key, so it
+ * follows the host's rule for unlisted keys.
  */
 function keyName(pair: Pair): string {
   const { key } = pair;
+  if (isAlias(key)) return `*${key.source}`;
   if (isScalar(key)) return typeof key.value === 'string' ? key.value : (key.source ?? String(key));
   return JSON.stringify(isNode(key) ? key.toJSON() : key);
 }
 
-/** A key's value as plain data when it is a scalar, following an alias; otherwise its node. */
-function plainValue(frontmatter: Document, pair: Pair): unknown {
-  const node = isAlias(pair.value) ? pair.value.resolve(frontmatter) : pair.value;
-  return isScalar(node) ? node.value : node;
+/**
+ * The name each top-level entry is reported under, unique within the skill. Two different keys can
+ * be written alike (a quoted `"1"` and a plain `1`); a later one is told apart by its position
+ * among them, as in `1 (2)`, so that no two outcomes of a skill share a subject.
+ */
+function reportNames(pairs: readonly Pair[]): Map<Pair, string> {
+  const seen = new Map<string, number>();
+  const names = new Map<Pair, string>();
+  for (const pair of pairs) {
+    const name = keyName(pair);
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    names.set(pair, count === 1 ? name : `${name} (${String(count)})`);
+  }
+  return names;
+}
+
+/** A key's value node, following an alias. */
+function valueNode(frontmatter: Document, pair: Pair): unknown {
+  return isAlias(pair.value) ? pair.value.resolve(frontmatter) : pair.value;
 }
 
 /**
@@ -237,8 +268,12 @@ export function projectFrontmatterForHost(
   };
 
   const pairs = isMap(copy.contents) ? [...copy.contents.items] : [];
+  const names = reportNames(pairs);
   for (const pair of pairs) {
     const key = keyName(pair);
+    // What the key is called in an outcome's subject; it differs from `key` only for a later one
+    // of two keys that are written alike.
+    const reported = names.get(pair) ?? key;
     const isPlainKey = isScalar(pair.key) && typeof pair.key.value === 'string';
     if (isPlainKey && (SOURCE_KEYS as readonly string[]).includes(key)) continue;
     const answer = frontmatterHandling(grid, host, key, EMITTED_SKILL_SCOPE);
@@ -246,32 +281,46 @@ export function projectFrontmatterForHost(
       unrecordedKeys.push(key);
       continue;
     }
-    const value = plainValue(copy, pair);
+    const value = valueNode(copy, pair);
     const restricts = isPlainKey && RESTRICTING_KEYS.get(key)?.(value) === true;
 
     if (answer.handling === 'emit') {
       // A listed key is one the host reads. An unlisted one is kept in a file where the host
-      // ignores it, which has the effect of removing it. Where the skill declares who may invoke
-      // it, that declaration, not a hand-written invocation key, is what the host is built from,
-      // and the audience transform reports how it fared.
-      const supersededByDeclaration = AUDIENCE_KEYS.has(key) && declaration.audience !== 'both';
-      if (restricts && answer.basis === 'unlisted' && !supersededByDeclaration) {
-        findings.push(
-          finding(
-            'soft',
-            'skill-frontmatter-unenforced',
-            `the frontmatter key "${key}" restricts the skill, but ${label} does not read it, so the restriction does not apply there`,
-            `confirm the skill may be used on ${label} without that restriction, or stop targeting ${label} with this plugin`,
-          ),
-        );
+      // ignores it, which has the effect of removing it.
+      if (!restricts || answer.basis !== 'unlisted') continue;
+      // Where the skill declares who may invoke it, the host is built from that declaration. An
+      // invocation key that restricts the skill to the declared audience says the same thing, and
+      // the audience transform reports how it fared. One that restricts it to the other audience
+      // contradicts the declaration, and on this host the declaration is what holds.
+      const audienceKey = AUDIENCE_KEYS.get(key);
+      if (audienceKey !== undefined && declaration.audience !== 'both') {
+        if (audienceKey.restrictsTo !== declaration.audience) {
+          findings.push(
+            finding(
+              'soft',
+              'skill-audience-conflict',
+              `the frontmatter key "${key}" keeps the ${audienceKey.keepsOut} from invoking the skill, but its declared audience is ${declaration.audience}; ${label} does not read the key, so the declared audience is what applies there and the ${audienceKey.keepsOut} is not kept out by it`,
+              `remove "${key}", or change audience to match it`,
+            ),
+          );
+        }
+        continue;
       }
+      findings.push(
+        finding(
+          'soft',
+          'skill-frontmatter-unenforced',
+          `the frontmatter key "${key}" restricts the skill, but ${label} does not read it, so the restriction does not apply there`,
+          `confirm the skill may be used on ${label} without that restriction, or stop targeting ${label} with this plugin`,
+        ),
+      );
       continue;
     }
 
     if (answer.handling === 'remove') {
       if (restricts) {
         fail(
-          key,
+          reported,
           finding(
             'hard',
             'skill-frontmatter-removed',
@@ -290,7 +339,7 @@ export function projectFrontmatterForHost(
       removeFrontmatterPair(copy, pair);
       fileEdited = true;
       findings.push(removed);
-      outcomes.push(unavailable(key, removed));
+      outcomes.push(unavailable(reported, removed));
       continue;
     }
 
@@ -322,7 +371,7 @@ export function projectFrontmatterForHost(
 
     if (policyFile.kind === 'unusable') {
       fail(
-        key,
+        reported,
         finding(
           'hard',
           'source-unreadable',
@@ -354,7 +403,7 @@ export function projectFrontmatterForHost(
     const policy = codexPolicyFileContent(existing);
     if ('problem' in policy) {
       fail(
-        key,
+        reported,
         finding(
           'hard',
           // Content the host's format rejects, as opposed to a file that cannot be used at all.
@@ -370,13 +419,18 @@ export function projectFrontmatterForHost(
     }
     removeFrontmatterPair(copy, pair);
     fileEdited = true;
-    outcomes.push({ ...outcomeBase(key), implementation: 'native', fidelity: [], findings: [] });
+    outcomes.push({
+      ...outcomeBase(reported),
+      implementation: 'native',
+      fidelity: [],
+      findings: [],
+    });
     if (declaration.audience === 'agent') {
       findings.push(
         finding(
           'soft',
           'skill-audience-conflict',
-          `the frontmatter key "${key}" is carried to ${policyPath} as policy.allow_implicit_invocation: false, which keeps the agent from invoking the skill, but its declared audience is agent; only the user can then invoke it there`,
+          `the frontmatter key "${key}" is carried to ${CODEX_POLICY_FILE} beside the skill as policy.allow_implicit_invocation: false, which keeps the agent from invoking the skill, but its declared audience is agent; only the user can then invoke it there`,
           `remove "${key}", or change audience to match it`,
         ),
       );

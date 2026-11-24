@@ -515,7 +515,25 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     expect(hostFor(hosts, 'claude').findings.map((f) => [f.severity, f.code])).toEqual([
       ['soft', 'skill-audience-conflict'],
     ]);
-    expect(hostFor(hosts, 'codex').findings).toEqual([]);
+    // Codex does not read the key: the user, whom it would keep out, can invoke the skill there.
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
+    expect(codex.findings[0]?.message).toContain('skill "deploy" on Codex');
+    expect(codex.findings[0]?.message).toContain('"user-invocable"');
+  });
+
+  it('reports that contradiction on Codex when Codex is the only target', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\nuser-invocable: false\n'),
+    );
+    const { hosts } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(hostFor(hosts, 'codex').findings.map((f) => [f.severity, f.code])).toEqual([
+      ['soft', 'skill-audience-conflict'],
+    ]);
   });
 
   describe('a hand-written disable-model-invocation: true with no audience (§4.1)', () => {
