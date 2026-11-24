@@ -77,8 +77,13 @@ compaction (section 5.4). On Claude Code, each invoked skill body is truncated t
 all of them together are capped at 25,000, the oldest dropped first.
 
 `frontmatter.unlisted` is `emit` or `remove`. On Claude.ai it is `remove`, because a skill upload
-accepts only a fixed set of keys; on Claude Code it is `emit`. Where the host's treatment of other
-keys is not established, `unlisted` is absent and the lookup gives no answer for an unlisted key.
+accepts only a fixed set of keys. On Claude Code and Codex it is `emit`: both ignore a key they do
+not read, without an error. Where the host's treatment of other keys is not established, `unlisted`
+is absent and the lookup gives no answer for an unlisted key; a build then keeps the key and warns.
+
+`frontmatter.keys` lists the keys a host reads, and the keys a build must relocate or remove. A
+relocation's `target` is prose; how it is written belongs to the transform, which refuses a
+relocation it does not know.
 
 ## Hooks
 
