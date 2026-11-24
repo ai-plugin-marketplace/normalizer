@@ -63,6 +63,12 @@ function containingText(value: string): unknown {
 }
 
 describe('manifest loading', () => {
+  it('accepts absent optional metadata and an author without a name', () => {
+    writeManifest();
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([]);
+    writeManifest({ author: {} });
+    expect(validateOpenPluginsPlugin(tmpDir)).toEqual([]);
+  });
   it('requires a root manifest, including when only the former path exists', () => {
     writeFile('.plugin/plugin.json', '{"name":"example"}');
     // spec 1.0.0 §4.1(2), §5.1: only root plugin.json can be the manifest.

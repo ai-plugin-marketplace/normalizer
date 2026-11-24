@@ -23,7 +23,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import type { Finding } from '../findings.js';
-import { isContainedPackagePath } from '../targets/open-plugins/mcp.js';
+import { isContainedPackagePath } from '../targets/agent-plugins-mcp.js';
 import { CODEX_POLICY_FILE, renderHostSkillFile } from './audience-transform.js';
 import type { CodexPolicyFileSource, SourceSkill } from './audience-transform.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
