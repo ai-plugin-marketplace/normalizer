@@ -8,6 +8,7 @@
  * @see docs/specs/architecture.md §10 (validation contract)
  * @see docs/specs/architecture.md §8.1 (Finding, FindingCode types)
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/plugins/skill-evaluator/
+ * @see https://kiro.dev/docs/mcp/configuration/ (Kiro mcp.json server shapes)
  */
 
 import * as fs from 'node:fs';
@@ -353,6 +354,28 @@ describe('validateKiroPlugin', () => {
       const [finding] = findings as [Finding];
       expect(finding.severity).toBe('hard');
       expect(finding.code).toBe('schema-invalid');
+    });
+
+    it('returns zero findings for a mcp.json with a remote server (regression: url servers were rejected)', () => {
+      writeFile(tmpDir, 'POWER.md', VALID_POWER_MD(path.basename(tmpDir)));
+      writeFile(
+        tmpDir,
+        'mcp.json',
+        JSON.stringify({
+          mcpServers: {
+            'api-server': {
+              url: 'https://api.example.com/mcp',
+              headers: { Authorization: 'Bearer ${API_TOKEN}' },
+              oauth: { clientId: 'your-client-id' },
+              disabledTools: ['delete_file'],
+            },
+          },
+        }),
+      );
+
+      const findings = validateKiroPlugin(tmpDir);
+
+      expect(findings).toHaveLength(0);
     });
 
     it('returns zero findings for a valid mcp.json with populated server entries', () => {

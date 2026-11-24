@@ -9,6 +9,7 @@
  * @see /plugins/skill-evaluator/mcp.json        (real Kiro mcp.json example)
  * @see src/build-standalone.ts#buildKiroAgentJson (agent config shape reference)
  * @see docs/specs/architecture.md §9.4, §12.2   (schemaVersion reserved field)
+ * @see https://kiro.dev/docs/mcp/configuration/ (Kiro mcp.json: local and remote servers)
  */
 
 import { describe, expect, it } from 'vitest';
@@ -180,6 +181,150 @@ describe('kiroMcpConfigSchema', () => {
       },
     });
     expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// kiroMcpConfigSchema — local and remote servers per Kiro's MCP configuration reference
+// ---------------------------------------------------------------------------
+
+/** Parses a config holding the single server entry `server` under the name `s`. */
+function parseServer(server: unknown) {
+  return kiroMcpConfigSchema.safeParse({ mcpServers: { s: server } });
+}
+
+describe('kiroMcpConfigSchema server entries (Kiro MCP configuration reference)', () => {
+  it('accepts a remote server, which the previous command-only schema rejected (regression)', () => {
+    // Kiro docs, "Remote server": `url` is the only required property.
+    // The old schema required `command` and rejected `url` as an unknown key.
+    const result = parseServer({ url: 'https://api.example.com/mcp' });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts the documented remote-with-headers example', () => {
+    const result = parseServer({
+      url: 'https://api.example.com/mcp',
+      headers: { Authorization: 'Bearer ${API_TOKEN}', 'X-Custom-Header': 'value' },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts `env` on a remote server (listed in the remote server table)', () => {
+    expect(parseServer({ url: 'https://api.example.com/mcp', env: { A: '1' } }).success).toBe(true);
+  });
+
+  it('accepts top-level `oauthScopes` and every documented `oauth` property', () => {
+    const result = parseServer({
+      url: 'https://mcp.example.com/mcp',
+      oauthScopes: ['openid', 'email'],
+      oauth: {
+        clientId: 'my-id',
+        clientSecret: 'secret',
+        redirectUri: 'http://127.0.0.1:8080/oauth/callback',
+        clientMetadataUrl: 'https://apps.example.com/kiro-client.json',
+        oauthScopes: ['read:data', 'write:data'],
+        mode: 'enterprise',
+      },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it.each(['browser', 'enterprise', 'auto'])('accepts oauth.mode "%s"', (mode) => {
+    expect(parseServer({ url: 'https://mcp.example.com/mcp', oauth: { mode } }).success).toBe(true);
+  });
+
+  it('accepts the port-only redirect URI form ":7778"', () => {
+    const result = parseServer({
+      url: 'https://mcp.example.com/mcp',
+      oauth: { redirectUri: ':7778' },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts an empty `oauthScopes` array (documented fix for scope errors)', () => {
+    expect(parseServer({ url: 'https://mcp.example.com/mcp', oauthScopes: [] }).success).toBe(true);
+  });
+
+  const sharedOptions: [string, unknown][] = [
+    ['disabled', true],
+    ['autoApprove', ['*']],
+    ['disabledTools', ['delete_file', 'execute_command']],
+    ['timeout', 30000],
+    ['timeoutMs', 30000],
+  ];
+
+  it.each(sharedOptions)('accepts `%s` on a local server', (key, value) => {
+    expect(parseServer({ command: 'node', [key]: value }).success).toBe(true);
+  });
+
+  it.each(sharedOptions)('accepts `%s` on a remote server', (key, value) => {
+    expect(parseServer({ url: 'https://api.example.com/mcp', [key]: value }).success).toBe(true);
+  });
+
+  it('accepts the documented structure example with a local and a remote server', () => {
+    const result = kiroMcpConfigSchema.safeParse({
+      mcpServers: {
+        'local-server-name': {
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-bravesearch'],
+          env: { BRAVE_API_KEY: '${BRAVE_API_KEY}' },
+          disabled: false,
+          autoApprove: [],
+          disabledTools: [],
+        },
+        'remote-server-name': {
+          url: 'https://api.example.com/mcp',
+          headers: { Authorization: 'Bearer ${API_TOKEN}' },
+          disabled: false,
+          autoApprove: [],
+          disabledTools: [],
+        },
+      },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a server with both `command` and `url`', () => {
+    expect(parseServer({ command: 'node', url: 'https://api.example.com/mcp' }).success).toBe(
+      false,
+    );
+  });
+
+  it('rejects a server with neither `command` nor `url`', () => {
+    expect(parseServer({ args: ['server.js'], disabled: true }).success).toBe(false);
+  });
+
+  it('rejects remote-only keys on a local server', () => {
+    expect(parseServer({ command: 'node', headers: { A: 'b' } }).success).toBe(false);
+    expect(parseServer({ command: 'node', oauth: {} }).success).toBe(false);
+    expect(parseServer({ command: 'node', oauthScopes: [] }).success).toBe(false);
+  });
+
+  it('rejects `args` on a remote server (local only)', () => {
+    expect(parseServer({ url: 'https://api.example.com/mcp', args: ['x'] }).success).toBe(false);
+  });
+
+  it('rejects an undocumented key on a remote server', () => {
+    expect(parseServer({ url: 'https://api.example.com/mcp', retries: 3 }).success).toBe(false);
+  });
+
+  it.each(['type', '$schema', 'cwd'])('rejects the undocumented server key `%s`', (key) => {
+    expect(parseServer({ command: 'node', [key]: 'stdio' }).success).toBe(false);
+  });
+
+  it('rejects an undocumented key inside `oauth`', () => {
+    const result = parseServer({ url: 'https://api.example.com/mcp', oauth: { tenant: 'x' } });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects an oauth.mode outside browser, enterprise and auto', () => {
+    const result = parseServer({ url: 'https://api.example.com/mcp', oauth: { mode: 'device' } });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a non-boolean `disabled` and a non-numeric `timeout`', () => {
+    expect(parseServer({ command: 'node', disabled: 'yes' }).success).toBe(false);
+    expect(parseServer({ command: 'node', timeout: '30000' }).success).toBe(false);
   });
 });
 

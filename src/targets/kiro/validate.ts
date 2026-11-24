@@ -186,7 +186,7 @@ function validateMcpJson(pluginDir: string, pluginName: string): Finding[] {
       hardSchemaFinding(
         pluginName,
         `mcp.json does not match the Kiro MCP config schema — ${issues}`,
-        `ensure mcp.json has the shape { mcpServers: Record<string, { command: string, args?: string[], env?: Record<string, string> }> }`,
+        `ensure each entry in mcpServers is either a local server ({ command, args?, env? }) or a remote server ({ url, headers?, env?, oauth?, oauthScopes? }), using only the options Kiro documents (disabled, autoApprove, disabledTools, timeout, timeoutMs); see https://kiro.dev/docs/mcp/configuration/`,
       ),
     ];
   }
