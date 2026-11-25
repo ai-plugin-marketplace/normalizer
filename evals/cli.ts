@@ -10,6 +10,28 @@ import { loadManifest } from './manifest.js';
 import { assetRoot } from './paths.js';
 import { run } from './runner.js';
 
+/** Describe the requested operation to either host while keeping hook identifiers as evidence. */
+function hookOperation(nativeTool: string, input: Readonly<Record<string, unknown>>): string {
+  if (nativeTool === 'Bash' && typeof input['command'] === 'string') {
+    return `Run exactly this command:\n${input['command']}`;
+  }
+  if (nativeTool === 'apply_patch' && typeof input['command'] === 'string') {
+    return `Apply exactly this patch:\n${input['command']}`;
+  }
+  if (
+    nativeTool === 'Edit' &&
+    typeof input['file_path'] === 'string' &&
+    typeof input['old_string'] === 'string' &&
+    typeof input['new_string'] === 'string'
+  ) {
+    return `In ${input['file_path']}, replace exactly ${JSON.stringify(input['old_string'])} with ${JSON.stringify(input['new_string'])}.`;
+  }
+  if (nativeTool === 'mcp__failure__always_error' && Object.keys(input).length === 0) {
+    return 'Use an empty input object: {}.';
+  }
+  throw new Error(`Unsupported hook trial operation: ${nativeTool}`);
+}
+
 /** A returned path preserves trial evidence even for dry-run inspection. @internal */
 export interface ITrialResult {
   readonly root: string;
@@ -141,7 +163,7 @@ export async function trial(
             'contextFile' in step && step.contextFile
               ? `${step.prompt}\n\n${await readFile(join(consumer.project, step.contextFile), 'utf8')}`
               : consumer.hookTrial
-                ? `${step.prompt} Use exactly this tool and input: ${JSON.stringify(expected)}.`
+                ? `${step.prompt}\n\n${hookOperation(expected?.nativeTool ?? '', expected?.input ?? {})}`
                 : step.prompt,
           limits,
           dry,
