@@ -25,6 +25,12 @@ export interface BundleKiroPluginResult {
 }
 
 // @public
+export const CLAUDE_HOOKS_FILENAME = "hooks.json";
+
+// @public
+export const CLAUDE_HOOKS_SOURCES: readonly string[];
+
+// @public
 export const claudeHookEventSchema: z.ZodEnum<{
     PreToolUse: "PreToolUse";
     PostToolUse: "PostToolUse";
@@ -198,6 +204,9 @@ export function scaffoldOpenPluginsFiles(pluginName: string, opts?: TargetScaffo
 export function scaffoldVercelFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];
 
 // @public
+export function serializeClaudeHooksJson(data: ClaudeHooksFile): string;
+
+// @public
 export type SkillAudience = 'user' | 'agent' | 'both';
 
 // @public
@@ -218,7 +227,12 @@ export interface TargetScaffoldOptions {
 }
 
 // @public
-export function validateClaudePlugin(pluginDir: string): Finding[];
+export function validateClaudePlugin(pluginDir: string, options?: ValidateClaudePluginOptions): Finding[];
+
+// @public
+export interface ValidateClaudePluginOptions {
+    readonly isGeneratedHooksFile?: (hooksPath: string) => boolean;
+}
 
 // @public
 export function validateCodexPlugin(pluginDir: string): Finding[];
