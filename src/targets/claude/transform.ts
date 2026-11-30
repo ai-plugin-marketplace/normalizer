@@ -54,13 +54,18 @@ export function parseClaudeHooksYaml(yamlContent: string): ClaudeHooksFile {
  * Serialize validated hooks data as pretty-printed JSON matching the current
  * `build-hooks.ts` output: 2-space indent, trailing newline.
  *
+ * The source-only `schemaVersion` field is dropped: Claude's `hooks/hooks.json` may carry only
+ * `$schema`, `description` and `hooks`, and the Claude desktop app leaves the hooks out of its
+ * remote (SSH) plugin sync when the file has any other key.
+ *
  * @param data - Validated {@link ClaudeHooksFile}.
  * @returns JSON string with 2-space indentation and a trailing `\n`.
  *
  * @public
  */
 export function serializeClaudeHooksJson(data: ClaudeHooksFile): string {
-  return JSON.stringify(data, null, 2) + '\n';
+  const { schemaVersion: _schemaVersion, ...hooksFile } = data;
+  return JSON.stringify(hooksFile, null, 2) + '\n';
 }
 
 /**

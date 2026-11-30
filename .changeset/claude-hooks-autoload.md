@@ -13,5 +13,10 @@ Validate Claude hooks in the auto-loaded `hooks/hooks.json`, carrying over tools
   their `hooks/claude.yaml` is gone; without it, every `hooks/hooks.json` is treated as hand-written.
 - `validateCursorPlugin` reports a Cursor manifest whose `hooks` field still points at
   `hooks/claude.json`.
+- `serializeClaudeHooksJson` and `convertClaudeHooksYamlToJson` no longer copy the source-only
+  `schemaVersion` field into the JSON, which Claude's remote sync would reject.
+- A `hooks/hooks.json` (or `hooks/` folder) that is a symlink resolving outside the plugin, or a
+  dangling one, is a hard finding. Hand-written `http` and `prompt` handlers must carry their `url`
+  and `prompt`.
 - New exports: `CLAUDE_HOOKS_FILENAME`, `CLAUDE_HOOKS_SOURCES`, `serializeClaudeHooksJson` and
   `ValidateClaudePluginOptions`.

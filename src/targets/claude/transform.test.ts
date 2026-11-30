@@ -160,6 +160,11 @@ describe('serializeClaudeHooksJson', () => {
 // ---------------------------------------------------------------------------
 
 describe('convertClaudeHooksYamlToJson', () => {
+  it('drops the source-only schemaVersion field from the emitted JSON', () => {
+    const json = convertClaudeHooksYamlToJson('schemaVersion: "0.1.0"\nhooks: {}\n');
+    expect(JSON.parse(json)).toEqual({ hooks: {} });
+  });
+
   it('round-trip: skill-evaluator YAML produces JSON that parses to the expected structure', () => {
     const json = convertClaudeHooksYamlToJson(SKILL_EVALUATOR_YAML);
     const parsed: unknown = JSON.parse(json);

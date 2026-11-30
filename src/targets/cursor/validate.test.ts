@@ -203,6 +203,14 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     expect(findings[0]?.severity).toBe('hard');
     expect(findings[0]?.hint).toContain('./hooks/cursor.json');
   });
+
+  it('matches the retired hooks/claude.json case-insensitively', () => {
+    // macOS and Windows filesystems open ./Hooks/Claude.json as the same retired file.
+    writeManifest({ hooks: './Hooks/Claude.json' });
+    const findings = validateCursorPlugin(tmpDir);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.severity).toBe('hard');
+  });
 });
 
 // ---------------------------------------------------------------------------

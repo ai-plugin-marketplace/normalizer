@@ -26,7 +26,7 @@ import {
   claudeHooksFileSchema,
   claudePluginManifestSchema,
 } from './schemas.js';
-import { CLAUDE_HOOKS_FILENAME } from './transform.js';
+import { CLAUDE_HOOKS_FILENAME, CLAUDE_HOOKS_SOURCES } from './transform.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -131,11 +131,9 @@ function validateManifestFileRefs(pluginDir: string, pluginName: string): Findin
     if (finding !== null) findings.push(finding);
   }
 
-  // hooks: path string → .json file (inline objects have no path to check)
-  if (typeof manifest.hooks === 'string') {
-    const finding = checkRef(pluginDir, pluginName, 'hooks', manifest.hooks, 'json-file');
-    if (finding !== null) findings.push(finding);
-  }
+  // hooks: not checked here. Any manifest `hooks` field is a hard finding of its own
+  // (validateManifestHooksField), whose fix is removing the field, so a "generate the referenced
+  // file" hint would point the author the wrong way.
 
   // mcpServers: a config-path string is NOT existence-checked (it names a `.mcp.json` config, not a
   // component tree), but a `..` parent-traversal in it must still be rejected hard (spec §7 item 1).
@@ -371,35 +369,97 @@ function isRegularFile(absPath: string): boolean {
 }
 
 /**
- * If `hooks/hooks.json` exists, validate it parses as JSON and carries only the keys Claude hosts
- * accept. Missing file → no finding (the file is optional).
- *
- * Claude Code auto-loads this file whoever wrote it, so the JSON and key checks apply to a
- * hand-written one too, along with the object shape Claude Code reads. Only a toolkit-generated
- * file (its `.generated` sidecar carries this toolkit's sentinel) is checked
- * against `claudeHooksFileSchema`: that schema is the YAML compiler's source contract, which is
- * narrower than the events and handler forms Claude Code accepts in a hand-written file.
+ * What sits at `hooks/hooks.json`, classified once so every check sees the same answer and the
+ * caller's `isGeneratedHooksFile` predicate only ever sees a regular file inside the plugin.
  */
-function validateHooksFile(
+type HooksFileState =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'invalid'; readonly finding: Finding }
+  | { readonly kind: 'file'; readonly path: string; readonly generated: boolean };
+
+/** Whether `child` is `parent` itself or lies inside it (both already resolved). */
+function isWithin(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Classify `hooks/hooks.json`. A symlink (of the file or of `hooks/`) is followed only while it
+ * stays inside the plugin: one that dangles or resolves outside would make the result depend on
+ * a machine-local file that is not part of the distributed plugin.
+ */
+function classifyHooksFile(
   pluginDir: string,
   pluginName: string,
   isGenerated: (hooksPath: string) => boolean,
-): Finding[] {
+): HooksFileState {
   const hooksPath = path.join(pluginDir, ...CLAUDE_HOOKS_PATH.split('/'));
-  if (!fs.existsSync(hooksPath)) return [];
-  if (!isRegularFile(hooksPath)) {
-    return [
-      hardFinding(
+  if (fs.lstatSync(hooksPath, { throwIfNoEntry: false }) === undefined) return { kind: 'absent' };
+
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(hooksPath);
+  } catch {
+    return {
+      kind: 'invalid',
+      finding: hardFinding(
+        pluginName,
+        `${CLAUDE_HOOKS_PATH} is a symlink that does not resolve`,
+        `replace ${CLAUDE_HOOKS_PATH} with a JSON file inside the plugin, or remove it`,
+      ),
+    };
+  }
+  if (!isWithin(fs.realpathSync(pluginDir), resolved)) {
+    return {
+      kind: 'invalid',
+      finding: hardFinding(
+        pluginName,
+        `${CLAUDE_HOOKS_PATH} resolves outside the plugin directory, so the published plugin would not carry it`,
+        `replace the symlink with a JSON file inside the plugin`,
+      ),
+    };
+  }
+  if (!isRegularFile(resolved)) {
+    return {
+      kind: 'invalid',
+      finding: hardFinding(
         pluginName,
         `${CLAUDE_HOOKS_PATH} is not a regular file`,
         `replace ${CLAUDE_HOOKS_PATH} with a JSON file, or remove it`,
       ),
-    ];
+    };
   }
+  return { kind: 'file', path: hooksPath, generated: isGenerated(hooksPath) };
+}
+
+/**
+ * The fields a known Claude Code handler type needs, by type. Other types are left to the host.
+ *
+ * @see https://code.claude.com/docs/en/hooks
+ */
+const REQUIRED_HANDLER_FIELDS: Readonly<Record<string, string>> = {
+  command: 'command',
+  http: 'url',
+  prompt: 'prompt',
+};
+
+/**
+ * If `hooks/hooks.json` exists, validate it parses as JSON and carries only the keys Claude hosts
+ * accept. Missing file → no finding (the file is optional).
+ *
+ * Claude Code auto-loads this file whoever wrote it, so the JSON and key checks apply to a
+ * hand-written one too, along with the object shape Claude Code reads. Only a file the caller
+ * reports as generated is checked against `claudeHooksFileSchema`: that schema is the YAML
+ * compiler's source contract, which is narrower than the events and handler forms Claude Code
+ * accepts in a hand-written file.
+ */
+function validateHooksFile(pluginName: string, state: HooksFileState): Finding[] {
+  if (state.kind === 'absent') return [];
+  if (state.kind === 'invalid') return [state.finding];
 
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(hooksPath, 'utf-8')) as unknown;
+    raw = JSON.parse(fs.readFileSync(state.path, 'utf-8')) as unknown;
   } catch {
     return [
       hardFinding(
@@ -430,15 +490,18 @@ function validateHooksFile(
     ];
   }
   // Claude Code reads `hooks` as an object mapping each event to an array of matcher groups, each
-  // an object with a `hooks` array of handlers. Event names and handler forms are left to the host.
+  // an object with a `hooks` array of handlers. Event names and unknown handler types are left to
+  // the host.
   const hooks = (raw as Record<string, unknown>)['hooks'];
   const isObject = (v: unknown): v is Record<string, unknown> =>
     typeof v === 'object' && v !== null && !Array.isArray(v);
-  // Every handler names its `type`; a command handler also needs the `command` it runs.
-  const isHandler = (h: unknown): boolean =>
-    isObject(h) &&
-    typeof h['type'] === 'string' &&
-    (h['type'] !== 'command' || typeof h['command'] === 'string');
+  // Every handler names its `type`; a known type also needs its own field (a command's
+  // `command`, an http handler's `url`, a prompt handler's `prompt`).
+  const isHandler = (h: unknown): boolean => {
+    if (!isObject(h) || typeof h['type'] !== 'string') return false;
+    const required = REQUIRED_HANDLER_FIELDS[h['type']];
+    return required === undefined || typeof h[required] === 'string';
+  };
   const isMatcherGroup = (g: unknown): boolean =>
     isObject(g) && Array.isArray(g['hooks']) && g['hooks'].every(isHandler);
   const badEvents = isObject(hooks)
@@ -452,7 +515,7 @@ function validateHooksFile(
         pluginName,
         badEvents === undefined
           ? `${CLAUDE_HOOKS_PATH} has no hooks object`
-          : `${CLAUDE_HOOKS_PATH} event(s) ${badEvents.join(', ')} must each hold an array of matcher groups, each with a hooks array of handlers that have a type (and a command, for command handlers)`,
+          : `${CLAUDE_HOOKS_PATH} event(s) ${badEvents.join(', ')} must each hold an array of matcher groups, each with a hooks array of handlers that have a type and that type's required field (command for command handlers, url for http, prompt for prompt)`,
         `give ${CLAUDE_HOOKS_PATH} the shape { "hooks": { "<Event>": [ { "hooks": [ { "type": "command", "command": "..." } ] } ] } }, or regenerate it with \`aipm build\``,
       ),
     ];
@@ -460,7 +523,7 @@ function validateHooksFile(
   // `description` is accepted by Claude hosts but is not part of the hooks schema proper.
   const { description: _description, $schema: _schema, ...rest } = raw as Record<string, unknown>;
 
-  if (!isGenerated(hooksPath)) return [];
+  if (!state.generated) return [];
 
   const result = claudeHooksFileSchema.safeParse(rest);
   if (!result.success) {
@@ -487,11 +550,11 @@ function validateHooksFile(
 function validateOrphanedHooksFile(
   pluginDir: string,
   pluginName: string,
-  isGenerated: (hooksPath: string) => boolean,
+  state: HooksFileState,
 ): Finding[] {
-  if (!isGenerated(path.join(pluginDir, ...CLAUDE_HOOKS_PATH.split('/')))) return [];
-  const hasSource = ['claude.yaml', 'claude.yml'].some((name) =>
-    fs.existsSync(path.join(pluginDir, 'hooks', name)),
+  if (state.kind !== 'file' || !state.generated) return [];
+  const hasSource = CLAUDE_HOOKS_SOURCES.some((source) =>
+    isRegularFile(path.join(pluginDir, ...source.split('/'))),
   );
   if (hasSource) return [];
   return [
@@ -508,7 +571,7 @@ function validateOrphanedHooksFile(
  * so keeping it only invites a manifest reference that would break remote sync.
  */
 function validateRetiredHooksFile(pluginDir: string, pluginName: string): Finding[] {
-  if (!fs.existsSync(path.join(pluginDir, ...RETIRED_CLAUDE_HOOKS_PATH.split('/')))) return [];
+  if (!isRegularFile(path.join(pluginDir, ...RETIRED_CLAUDE_HOOKS_PATH.split('/')))) return [];
   return [
     hardFinding(
       pluginName,
@@ -592,14 +655,18 @@ export function validateClaudePlugin(
   options: ValidateClaudePluginOptions = {},
 ): Finding[] {
   const pluginName = path.basename(pluginDir);
-  const isGenerated = options.isGeneratedHooksFile ?? (() => false);
+  const hooksFile = classifyHooksFile(
+    pluginDir,
+    pluginName,
+    options.isGeneratedHooksFile ?? (() => false),
+  );
 
   return [
     ...validateManifestFileRefs(pluginDir, pluginName),
     ...validateAgentFrontmatter(pluginDir, pluginName),
-    ...validateHooksFile(pluginDir, pluginName, isGenerated),
+    ...validateHooksFile(pluginName, hooksFile),
     ...validateRetiredHooksFile(pluginDir, pluginName),
-    ...validateOrphanedHooksFile(pluginDir, pluginName, isGenerated),
+    ...validateOrphanedHooksFile(pluginDir, pluginName, hooksFile),
     ...validateManifestHooksField(pluginDir, pluginName),
     ...validateOpenPluginsConformance(pluginDir, pluginName),
   ];

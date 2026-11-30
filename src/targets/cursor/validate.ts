@@ -216,7 +216,9 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
   const retired = refs.filter(
     (r): r is string =>
       typeof r === 'string' &&
-      path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '') === 'hooks/claude.json',
+      // Case-insensitive: on macOS and Windows `./Hooks/Claude.json` opens the same retired file.
+      path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '').toLowerCase() ===
+        'hooks/claude.json',
   );
   return retired.map((ref) =>
     makeInvalid(
