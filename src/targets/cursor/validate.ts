@@ -215,15 +215,20 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
   const refs = typeof hooks === 'string' ? [hooks] : Array.isArray(hooks) ? hooks : [];
   // An exact match is the retired file. A case variant (./Hooks/Claude.json) opens the same file on
   // macOS and Windows, but on a case-sensitive filesystem it may be a different, hand-written
-  // file; count it as retired only when no file answers to that spelling.
+  // file; count it as retired only when no file answers to that spelling or the one that does is the
+  // retired file itself.
   const retired = refs.filter((r): r is string => {
     if (typeof r !== 'string') return false;
     const rel = path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '');
     if (rel === 'hooks/claude.json') return true;
-    return (
-      rel.toLowerCase() === 'hooks/claude.json' &&
-      !fs.existsSync(path.join(pluginDir, ...rel.split('/')))
-    );
+    if (rel.toLowerCase() !== 'hooks/claude.json') return false;
+    const named = fs.statSync(path.join(pluginDir, ...rel.split('/')), { throwIfNoEntry: false });
+    if (named === undefined) return true;
+    const retiredFile = fs.statSync(path.join(pluginDir, 'hooks', 'claude.json'), {
+      throwIfNoEntry: false,
+    });
+    // The spelling opens the retired file itself (a case-insensitive filesystem, or a link).
+    return retiredFile?.dev === named.dev && retiredFile.ino === named.ino;
   });
   return retired.map((ref) =>
     makeInvalid(

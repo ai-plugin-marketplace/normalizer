@@ -15,8 +15,11 @@ Validate Claude hooks in the auto-loaded `hooks/hooks.json`, carrying over tools
   `hooks/claude.json`.
 - `serializeClaudeHooksJson` and `convertClaudeHooksYamlToJson` no longer copy the source-only
   `schemaVersion` field into the JSON, which Claude's remote sync would reject.
-- A `hooks/` folder or `hooks/hooks.json` that is a symlink is a hard finding, since a link does not
-  survive copying or installing the plugin. Hand-written `command`, `http`, `prompt` and `agent`
-  handlers must carry a non-empty `command`, `url` or `prompt`, and a matcher must be a string.
+- A `hooks/` folder or `hooks/hooks.json` that is a symlink, a `hooks` file in place of the folder,
+  or an unreadable one is a hard finding. Hand-written `command`, `http`, `prompt`, `agent` and
+  `mcp_tool` handlers must carry their required fields (an `http` url must be an http(s) URL), and a
+  matcher must be a string. The YAML source rejects a blank command.
+- Migration hints send hooks to `hooks/claude.yaml` only when every handler is a command on an event
+  it supports, and otherwise to one hand-written `hooks/hooks.json`.
 - New exports: `CLAUDE_HOOKS_FILENAME`, `CLAUDE_HOOKS_SOURCES`, `serializeClaudeHooksJson` and
   `ValidateClaudePluginOptions`.

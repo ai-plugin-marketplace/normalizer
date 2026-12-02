@@ -32,7 +32,10 @@ export const CLAUDE_HOOKS_FILENAME = 'hooks.json';
  *
  * @public
  */
-export const CLAUDE_HOOKS_SOURCES: readonly string[] = ['hooks/claude.yaml', 'hooks/claude.yml'];
+export const CLAUDE_HOOKS_SOURCES: readonly string[] = Object.freeze([
+  'hooks/claude.yaml',
+  'hooks/claude.yml',
+]);
 
 /**
  * Parse YAML hook source and validate against the Claude hooks schema.

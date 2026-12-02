@@ -382,31 +382,47 @@ type HooksFileState =
   | { readonly kind: 'invalid'; readonly finding: Finding }
   | { readonly kind: 'file'; readonly text: string; readonly generated: boolean };
 
-/** `fs.lstatSync` that reports a missing entry, or a parent that is not a directory, as absent. */
-function lstatOrUndefined(absPath: string): fs.Stats | undefined {
+/** Result of looking at a filesystem entry without following a final symlink. */
+type Probe =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'error'; readonly code: string }
+  | { readonly kind: 'entry'; readonly stat: fs.Stats };
+
+/** `fs.lstatSync`, reporting a missing entry (or a parent that is not a folder) as absent. */
+function probe(absPath: string): Probe {
   try {
-    return fs.lstatSync(absPath);
+    return { kind: 'entry', stat: fs.lstatSync(absPath) };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    throw error;
+    const code = (error as NodeJS.ErrnoException).code ?? 'EUNKNOWN';
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'absent' } : { kind: 'error', code };
   }
 }
 
+/** Whether two stats name the same filesystem object. */
+function sameEntry(a: fs.Stats, b: fs.Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
 /**
- * Read a regular file without following a symlink at its final component. (Windows has no
- * `O_NOFOLLOW`; there the `undefined` flag ORs to 0 and the caller's `lstat` check stands alone.)
+ * Read a regular file without following a symlink at its final component, and return its text
+ * with the stat of what was actually opened. (Windows has no `O_NOFOLLOW`; there the `undefined`
+ * flag ORs to 0 and the caller's `lstat` checks stand alone.)
  */
-function readFileNoFollow(absPath: string): string | undefined {
+function readFileNoFollow(
+  absPath: string,
+): { readonly text: string; readonly stat: fs.Stats } | { readonly error: string } {
   let fd: number;
   try {
     fd = fs.openSync(absPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  } catch {
-    return undefined;
+  } catch (error) {
+    return { error: (error as NodeJS.ErrnoException).code ?? 'EUNKNOWN' };
   }
   try {
-    if (!fs.fstatSync(fd).isFile()) return undefined;
-    return fs.readFileSync(fd, 'utf-8');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { error: 'not a regular file' };
+    return { text: fs.readFileSync(fd, 'utf-8'), stat };
+  } catch (error) {
+    return { error: (error as NodeJS.ErrnoException).code ?? 'EUNKNOWN' };
   } finally {
     fs.closeSync(fd);
   }
@@ -417,57 +433,97 @@ function readFileNoFollow(absPath: string): string | undefined {
  * resolves differently once the plugin is copied, packed or installed (an absolute link breaks
  * when the plugin moves, and a link through a folder outside the plugin is not carried at all), so
  * whatever it points at now says nothing about what the published plugin holds.
+ *
+ * After reading, both entries are looked at again and must still be the folder and file that were
+ * checked, so swapping `hooks/` for a link while the file is opened is reported, not read through.
  */
 function classifyHooksFile(
   pluginDir: string,
   pluginName: string,
   isGenerated: (hooksPath: string) => boolean,
 ): HooksFileState {
-  const symlinkFinding = (entry: string): HooksFileState => ({
+  const invalid = (message: string, hint: string): HooksFileState => ({
     kind: 'invalid',
-    finding: hardFinding(
-      pluginName,
+    finding: hardFinding(pluginName, message, hint),
+  });
+  const symlinkFinding = (entry: string): HooksFileState =>
+    invalid(
       `${entry} is a symlink, which does not survive copying or installing the plugin, so Claude Code may load different hooks than the ones validated here`,
       `replace ${entry} with the real ${entry === 'hooks' ? 'folder' : 'file'}`,
-    ),
-  });
+    );
+  const unreadable = (entry: string, code: string): HooksFileState =>
+    invalid(`${entry} could not be read (${code})`, `make ${entry} readable, or remove it`);
+
   const hooksDir = path.join(pluginDir, 'hooks');
-  const dirStat = lstatOrUndefined(hooksDir);
-  if (dirStat === undefined) return { kind: 'absent' };
-  if (dirStat.isSymbolicLink()) return symlinkFinding('hooks');
-  // A `hooks` file (not folder) means there is no hooks/hooks.json for Claude Code to load.
-  if (!dirStat.isDirectory()) return { kind: 'absent' };
+  const dir = probe(hooksDir);
+  if (dir.kind === 'absent') return { kind: 'absent' };
+  if (dir.kind === 'error') return unreadable('hooks', dir.code);
+  if (dir.stat.isSymbolicLink()) return symlinkFinding('hooks');
+  if (!dir.stat.isDirectory()) {
+    return invalid(
+      'hooks is a file, not a folder, so Claude Code finds no hooks/hooks.json in it',
+      'remove the hooks file, or replace it with a hooks/ folder',
+    );
+  }
 
   const hooksPath = path.join(hooksDir, CLAUDE_HOOKS_FILENAME);
-  const fileStat = lstatOrUndefined(hooksPath);
-  if (fileStat === undefined) return { kind: 'absent' };
-  if (fileStat.isSymbolicLink()) return symlinkFinding(CLAUDE_HOOKS_PATH);
-  const text = fileStat.isFile() ? readFileNoFollow(hooksPath) : undefined;
-  if (text === undefined) {
-    return {
-      kind: 'invalid',
-      finding: hardFinding(
-        pluginName,
-        `${CLAUDE_HOOKS_PATH} is not a regular file`,
-        `replace ${CLAUDE_HOOKS_PATH} with a JSON file, or remove it`,
-      ),
-    };
+  const file = probe(hooksPath);
+  if (file.kind === 'absent') return { kind: 'absent' };
+  if (file.kind === 'error') return unreadable(CLAUDE_HOOKS_PATH, file.code);
+  if (file.stat.isSymbolicLink()) return symlinkFinding(CLAUDE_HOOKS_PATH);
+  if (!file.stat.isFile()) {
+    return invalid(
+      `${CLAUDE_HOOKS_PATH} is not a regular file`,
+      `replace ${CLAUDE_HOOKS_PATH} with a JSON file, or remove it`,
+    );
   }
-  return { kind: 'file', text, generated: isGenerated(hooksPath) };
+  const read = readFileNoFollow(hooksPath);
+  if ('error' in read) return unreadable(CLAUDE_HOOKS_PATH, read.error);
+
+  const dirAfter = probe(hooksDir);
+  if (
+    dirAfter.kind !== 'entry' ||
+    !sameEntry(dirAfter.stat, dir.stat) ||
+    !sameEntry(read.stat, file.stat)
+  ) {
+    return invalid(
+      `${CLAUDE_HOOKS_PATH} changed while it was being validated`,
+      'run validation again once nothing else is writing to the plugin',
+    );
+  }
+  return { kind: 'file', text: read.text, generated: isGenerated(hooksPath) };
 }
 
 /**
- * The string field each known Claude Code handler type needs, by type. Other types are left to
- * the host.
+ * The non-empty string fields each known Claude Code handler type needs, by type. Other types are
+ * left to the host.
  *
  * @see https://code.claude.com/docs/en/hooks
  */
-const REQUIRED_HANDLER_FIELDS: ReadonlyMap<string, string> = new Map([
-  ['command', 'command'],
-  ['http', 'url'],
-  ['prompt', 'prompt'],
-  ['agent', 'prompt'],
+const REQUIRED_HANDLER_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['command', ['command']],
+  ['http', ['url']],
+  ['prompt', ['prompt']],
+  ['agent', ['prompt']],
+  ['mcp_tool', ['server', 'tool']],
 ]);
+
+/** Whether `value` is an absolute http(s) URL. */
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How to move hooks out of a retired location. The YAML source models only command handlers on a
+ * few events, and a build refuses a hand-written `hooks/hooks.json` beside a `hooks/claude.yaml`,
+ * so a plugin's Claude hooks go entirely one way or the other.
+ */
+const HOOKS_MIGRATION_HINT = `if every handler is a command on PreToolUse, PostToolUse, Stop or UserPromptSubmit, move them to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH}; otherwise put all of the plugin's Claude hooks in one hand-written ${CLAUDE_HOOKS_PATH} and keep no hooks/claude.yaml`;
 
 /**
  * If `hooks/hooks.json` exists, validate it parses as JSON and carries only the keys Claude hosts
@@ -525,10 +581,12 @@ function validateHooksFile(pluginName: string, state: HooksFileState): Finding[]
   // `command`, an http handler's `url`, a prompt handler's `prompt`).
   const isHandler = (h: unknown): boolean => {
     if (!isObject(h) || typeof h['type'] !== 'string') return false;
-    const required = REQUIRED_HANDLER_FIELDS.get(h['type']);
-    if (required === undefined) return true;
-    const value = h[required];
-    return typeof value === 'string' && value.trim() !== '';
+    const required = REQUIRED_HANDLER_FIELDS.get(h['type']) ?? [];
+    const filled = required.every((field) => {
+      const value = h[field];
+      return typeof value === 'string' && value.trim() !== '';
+    });
+    return filled && (h['type'] !== 'http' || isHttpUrl(String(h['url'])));
   };
   // A matcher, when present, is the tool-name pattern string Claude Code matches against.
   const isMatcherGroup = (g: unknown): boolean =>
@@ -547,7 +605,7 @@ function validateHooksFile(pluginName: string, state: HooksFileState): Finding[]
         pluginName,
         badEvents === undefined
           ? `${CLAUDE_HOOKS_PATH} has no hooks object`
-          : `${CLAUDE_HOOKS_PATH} event(s) ${badEvents.join(', ')} must each hold an array of matcher groups, each with an optional string matcher and a hooks array of handlers that have a type and that type's required non-empty field (command for command handlers, url for http, prompt for prompt and agent)`,
+          : `${CLAUDE_HOOKS_PATH} event(s) ${badEvents.join(', ')} must each hold an array of matcher groups, each with an optional string matcher and a hooks array of handlers that have a type and that type's required fields (command for command handlers, an http(s) url for http, prompt for prompt and agent, server and tool for mcp_tool)`,
         `give ${CLAUDE_HOOKS_PATH} the shape { "hooks": { "<Event>": [ { "hooks": [ { "type": "command", "command": "..." } ] } ] } }, or regenerate it with \`aipm build\``,
       ),
     ];
@@ -586,9 +644,10 @@ function validateOrphanedHooksFile(
 ): Finding[] {
   if (state.kind !== 'file' || !state.generated) return [];
   // A symlinked source is not counted: what it points at may not ship with the plugin.
-  const hasSource = CLAUDE_HOOKS_SOURCES.some(
-    (source) => lstatOrUndefined(path.join(pluginDir, ...source.split('/')))?.isFile() === true,
-  );
+  const hasSource = CLAUDE_HOOKS_SOURCES.some((source) => {
+    const entry = probe(path.join(pluginDir, ...source.split('/')));
+    return entry.kind === 'entry' && entry.stat.isFile();
+  });
   if (hasSource) return [];
   return [
     hardFinding(
@@ -609,7 +668,7 @@ function validateRetiredHooksFile(pluginDir: string, pluginName: string): Findin
     hardFinding(
       pluginName,
       `${RETIRED_CLAUDE_HOOKS_PATH} is no longer generated or loaded; Claude's hooks now live in ${CLAUDE_HOOKS_PATH}`,
-      `run \`aipm build\` to write ${CLAUDE_HOOKS_PATH} from hooks/claude.yaml (port the hooks there first if it is missing); point a Cursor manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./hooks/cursor.json and a Codex manifest at ./${CLAUDE_HOOKS_PATH}; then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
+      `move its hooks out: ${HOOKS_MIGRATION_HINT}. Point a Cursor manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./hooks/cursor.json and a Codex manifest at ./${CLAUDE_HOOKS_PATH}, then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
     ),
   ];
 }
@@ -663,7 +722,7 @@ function validateManifestHooksField(pluginDir: string, pluginName: string): Find
     hardFinding(
       pluginName,
       `.claude-plugin/plugin.json has a ${field} field: Claude Code loads ${CLAUDE_HOOKS_PATH} on its own, and the Claude desktop app will not sync a plugin whose manifest names hooks to remote (SSH) hosts`,
-      `remove the ${field} field from .claude-plugin/plugin.json; move command hooks to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH}, or move hooks the YAML source cannot express (such as http or prompt handlers) straight into a hand-written ${CLAUDE_HOOKS_PATH}`,
+      `remove the ${field} field from .claude-plugin/plugin.json and move the hooks it names: ${HOOKS_MIGRATION_HINT}`,
     ),
   ];
 }

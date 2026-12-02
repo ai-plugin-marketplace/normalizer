@@ -188,7 +188,8 @@ export const claudeHookEventSchema = z.enum([
 export const claudeHookEntrySchema = z
   .object({
     type: z.literal('command'),
-    command: z.string(),
+    /** The shell command to run; Claude Code needs a non-blank one. */
+    command: z.string().refine((c) => c.trim() !== '', { message: 'command must not be blank' }),
   })
   .strict();
 

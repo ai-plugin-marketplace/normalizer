@@ -212,6 +212,20 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     expect(findings[0]?.severity).toBe('hard');
   });
 
+  it('flags a case-variant reference that opens the retired file itself', () => {
+    writeManifest({ hooks: './Hooks/Claude.json' });
+    fs.mkdirSync(path.join(tmpDir, 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'hooks', 'claude.json'), '{}');
+    // On a case-sensitive filesystem, a link stands in for case-insensitive lookup.
+    if (!fs.existsSync(path.join(tmpDir, 'Hooks'))) {
+      fs.symlinkSync('hooks', path.join(tmpDir, 'Hooks'));
+    }
+    if (!fs.existsSync(path.join(tmpDir, 'Hooks', 'Claude.json'))) {
+      fs.symlinkSync('claude.json', path.join(tmpDir, 'hooks', 'Claude.json'));
+    }
+    expect(validateCursorPlugin(tmpDir)).toHaveLength(1);
+  });
+
   it('leaves a distinct hand-written ./Hooks/Claude.json alone on a case-sensitive filesystem', () => {
     writeManifest({ hooks: './Hooks/Claude.json' });
     fs.mkdirSync(path.join(tmpDir, 'Hooks'), { recursive: true });

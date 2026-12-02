@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
+  CLAUDE_HOOKS_SOURCES,
   convertClaudeHooksYamlToJson,
   parseClaudeHooksYaml,
   serializeClaudeHooksJson,
@@ -160,6 +161,18 @@ describe('serializeClaudeHooksJson', () => {
 // ---------------------------------------------------------------------------
 
 describe('convertClaudeHooksYamlToJson', () => {
+  it('rejects a blank command, which the validator would reject in the emitted JSON', () => {
+    expect(() =>
+      convertClaudeHooksYamlToJson(
+        'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: "   "\n',
+      ),
+    ).toThrow(ZodError);
+  });
+
+  it('exports a source list callers cannot change', () => {
+    expect(Object.isFrozen(CLAUDE_HOOKS_SOURCES)).toBe(true);
+  });
+
   it('drops the source-only schemaVersion field from the emitted JSON', () => {
     const json = convertClaudeHooksYamlToJson('schemaVersion: "0.1.0"\nhooks: {}\n');
     expect(JSON.parse(json)).toEqual({ hooks: {} });

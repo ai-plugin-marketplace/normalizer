@@ -705,17 +705,46 @@ describe('validateClaudePlugin', () => {
       }
     });
 
-    it('does not throw when hooks is a file or a symlink loop', () => {
+    it('emits a HARD finding, without throwing, when hooks is a file or a symlink loop', () => {
       writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
       writeFile(tmpDir, 'hooks', 'not a folder');
-      expect(validateClaudePlugin(tmpDir)).toHaveLength(0);
+      let findings = validateClaudePlugin(tmpDir);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain('hooks is a file, not a folder');
 
       fs.rmSync(path.join(tmpDir, 'hooks'));
       fs.symlinkSync('hooks', path.join(tmpDir, 'hooks'));
-      const findings = validateClaudePlugin(tmpDir);
+      findings = validateClaudePlugin(tmpDir);
       expect(findings).toHaveLength(1);
       expect(findings[0]?.message).toContain('hooks is a symlink');
     });
+
+    // Permission bits do not stop root, so these only mean something as an ordinary user.
+    const isRoot = process.getuid?.() === 0;
+
+    it.skipIf(isRoot || process.platform === 'win32')(
+      'emits a HARD finding, without throwing, when hooks/ or hooks/hooks.json cannot be read',
+      () => {
+        writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+        writeFile(tmpDir, 'hooks/hooks.json', VALID_HOOKS_JSON);
+        const hooksDir = path.join(tmpDir, 'hooks');
+        const hooksFile = path.join(hooksDir, 'hooks.json');
+        try {
+          fs.chmodSync(hooksFile, 0o000);
+          let findings = validateClaudePlugin(tmpDir);
+          expect(findings).toHaveLength(1);
+          expect(findings[0]?.message).toContain('hooks/hooks.json could not be read');
+
+          fs.chmodSync(hooksDir, 0o000);
+          findings = validateClaudePlugin(tmpDir);
+          expect(findings).toHaveLength(1);
+          expect(findings[0]?.message).toContain('could not be read');
+        } finally {
+          fs.chmodSync(hooksDir, 0o755);
+          fs.chmodSync(hooksFile, 0o644);
+        }
+      },
+    );
 
     it('reads hooks/hooks.json before asking whether it was generated', () => {
       // A predicate that swaps the file must not change what was validated.
@@ -764,6 +793,12 @@ describe('validateClaudePlugin', () => {
       ['an agent handler without a prompt', { type: 'agent' }, undefined],
       ['an http handler with an empty url', { type: 'http', url: '' }, undefined],
       ['a non-string matcher', { type: 'command', command: 'echo hi' }, 42],
+      ['an mcp_tool handler without server and tool', { type: 'mcp_tool' }, undefined],
+      [
+        'an http handler whose url is not an http(s) URL',
+        { type: 'http', url: 'not a url' },
+        undefined,
+      ],
     ])('emits a HARD finding for %s', (_label, handler, matcher) => {
       writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
       const group = matcher === undefined ? { hooks: [handler] } : { matcher, hooks: [handler] };
@@ -841,6 +876,23 @@ describe('validateClaudePlugin', () => {
       makeDir(tmpDir, 'hooks/claude.json');
 
       expect(validateClaudePlugin(tmpDir)).toHaveLength(0);
+    });
+
+    it('tells authors with non-command hooks to hand-write hooks/hooks.json, not port to YAML', () => {
+      writeFile(
+        tmpDir,
+        '.claude-plugin/plugin.json',
+        JSON.stringify({ name: 'test-plugin', hooks: './hooks/claude.json' }),
+      );
+      writeFile(tmpDir, 'hooks/claude.json', VALID_HOOKS_JSON);
+
+      const findings = validateClaudePlugin(tmpDir);
+
+      expect(findings).toHaveLength(2);
+      for (const finding of findings) {
+        expect(finding.hint).toContain('one hand-written hooks/hooks.json');
+        expect(finding.hint).toContain('if every handler is a command on PreToolUse');
+      }
     });
 
     it('emits a HARD finding for a leftover hooks/claude.json', () => {
@@ -938,6 +990,21 @@ describe('validateClaudePlugin', () => {
       const findings = validateClaudePlugin(pluginCopy, generatedHooks);
 
       expect(findings).toHaveLength(0);
+    });
+
+    it('reports the migration findings on the pinned plugin as checked in (old toolkit layout)', () => {
+      // The pinned template still carries an inline `_generated` key and the retired
+      // hooks/claude.json, both of which an author migrating to this layout must fix.
+      const pluginCopy = path.join(tmpDir, 'skill-evaluator');
+      copyDirRecursive(SKILL_EVALUATOR_DIR, pluginCopy);
+
+      const messages = validateClaudePlugin(pluginCopy).map((f) => f.message);
+
+      expect(messages).toHaveLength(2);
+      expect(messages.some((m) => m.includes('top-level key(s) _generated'))).toBe(true);
+      expect(messages.some((m) => m.includes('hooks/claude.json is no longer generated'))).toBe(
+        true,
+      );
     });
   });
 });
