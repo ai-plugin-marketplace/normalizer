@@ -893,6 +893,8 @@ describe('validateClaudePlugin', () => {
         expect(finding.hint).toContain('one hand-written hooks/hooks.json');
         expect(finding.hint).toContain('if every handler is a plain command');
         expect(finding.hint).toContain('no timeout or other options');
+        expect(finding.hint).toContain('hooks/claude.yml');
+        expect(finding.hint).toContain('hooks/hooks.json.generated');
       }
     });
 

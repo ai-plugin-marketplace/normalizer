@@ -224,15 +224,15 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
   const refs = typeof hooks === 'string' ? [hooks] : Array.isArray(hooks) ? hooks : [];
   // An exact match is the retired file. A case variant (./Hooks/Claude.json) opens the same file on
   // macOS and Windows, but on a case-sensitive filesystem it may be a different, hand-written
-  // file; count it as retired only when no file answers to that spelling or the one that does is the
-  // retired file itself.
+  // file; count it as retired unless a file other than the retired one answers to that spelling.
   const retired = refs.filter((r): r is string => {
     if (typeof r !== 'string') return false;
     const rel = path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '');
     if (rel === 'hooks/claude.json') return true;
     if (rel.toLowerCase() !== 'hooks/claude.json') return false;
     const named = statOrUndefined(path.join(pluginDir, ...rel.split('/')));
-    if (named === undefined) return true;
+    // Nothing, or no file, answers to that spelling, so the reference dangles like the retired one.
+    if (!named?.isFile()) return true;
     const retiredFile = statOrUndefined(path.join(pluginDir, 'hooks', 'claude.json'));
     // The spelling opens the retired file itself (a case-insensitive filesystem, or a link).
     return retiredFile?.dev === named.dev && retiredFile.ino === named.ino;
@@ -241,7 +241,7 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
     makeInvalid(
       pluginName,
       `.cursor-plugin/plugin.json hooks references ${ref}, which the toolkit no longer generates`,
-      'point the hooks field at ./hooks/cursor.json, which `aipm build` writes from hooks/claude.yaml; if the plugin has no hooks/claude.yaml (hand-written Claude hooks), remove the hooks field or point it at a Cursor hooks file you maintain',
+      'point the hooks field at ./hooks/cursor.json, which `aipm build` writes from hooks/claude.yaml; if the plugin has neither hooks/claude.yaml nor hooks/claude.yml (hand-written Claude hooks), remove the hooks field or point it at a Cursor hooks file you maintain',
     ),
   );
 }

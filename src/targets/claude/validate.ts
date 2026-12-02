@@ -537,7 +537,7 @@ function isHttpUrl(value: string): boolean {
  * few events, and a build refuses a hand-written `hooks/hooks.json` beside a `hooks/claude.yaml`,
  * so a plugin's Claude hooks go entirely one way or the other.
  */
-const HOOKS_MIGRATION_HINT = `if every handler is a plain command (type and command only, no timeout or other options) on PreToolUse, PostToolUse, Stop or UserPromptSubmit, move them to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH} (and hooks/cursor.json for a Cursor target); otherwise put all of the plugin's Claude hooks in one hand-written ${CLAUDE_HOOKS_PATH} and keep no hooks/claude.yaml`;
+const HOOKS_MIGRATION_HINT = `if every handler is a plain command (type and command only, no timeout or other options) on PreToolUse, PostToolUse, Stop or UserPromptSubmit, move them to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH} (and hooks/cursor.json for a Cursor target); otherwise put all of the plugin's Claude hooks in one hand-written ${CLAUDE_HOOKS_PATH}, and delete hooks/claude.yaml, hooks/claude.yml and ${CLAUDE_HOOKS_PATH}.generated so no build source or generated marker claims it`;
 
 /**
  * If `hooks/hooks.json` exists, validate it parses as JSON and carries only the keys Claude hosts
@@ -682,7 +682,7 @@ function validateRetiredHooksFile(pluginDir: string, pluginName: string): Findin
     hardFinding(
       pluginName,
       `${RETIRED_CLAUDE_HOOKS_PATH} is no longer generated or loaded; Claude's hooks now live in ${CLAUDE_HOOKS_PATH}`,
-      `move its hooks out: ${HOOKS_MIGRATION_HINT}. Point a Codex manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./${CLAUDE_HOOKS_PATH}. A Cursor manifest that names it should point at ./hooks/cursor.json when hooks/claude.yaml exists; with hand-written hooks the build writes no Cursor hooks file, so remove Cursor's hooks field or point it at a Cursor hooks file you maintain. Then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
+      `move its hooks out: ${HOOKS_MIGRATION_HINT}. Point a Codex manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./${CLAUDE_HOOKS_PATH}. A Cursor manifest that names it should point at ./hooks/cursor.json when hooks/claude.yaml or hooks/claude.yml exists; with hand-written hooks the build writes no Cursor hooks file, so remove Cursor's hooks field or point it at a Cursor hooks file you maintain. Then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
     ),
   ];
 }

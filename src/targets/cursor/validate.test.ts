@@ -202,7 +202,7 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe('hard');
     expect(findings[0]?.hint).toContain('./hooks/cursor.json');
-    expect(findings[0]?.hint).toContain('if the plugin has no hooks/claude.yaml');
+    expect(findings[0]?.hint).toContain('neither hooks/claude.yaml nor hooks/claude.yml');
   });
 
   it('matches the retired hooks/claude.json case-insensitively', () => {
@@ -211,6 +211,12 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     const findings = validateCursorPlugin(tmpDir);
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe('hard');
+  });
+
+  it('flags a case-variant reference that names a folder', () => {
+    writeManifest({ hooks: './Hooks/Claude.json' });
+    fs.mkdirSync(path.join(tmpDir, 'Hooks', 'Claude.json'), { recursive: true });
+    expect(validateCursorPlugin(tmpDir)).toHaveLength(1);
   });
 
   it('flags a case-variant reference that opens the retired file itself', () => {
