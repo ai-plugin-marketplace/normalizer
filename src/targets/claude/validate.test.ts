@@ -27,10 +27,16 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Finding } from '../../findings.js';
-import { TEMPLATE_REPO, TEMPLATE_REPO_AVAILABLE } from '../../test-support/template-repo.js';
+import {
+  AIPM_REQUIRE_TEMPLATE,
+  assertTemplateRepoAvailable,
+  shouldSkipTemplateRepoSuite,
+  TEMPLATE_REPO,
+  TEMPLATE_REPO_AVAILABLE,
+} from '../../test-support/template-repo.js';
 import { convertClaudeHooksYamlToJson } from './transform.js';
 import { validateClaudePlugin } from './validate.js';
 
@@ -660,41 +666,120 @@ describe('validateClaudePlugin', () => {
       expect(validateClaudePlugin(tmpDir, generatedHooks)).toHaveLength(0);
     });
 
-    it('emits a HARD finding when hooks/hooks.json resolves outside the plugin', () => {
+    it('emits a HARD finding when hooks/ is a symlink, even to a folder inside the plugin', () => {
       const outside = makeTempDir();
       try {
         writeFile(outside, 'hooks.json', VALID_HOOKS_JSON);
         writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+        writeFile(tmpDir, 'shared/hooks.json', VALID_HOOKS_JSON);
         fs.symlinkSync(outside, path.join(tmpDir, 'hooks'));
 
         const findings = validateClaudePlugin(tmpDir);
-
         expect(findings).toHaveLength(1);
         expect(findings[0]?.severity).toBe('hard');
-        expect(findings[0]?.message).toContain('resolves outside the plugin directory');
+        expect(findings[0]?.message).toContain('hooks is a symlink');
+
+        fs.rmSync(path.join(tmpDir, 'hooks'));
+        fs.symlinkSync('shared', path.join(tmpDir, 'hooks'));
+        expect(validateClaudePlugin(tmpDir)).toHaveLength(1);
       } finally {
         fs.rmSync(outside, { recursive: true, force: true });
       }
     });
 
-    it('emits a HARD finding for a dangling hooks/hooks.json symlink', () => {
-      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
-      makeDir(tmpDir, 'hooks');
-      fs.symlinkSync('missing.json', path.join(tmpDir, 'hooks', 'hooks.json'));
-
-      const findings = validateClaudePlugin(tmpDir);
-
-      expect(findings).toHaveLength(1);
-      expect(findings[0]?.message).toContain('symlink that does not resolve');
-    });
-
-    it('follows a hooks/hooks.json symlink that stays inside the plugin', () => {
+    it('emits a HARD finding when hooks/hooks.json is a symlink (relative, absolute or dangling)', () => {
       writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
       writeFile(tmpDir, 'shared/hooks.json', VALID_HOOKS_JSON);
       makeDir(tmpDir, 'hooks');
-      fs.symlinkSync(
+      const link = path.join(tmpDir, 'hooks', 'hooks.json');
+      for (const target of [
         path.join('..', 'shared', 'hooks.json'),
-        path.join(tmpDir, 'hooks', 'hooks.json'),
+        path.join(tmpDir, 'shared', 'hooks.json'),
+        'missing.json',
+      ]) {
+        fs.rmSync(link, { force: true });
+        fs.symlinkSync(target, link);
+        const findings = validateClaudePlugin(tmpDir);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]?.message).toContain('hooks/hooks.json is a symlink');
+      }
+    });
+
+    it('does not throw when hooks is a file or a symlink loop', () => {
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      writeFile(tmpDir, 'hooks', 'not a folder');
+      expect(validateClaudePlugin(tmpDir)).toHaveLength(0);
+
+      fs.rmSync(path.join(tmpDir, 'hooks'));
+      fs.symlinkSync('hooks', path.join(tmpDir, 'hooks'));
+      const findings = validateClaudePlugin(tmpDir);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain('hooks is a symlink');
+    });
+
+    it('reads hooks/hooks.json before asking whether it was generated', () => {
+      // A predicate that swaps the file must not change what was validated.
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      writeFile(tmpDir, 'hooks/hooks.json', VALID_HOOKS_JSON);
+      const options = {
+        isGeneratedHooksFile: (hooksPath: string): boolean => {
+          fs.writeFileSync(hooksPath, '{ not json');
+          return false;
+        },
+      };
+      expect(validateClaudePlugin(tmpDir, options)).toHaveLength(0);
+    });
+
+    it('hands the predicate an absolute path when given a relative plugin dir', () => {
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      writeFile(tmpDir, 'hooks/hooks.json', VALID_HOOKS_JSON);
+      const seen: string[] = [];
+      const relative = path.relative(process.cwd(), tmpDir);
+      validateClaudePlugin(relative, {
+        isGeneratedHooksFile: (hooksPath) => {
+          seen.push(hooksPath);
+          return false;
+        },
+      });
+      expect(seen).toEqual([path.join(path.resolve(relative), 'hooks', 'hooks.json')]);
+      expect(path.isAbsolute(seen[0] ?? '')).toBe(true);
+    });
+
+    it('does not count a symlinked hooks/claude.yaml as the source of generated hooks', () => {
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      writeFile(tmpDir, 'hooks/hooks.json', VALID_HOOKS_JSON);
+      writeFile(tmpDir, 'hooks/hooks.json.generated', GENERATED_MARKER);
+      writeFile(tmpDir, 'elsewhere/claude.yaml', 'hooks: {}\n');
+      fs.symlinkSync(
+        path.join('..', 'elsewhere', 'claude.yaml'),
+        path.join(tmpDir, 'hooks', 'claude.yaml'),
+      );
+
+      const findings = validateClaudePlugin(tmpDir, generatedHooks);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain('no longer exists');
+    });
+
+    it.each([
+      ['an agent handler without a prompt', { type: 'agent' }, undefined],
+      ['an http handler with an empty url', { type: 'http', url: '' }, undefined],
+      ['a non-string matcher', { type: 'command', command: 'echo hi' }, 42],
+    ])('emits a HARD finding for %s', (_label, handler, matcher) => {
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      const group = matcher === undefined ? { hooks: [handler] } : { matcher, hooks: [handler] };
+      writeFile(tmpDir, 'hooks/hooks.json', JSON.stringify({ hooks: { PreToolUse: [group] } }));
+
+      expect(validateClaudePlugin(tmpDir)).toHaveLength(1);
+    });
+
+    it('leaves unknown handler types to the host, including Object.prototype names', () => {
+      writeFile(tmpDir, '.claude-plugin/plugin.json', MINIMAL_MANIFEST);
+      writeFile(
+        tmpDir,
+        'hooks/hooks.json',
+        JSON.stringify({
+          hooks: { PreToolUse: [{ hooks: [{ type: 'constructor' }, { type: 'future-kind' }] }] },
+        }),
       );
 
       expect(validateClaudePlugin(tmpDir)).toHaveLength(0);
@@ -822,7 +907,22 @@ describe('validateClaudePlugin', () => {
   // Parity: zero findings on the real skill-evaluator plugin
   // -------------------------------------------------------------------------
 
-  describe.skipIf(!TEMPLATE_REPO_AVAILABLE)('parity with skill-evaluator', () => {
+  // Skips locally without a template checkout; under AIPM_REQUIRE_TEMPLATE=1 (CI) it runs and fails
+  // loudly instead.
+  describe.skipIf(
+    shouldSkipTemplateRepoSuite({
+      available: TEMPLATE_REPO_AVAILABLE,
+      required: AIPM_REQUIRE_TEMPLATE,
+    }),
+  )('parity with skill-evaluator', () => {
+    beforeAll(() => {
+      assertTemplateRepoAvailable({
+        available: TEMPLATE_REPO_AVAILABLE,
+        required: AIPM_REQUIRE_TEMPLATE,
+        templateRoot: TEMPLATE_REPO,
+      });
+    });
+
     it('returns zero findings when run against a copy of the skill-evaluator plugin with generated artifacts', () => {
       // Copy the real plugin into a temp directory, drop whatever generated artifacts the
       // template happens to commit (they track the template's own toolkit version), and add the

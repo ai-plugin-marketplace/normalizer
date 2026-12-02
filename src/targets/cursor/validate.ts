@@ -213,13 +213,18 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
   const hooks = (raw as Record<string, unknown>)['hooks'];
   const refs = typeof hooks === 'string' ? [hooks] : Array.isArray(hooks) ? hooks : [];
-  const retired = refs.filter(
-    (r): r is string =>
-      typeof r === 'string' &&
-      // Case-insensitive: on macOS and Windows `./Hooks/Claude.json` opens the same retired file.
-      path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '').toLowerCase() ===
-        'hooks/claude.json',
-  );
+  // An exact match is the retired file. A case variant (./Hooks/Claude.json) opens the same file on
+  // macOS and Windows, but on a case-sensitive filesystem it may be a different, hand-written
+  // file; count it as retired only when no file answers to that spelling.
+  const retired = refs.filter((r): r is string => {
+    if (typeof r !== 'string') return false;
+    const rel = path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '');
+    if (rel === 'hooks/claude.json') return true;
+    return (
+      rel.toLowerCase() === 'hooks/claude.json' &&
+      !fs.existsSync(path.join(pluginDir, ...rel.split('/')))
+    );
+  });
   return retired.map((ref) =>
     makeInvalid(
       pluginName,

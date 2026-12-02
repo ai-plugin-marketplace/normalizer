@@ -211,6 +211,14 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe('hard');
   });
+
+  it('leaves a distinct hand-written ./Hooks/Claude.json alone on a case-sensitive filesystem', () => {
+    writeManifest({ hooks: './Hooks/Claude.json' });
+    fs.mkdirSync(path.join(tmpDir, 'Hooks'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'Hooks', 'Claude.json'), '{}');
+    // The reference names a file that exists, so it does not dangle either way.
+    expect(validateCursorPlugin(tmpDir)).toHaveLength(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
