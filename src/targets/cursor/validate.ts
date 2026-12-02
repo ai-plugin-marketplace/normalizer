@@ -192,6 +192,61 @@ function rejectPathTraversal(pluginName: string, field: string, value: unknown):
 }
 
 // ---------------------------------------------------------------------------
+// Retired hooks reference (hooks/claude.json)
+// ---------------------------------------------------------------------------
+
+/** `fs.statSync`, treating a missing or unreachable entry (for example EACCES) as absent. */
+function statOrUndefined(absPath: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(absPath);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Flag a Cursor manifest whose `hooks` field names `hooks/claude.json`. Earlier toolkit versions
+ * generated that file for Claude; it is no longer written (Claude's hooks moved to the auto-loaded
+ * `hooks/hooks.json`), so the reference dangles and Cursor loads no hooks. Cursor's own generated
+ * artifact is `hooks/cursor.json`.
+ */
+function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding[] {
+  const manifestPath = path.join(pluginDir, '.cursor-plugin', 'plugin.json');
+  if (!fs.existsSync(manifestPath)) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  } catch {
+    return []; // reported by validateManifestFileRefs
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
+  const hooks = (raw as Record<string, unknown>)['hooks'];
+  const refs = typeof hooks === 'string' ? [hooks] : Array.isArray(hooks) ? hooks : [];
+  // An exact match is the retired file. A case variant (./Hooks/Claude.json) opens the same file on
+  // macOS and Windows, but on a case-sensitive filesystem it may be a different, hand-written
+  // file; count it as retired unless a file other than the retired one answers to that spelling.
+  const retired = refs.filter((r): r is string => {
+    if (typeof r !== 'string') return false;
+    const rel = path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '');
+    if (rel === 'hooks/claude.json') return true;
+    if (rel.toLowerCase() !== 'hooks/claude.json') return false;
+    const named = statOrUndefined(path.join(pluginDir, ...rel.split('/')));
+    // Nothing, or no file, answers to that spelling, so the reference dangles like the retired one.
+    if (!named?.isFile()) return true;
+    const retiredFile = statOrUndefined(path.join(pluginDir, 'hooks', 'claude.json'));
+    // The spelling opens the retired file itself (a case-insensitive filesystem, or a link).
+    return retiredFile?.dev === named.dev && retiredFile.ino === named.ino;
+  });
+  return retired.map((ref) =>
+    makeInvalid(
+      pluginName,
+      `.cursor-plugin/plugin.json hooks references ${ref}, which the toolkit no longer generates`,
+      'point the hooks field at ./hooks/cursor.json, which `aipm build` writes from hooks/claude.yaml; if the plugin has neither hooks/claude.yaml nor hooks/claude.yml (hand-written Claude hooks), remove the hooks field or point it at a Cursor hooks file you maintain',
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Generated hooks-file validation (hooks/cursor.json)
 // ---------------------------------------------------------------------------
 
@@ -330,6 +385,7 @@ export function validateCursorPlugin(pluginDir: string): Finding[] {
   const pluginName = path.basename(pluginDir);
   return [
     ...validateManifestFileRefs(pluginDir, pluginName),
+    ...validateRetiredHooksRef(pluginDir, pluginName),
     ...validateCursorHooksFile(pluginDir, pluginName),
     ...validateCursorRules(pluginDir, pluginName),
     ...validateOpenPluginsConformance(pluginDir, pluginName),

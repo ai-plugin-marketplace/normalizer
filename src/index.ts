@@ -53,8 +53,15 @@ export {
 // Claude: the authoring dialect for hooks, and a host in its own right.
 export { claudeHookEventSchema, claudeHooksFileSchema } from './targets/claude/schemas.js';
 export type { ClaudeHooksFile } from './targets/claude/schemas.js';
-export { convertClaudeHooksYamlToJson, parseClaudeHooksYaml } from './targets/claude/transform.js';
+export {
+  CLAUDE_HOOKS_FILENAME,
+  CLAUDE_HOOKS_SOURCES,
+  convertClaudeHooksYamlToJson,
+  parseClaudeHooksYaml,
+  serializeClaudeHooksJson,
+} from './targets/claude/transform.js';
 export { validateClaudePlugin } from './targets/claude/validate.js';
+export type { ValidateClaudePluginOptions } from './targets/claude/validate.js';
 export { scaffoldClaudeFiles } from './targets/claude/scaffold.js';
 
 // Codex
