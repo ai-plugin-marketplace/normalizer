@@ -202,6 +202,7 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.severity).toBe('hard');
     expect(findings[0]?.hint).toContain('./hooks/cursor.json');
+    expect(findings[0]?.hint).toContain('if the plugin has no hooks/claude.yaml');
   });
 
   it('matches the retired hooks/claude.json case-insensitively', () => {
@@ -225,6 +226,20 @@ describe('validateCursorPlugin — manifest file-ref failures', () => {
     }
     expect(validateCursorPlugin(tmpDir)).toHaveLength(1);
   });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+    'does not throw when a case-variant reference sits in an unsearchable folder',
+    () => {
+      writeManifest({ hooks: './Hooks/Claude.json' });
+      fs.mkdirSync(path.join(tmpDir, 'Hooks'), { recursive: true });
+      try {
+        fs.chmodSync(path.join(tmpDir, 'Hooks'), 0o000);
+        expect(() => validateCursorPlugin(tmpDir)).not.toThrow();
+      } finally {
+        fs.chmodSync(path.join(tmpDir, 'Hooks'), 0o755);
+      }
+    },
+  );
 
   it('leaves a distinct hand-written ./Hooks/Claude.json alone on a case-sensitive filesystem', () => {
     writeManifest({ hooks: './Hooks/Claude.json' });

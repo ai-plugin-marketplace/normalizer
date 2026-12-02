@@ -195,6 +195,15 @@ function rejectPathTraversal(pluginName: string, field: string, value: unknown):
 // Retired hooks reference (hooks/claude.json)
 // ---------------------------------------------------------------------------
 
+/** `fs.statSync`, treating a missing or unreachable entry (for example EACCES) as absent. */
+function statOrUndefined(absPath: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(absPath);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Flag a Cursor manifest whose `hooks` field names `hooks/claude.json`. Earlier toolkit versions
  * generated that file for Claude; it is no longer written (Claude's hooks moved to the auto-loaded
@@ -222,11 +231,9 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
     const rel = path.posix.normalize(r.replace(/\\/g, '/')).replace(/^\.\//, '');
     if (rel === 'hooks/claude.json') return true;
     if (rel.toLowerCase() !== 'hooks/claude.json') return false;
-    const named = fs.statSync(path.join(pluginDir, ...rel.split('/')), { throwIfNoEntry: false });
+    const named = statOrUndefined(path.join(pluginDir, ...rel.split('/')));
     if (named === undefined) return true;
-    const retiredFile = fs.statSync(path.join(pluginDir, 'hooks', 'claude.json'), {
-      throwIfNoEntry: false,
-    });
+    const retiredFile = statOrUndefined(path.join(pluginDir, 'hooks', 'claude.json'));
     // The spelling opens the retired file itself (a case-insensitive filesystem, or a link).
     return retiredFile?.dev === named.dev && retiredFile.ino === named.ino;
   });
@@ -234,7 +241,7 @@ function validateRetiredHooksRef(pluginDir: string, pluginName: string): Finding
     makeInvalid(
       pluginName,
       `.cursor-plugin/plugin.json hooks references ${ref}, which the toolkit no longer generates`,
-      'point the hooks field at ./hooks/cursor.json, the Cursor hooks file `aipm build` writes',
+      'point the hooks field at ./hooks/cursor.json, which `aipm build` writes from hooks/claude.yaml; if the plugin has no hooks/claude.yaml (hand-written Claude hooks), remove the hooks field or point it at a Cursor hooks file you maintain',
     ),
   );
 }

@@ -891,7 +891,8 @@ describe('validateClaudePlugin', () => {
       expect(findings).toHaveLength(2);
       for (const finding of findings) {
         expect(finding.hint).toContain('one hand-written hooks/hooks.json');
-        expect(finding.hint).toContain('if every handler is a command on PreToolUse');
+        expect(finding.hint).toContain('if every handler is a plain command');
+        expect(finding.hint).toContain('no timeout or other options');
       }
     });
 

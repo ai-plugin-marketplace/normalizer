@@ -413,7 +413,11 @@ function readFileNoFollow(
 ): { readonly text: string; readonly stat: fs.Stats } | { readonly error: string } {
   let fd: number;
   try {
-    fd = fs.openSync(absPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    // O_NONBLOCK keeps a FIFO swapped in after the lstat from blocking the open; fstat rejects it.
+    fd = fs.openSync(
+      absPath,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
   } catch (error) {
     return { error: (error as NodeJS.ErrnoException).code ?? 'EUNKNOWN' };
   }
@@ -435,7 +439,10 @@ function readFileNoFollow(
  * whatever it points at now says nothing about what the published plugin holds.
  *
  * After reading, both entries are looked at again and must still be the folder and file that were
- * checked, so swapping `hooks/` for a link while the file is opened is reported, not read through.
+ * checked, unmodified, so a swap or rewrite during validation is reported rather than validated
+ * from stale bytes. Like any check of files on disk, the result describes the plugin as it was
+ * when read: a change made after validation returns is out of scope (validate again before
+ * publishing).
  */
 function classifyHooksFile(
   pluginDir: string,
@@ -480,10 +487,17 @@ function classifyHooksFile(
   const read = readFileNoFollow(hooksPath);
   if ('error' in read) return unreadable(CLAUDE_HOOKS_PATH, read.error);
 
+  // Both entries must still be the ones checked, and the file must not have been modified, so a
+  // change made before this point is reported rather than validated from stale bytes.
   const dirAfter = probe(hooksDir);
+  const fileAfter = probe(hooksPath);
   if (
     dirAfter.kind !== 'entry' ||
     !sameEntry(dirAfter.stat, dir.stat) ||
+    fileAfter.kind !== 'entry' ||
+    !sameEntry(fileAfter.stat, file.stat) ||
+    fileAfter.stat.mtimeMs !== file.stat.mtimeMs ||
+    fileAfter.stat.size !== file.stat.size ||
     !sameEntry(read.stat, file.stat)
   ) {
     return invalid(
@@ -523,7 +537,7 @@ function isHttpUrl(value: string): boolean {
  * few events, and a build refuses a hand-written `hooks/hooks.json` beside a `hooks/claude.yaml`,
  * so a plugin's Claude hooks go entirely one way or the other.
  */
-const HOOKS_MIGRATION_HINT = `if every handler is a command on PreToolUse, PostToolUse, Stop or UserPromptSubmit, move them to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH}; otherwise put all of the plugin's Claude hooks in one hand-written ${CLAUDE_HOOKS_PATH} and keep no hooks/claude.yaml`;
+const HOOKS_MIGRATION_HINT = `if every handler is a plain command (type and command only, no timeout or other options) on PreToolUse, PostToolUse, Stop or UserPromptSubmit, move them to hooks/claude.yaml and run \`aipm build\`, which writes ${CLAUDE_HOOKS_PATH} (and hooks/cursor.json for a Cursor target); otherwise put all of the plugin's Claude hooks in one hand-written ${CLAUDE_HOOKS_PATH} and keep no hooks/claude.yaml`;
 
 /**
  * If `hooks/hooks.json` exists, validate it parses as JSON and carries only the keys Claude hosts
@@ -668,7 +682,7 @@ function validateRetiredHooksFile(pluginDir: string, pluginName: string): Findin
     hardFinding(
       pluginName,
       `${RETIRED_CLAUDE_HOOKS_PATH} is no longer generated or loaded; Claude's hooks now live in ${CLAUDE_HOOKS_PATH}`,
-      `move its hooks out: ${HOOKS_MIGRATION_HINT}. Point a Cursor manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./hooks/cursor.json and a Codex manifest at ./${CLAUDE_HOOKS_PATH}, then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
+      `move its hooks out: ${HOOKS_MIGRATION_HINT}. Point a Codex manifest that names ${RETIRED_CLAUDE_HOOKS_PATH} at ./${CLAUDE_HOOKS_PATH}. A Cursor manifest that names it should point at ./hooks/cursor.json when hooks/claude.yaml exists; with hand-written hooks the build writes no Cursor hooks file, so remove Cursor's hooks field or point it at a Cursor hooks file you maintain. Then delete ${RETIRED_CLAUDE_HOOKS_PATH}`,
     ),
   ];
 }
@@ -739,6 +753,11 @@ function validateManifestHooksField(pluginDir: string, pluginName: string): Find
  * findings and the cross-target findings in the pipeline validator.
  *
  * All findings emitted here use `plugin: path.basename(pluginDir)`.
+ *
+ * The result describes the plugin tree at rest, as an author ships it. A tree that another process
+ * changes while validation runs is out of scope: obvious changes to `hooks/hooks.json` are reported
+ * as such, but no guarantee holds for edits made during or after the check. Validate again once
+ * the tree stops changing.
  *
  * @public
  */
