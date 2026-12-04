@@ -13,6 +13,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
 
 import {
   CLAUDE_TO_CURSOR_EVENTS,
@@ -273,6 +274,29 @@ describe('convertClaudeHooksYamlToCursorJson — envelope + format', () => {
 describe('convertClaudeHooksYamlToCursorJson — negatives', () => {
   it('throws on malformed YAML', () => {
     expect(() => convertClaudeHooksYamlToCursorJson(':\n  invalid: [\n  yaml')).toThrow();
+  });
+
+  it('throws a ZodError when an event is not a list of matcher blocks', () => {
+    expect(() => convertClaudeHooksYamlToCursorJson('hooks:\n  Stop: oops\n')).toThrow(ZodError);
+  });
+
+  it('emits an empty document for an empty source or one with no hooks', () => {
+    expect(convertToDoc('')).toStrictEqual({ version: 1, hooks: {} });
+    expect(convertToDoc('hooks:\n')).toStrictEqual({ version: 1, hooks: {} });
+  });
+
+  it('emits no key for an event left empty, and nothing for a block with no hooks', () => {
+    const doc = convertToDoc(
+      'hooks:\n  Stop:\n  PostToolUse:\n    - matcher: Read\n      hooks:\n',
+    );
+    expect(doc).toStrictEqual({ version: 1, hooks: { postToolUse: [] } });
+  });
+
+  it('drops entries with no command or a blank one, and keys Cursor has no field for', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - hooks:\n        - { type: command }\n        - { type: command, command: "  " }\n        - { type: other, command: ./x.sh, timeout: 5 }\n',
+    );
+    expect(doc.hooks).toStrictEqual({ postToolUse: [{ command: './x.sh', type: 'other' }] });
   });
 
   it('drops a source event outside the four supported (SessionStart) rather than crashing', () => {

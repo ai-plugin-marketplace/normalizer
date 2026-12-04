@@ -112,6 +112,24 @@ describe('validateGeminiPlugin', () => {
       expect(finding?.message).toContain('no Gemini equivalent');
     });
 
+    // Regression: frontmatter that is not valid YAML used to throw out of the validator. The
+    // Claude validator owns frontmatter shape, so this check skips the file, as the Kiro one does.
+    it('skips an agent whose frontmatter is not valid YAML instead of throwing', () => {
+      const pluginDir = makePluginDir('malformed-frontmatter');
+      fs.mkdirSync(path.join(pluginDir, 'agents'), { recursive: true });
+      fs.writeFileSync(
+        path.join(pluginDir, 'agents', 'broken.md'),
+        '---\nname: broken\ntools: [Read, UnknownFakeTool\n---\n\n# Body\n',
+        'utf-8',
+      );
+      writeAgentMd(pluginDir, 'reviewer.md', ['UnknownFakeTool']);
+
+      const messages = validateGeminiPlugin(pluginDir).map((f) => f.message);
+
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("agent 'reviewer'");
+    });
+
     it('does not emit a finding for tools that have a Gemini mapping', () => {
       const pluginDir = makePluginDir('all-mapped');
       writeAgentMd(pluginDir, 'worker.md', [

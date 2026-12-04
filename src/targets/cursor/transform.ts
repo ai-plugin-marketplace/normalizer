@@ -3,8 +3,8 @@
  *
  * Per spec §7.1, the transform layer is a pure function driven by committed lookup tables,
  * bounded to a single target. No I/O is performed here, and no file in this folder imports from
- * a sibling target folder (§3.4) — the Claude source shapes are re-declared locally as minimal
- * interfaces, exactly as `gemini/transform.ts` does.
+ * a sibling target folder (§3.4). The Claude-dialect source is read once, through the shared lenient
+ * parse in `hooks/claude-hooks-source.ts`, and mapped object-to-object by `toCursorHooks`.
  *
  * The Claude-dialect hook source (`hooks/claude.yaml`) is fanned out per target by the build
  * pipeline. Cursor's hook format differs from Claude's in three ways (spec §1):
@@ -37,9 +37,13 @@
  * @see https://cursor.com/docs/hooks.md — Cursor hook format
  */
 
-import { parse as parseYaml } from 'yaml';
-
+import type {
+  ClaudeHookMatcherSource,
+  ClaudeHooksSource,
+} from '../../hooks/claude-hooks-source.js';
+import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
 import { posixSingleQuote } from '../../shell-quoting.js';
+import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import { CURSOR_SHIM_FILENAME } from './shim-runner.js';
 import type { CursorHookEvent } from './schemas.js';
 
@@ -60,18 +64,13 @@ export const CLAUDE_TO_CURSOR_EVENTS: Readonly<Record<string, CursorHookEvent>> 
 };
 
 /**
- * Committed lookup table mapping Claude Code matcher tool names to Cursor tool types. Matchers
- * with no entry here (e.g. `Glob`, `mcp__*` patterns, arbitrary regex) pass through UNCHANGED —
- * identical passthrough policy to `translateHooksForGemini` (spec §3.1). Per architecture §7.1
- * the table is committed in source.
+ * Claude Code matcher tool name → Cursor tool type: Cursor's column of the shared
+ * `CLAUDE_TOOL_EQUIVALENTS` table. Matchers with no entry here (e.g. `Glob`, `mcp__*`
+ * patterns, arbitrary regex) pass through UNCHANGED — identical passthrough policy to
+ * `translateHooksForGemini` (spec §3.1).
  */
-export const CLAUDE_TO_CURSOR_TOOLS: Readonly<Record<string, string>> = {
-  Bash: 'Shell',
-  Read: 'Read',
-  Write: 'Write',
-  Edit: 'Edit',
-  Grep: 'Grep',
-};
+export const CLAUDE_TO_CURSOR_TOOLS: Readonly<Record<string, string>> =
+  claudeToolTableFor('cursor');
 
 /**
  * Committed set of Claude source events that are **controllers** (gating): they fire before the
@@ -100,35 +99,8 @@ const GATING_CURSOR_EVENTS: ReadonlySet<CursorHookEvent> = new Set<CursorHookEve
 );
 
 // ---------------------------------------------------------------------------
-// Local source/target types (no cross-target import — §3.4)
+// Cursor output types
 // ---------------------------------------------------------------------------
-
-/**
- * Minimal local type for a single Claude hook entry (a command runner). Declared here rather
- * than imported from `claude/` to honour the cross-target-import prohibition (§3.4).
- */
-interface ClaudeHookEntry {
-  type?: string;
-  command?: string;
-}
-
-/**
- * Minimal local type for a single Claude hook matcher block: an optional matcher/description
- * plus the list of hook entries to run.
- */
-interface ClaudeHookMatcherBlock {
-  matcher?: string;
-  description?: string;
-  hooks?: ClaudeHookEntry[];
-}
-
-/**
- * Minimal local type for the top-level Claude hooks source object (parsed `hooks/claude.yaml`):
- * an optional `hooks` key mapping event names to arrays of matcher blocks.
- */
-interface ClaudeHooksSource {
-  hooks?: Record<string, ClaudeHookMatcherBlock[]>;
-}
 
 /**
  * A single flat Cursor hook entry. Key order is significant for byte-stable serialization.
@@ -171,7 +143,9 @@ interface CursorHooksDocument {
  * @param block - One Claude matcher block from a `hooks/claude.yaml` event array.
  * @returns One Cursor entry per Claude `hooks[]` element (empty array when the block has none).
  */
-export function adaptMatcherBlockToCursorEntries(block: ClaudeHookMatcherBlock): CursorHookEntry[] {
+export function adaptMatcherBlockToCursorEntries(
+  block: ClaudeHookMatcherSource,
+): CursorHookEntry[] {
   const translatedMatcher =
     block.matcher !== undefined
       ? (CLAUDE_TO_CURSOR_TOOLS[block.matcher] ?? block.matcher)
@@ -179,11 +153,10 @@ export function adaptMatcherBlockToCursorEntries(block: ClaudeHookMatcherBlock):
 
   const entries = block.hooks ?? [];
   return entries.flatMap((entry) => {
-    // Drop structurally-odd entries with a missing/empty command rather than inventing an empty
-    // string: emitting a Cursor hook with `command: ''` would be a silently-broken hook. Dropping
-    // keeps the transform total over malformed input, consistent with the "unsupported event is
-    // dropped" rule.
-    if (typeof entry.command !== 'string' || entry.command.trim() === '') return [];
+    // Drop entries with a missing/blank command rather than inventing an empty string: emitting a
+    // Cursor hook with `command: ''` would be a silently-broken hook. Dropping is consistent with
+    // the "unsupported event is dropped" rule.
+    if (entry.command === undefined || entry.command.trim() === '') return [];
     const cursorEntry: CursorHookEntry = { command: entry.command };
     if (entry.type !== undefined) cursorEntry.type = entry.type;
     if (translatedMatcher !== undefined) cursorEntry.matcher = translatedMatcher;
@@ -258,8 +231,7 @@ export function cursorDocHasGatingHook(doc: unknown): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * One-shot conversion: parse a `hooks/claude.yaml` string, rename its events and reshape its
- * entries for Cursor, and serialize as pretty-printed JSON.
+ * Map a Claude-dialect hooks source to the Cursor hooks document.
  *
  * Assembly (spec §3.1): iterate the source `hooks` map; for each event PRESENT in
  * `CLAUDE_TO_CURSOR_EVENTS`, rename it, run its matcher blocks through
@@ -268,40 +240,50 @@ export function cursorDocHasGatingHook(doc: unknown): boolean {
  * fail-closed shim (`toShimmedEntry`); observer events keep byte-identical entries. An event
  * NOT in the map is dropped (not emitted). The result is wrapped in `{ version: 1, hooks: { … } }`.
  *
- * Output format: 2-space indent, trailing newline — byte-format identical to the Claude/Gemini
- * emitters so the pipeline freshness compare round-trips (spec §3.3).
+ * Pure: no I/O, no mutation of the input.
  *
- * Pure: no I/O. Throws on malformed YAML.
- *
- * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml` or `.yml`).
- * @returns Pretty-printed Cursor hooks JSON with a trailing newline.
- * @throws `Error` if the YAML is malformed.
- *
- * @see https://cursor.com/docs/hooks.md — Cursor hook format
- *
- * @public
+ * @param source - The hooks source, as {@link parseClaudeHooksSource} reads it.
+ * @returns The Cursor hooks document.
  */
-export function convertClaudeHooksYamlToCursorJson(yamlContent: string): string {
-  const parsed = (parseYaml(yamlContent) ?? {}) as ClaudeHooksSource;
-  const sourceHooks = parsed.hooks ?? {};
-
+function toCursorHooks(source: ClaudeHooksSource): CursorHooksDocument {
   const hooks: Partial<Record<CursorHookEvent, CursorHookEntry[]>> = {};
-  for (const [claudeEvent, blocks] of Object.entries(sourceHooks)) {
+  for (const [claudeEvent, blocks] of Object.entries(source.hooks ?? {})) {
     const cursorEvent = CLAUDE_TO_CURSOR_EVENTS[claudeEvent];
     if (cursorEvent === undefined) continue; // no faithful Cursor equivalent → drop
-    if (!Array.isArray(blocks)) continue;
+    if (blocks === null) continue; // an event left empty in the YAML emits no key
 
-    const entries: CursorHookEntry[] = [];
-    for (const block of blocks) {
-      entries.push(...adaptMatcherBlockToCursorEntries(block));
-    }
+    const entries = blocks.flatMap(adaptMatcherBlockToCursorEntries);
     // Gating events are controllers: rewrite each entry to invoke the fail-closed shim (spec
     // §3.1). Observer events (PostToolUse/Stop) keep their byte-identical entries.
     hooks[cursorEvent] = GATING_EVENTS.has(claudeEvent)
       ? entries.map((entry) => toShimmedEntry(entry, cursorEvent))
       : entries;
   }
+  return { version: 1, hooks };
+}
 
-  const document: CursorHooksDocument = { version: 1, hooks };
-  return JSON.stringify(document, null, 2) + '\n';
+/**
+ * One-shot conversion: parse a `hooks/claude.yaml` string, map it with `toCursorHooks`, and
+ * serialize as pretty-printed JSON.
+ *
+ * The source is read leniently: events Cursor has no equivalent for, entries with no command, and
+ * keys outside the Claude shape are dropped rather than rejected.
+ *
+ * Output format: 2-space indent, trailing newline — byte-format identical to the Claude/Gemini
+ * emitters so the pipeline freshness compare round-trips (spec §3.3).
+ *
+ * Pure: no I/O.
+ *
+ * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml` or `.yml`).
+ * @returns Pretty-printed Cursor hooks JSON with a trailing newline.
+ * @throws `Error` if the YAML is malformed.
+ * @throws `ZodError` if the document is not an object or a field has the wrong type (for example
+ *   an event whose value is not a list of matcher blocks).
+ *
+ * @see https://cursor.com/docs/hooks.md — Cursor hook format
+ *
+ * @public
+ */
+export function convertClaudeHooksYamlToCursorJson(yamlContent: string): string {
+  return JSON.stringify(toCursorHooks(parseClaudeHooksSource(yamlContent)), null, 2) + '\n';
 }

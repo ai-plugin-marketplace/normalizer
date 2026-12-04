@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
 
 import {
   CLAUDE_TO_GEMINI_TOOLS,
@@ -400,6 +401,38 @@ describe('convertClaudeHooksYamlToGeminiJson', () => {
 
   it('throws on malformed YAML', () => {
     expect(() => convertClaudeHooksYamlToGeminiJson(':\n  invalid: [\n  yaml')).toThrow();
+  });
+
+  it('passes through events, entry types and keys Claude does not define, in authored order', () => {
+    const yaml = `description: d\nhooks:\n  BeforeAgent:\n    - hooks:\n        - command: ./x.sh\n          type: other\n          timeout: 5\n      matcher: Bash\n`;
+    expect(convertClaudeHooksYamlToGeminiJson(yaml)).toBe(
+      JSON.stringify(
+        {
+          description: 'd',
+          hooks: {
+            BeforeAgent: [
+              {
+                hooks: [{ command: './x.sh', type: 'other', timeout: 5 }],
+                matcher: 'run_shell_command',
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+  });
+
+  it('passes through YAML keys left empty', () => {
+    const yaml = `hooks:\n  Stop:\n  PostToolUse:\n    - matcher: Read\n      hooks:\n`;
+    expect(JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml))).toStrictEqual({
+      hooks: { Stop: null, PostToolUse: [{ matcher: 'read_file', hooks: null }] },
+    });
+  });
+
+  it('throws a ZodError when an event is not a list of matcher blocks', () => {
+    expect(() => convertClaudeHooksYamlToGeminiJson('hooks:\n  Stop: oops\n')).toThrow(ZodError);
   });
 
   it('passes through an object with no hooks key (empty/minimal YAML)', () => {

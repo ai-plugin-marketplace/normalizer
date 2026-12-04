@@ -7,6 +7,7 @@
  * @see docs/specs/architecture.md §7, §7.1, §12.4, §12.5
  */
 
+import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import type { KiroAgentConfig, KiroToolName } from './schemas.js';
 
 // ---------------------------------------------------------------------------
@@ -14,24 +15,11 @@ import type { KiroAgentConfig, KiroToolName } from './schemas.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Committed lookup table mapping Claude Code tool names (PascalCase) to Kiro
- * tool names (lowercase). Per spec §7.1, the mechanical-transformation definition
- * requires the table be committed in source.
- *
- * Ported byte-for-byte from `CLAUDE_TO_KIRO_TOOLS` in build-standalone.ts of the
- * template repository.
- *
- * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-standalone.ts
+ * Claude Code tool name → Kiro tool name: Kiro's column of the shared
+ * `CLAUDE_TOOL_EQUIVALENTS` table. Claude tools absent here have no Kiro equivalent.
  */
-export const CLAUDE_TO_KIRO_TOOLS: Readonly<Record<string, KiroToolName>> = {
-  Read: 'read',
-  Write: 'write',
-  Edit: 'write',
-  Glob: 'glob',
-  Grep: 'grep',
-  Bash: 'shell',
-  Agent: 'delegate',
-};
+export const CLAUDE_TO_KIRO_TOOLS: Readonly<Record<string, KiroToolName>> =
+  claudeToolTableFor('kiro');
 
 // ---------------------------------------------------------------------------
 // Pure transformation functions

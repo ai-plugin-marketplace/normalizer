@@ -9,8 +9,9 @@
  * @see docs/specs/architecture.md §12.5 (internal module shape)
  */
 
-import { parse as parseYaml } from 'yaml';
-
+import type { ClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import type { GeminiToolName } from './schemas.js';
 
 // ---------------------------------------------------------------------------
@@ -18,21 +19,11 @@ import type { GeminiToolName } from './schemas.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Committed lookup table mapping Claude Code tool names (PascalCase) to Gemini CLI
- * tool names (snake_case). Per spec §7.1, the mechanical-transformation definition
- * requires the table be committed in source.
- *
- * Exact port of CLAUDE_TO_GEMINI_TOOLS from the template's build-standalone.ts.
+ * Claude Code tool name → Gemini CLI tool name: Gemini's column of the shared
+ * `CLAUDE_TOOL_EQUIVALENTS` table. Claude tools absent here have no Gemini equivalent.
  */
-export const CLAUDE_TO_GEMINI_TOOLS: Readonly<Record<string, GeminiToolName>> = {
-  Read: 'read_file',
-  Write: 'write_file',
-  Edit: 'replace',
-  Glob: 'glob',
-  Grep: 'search_file_content',
-  Bash: 'run_shell_command',
-  Agent: 'activate_skill',
-};
+export const CLAUDE_TO_GEMINI_TOOLS: Readonly<Record<string, GeminiToolName>> =
+  claudeToolTableFor('gemini');
 
 // ---------------------------------------------------------------------------
 // Single-tool translation
@@ -101,74 +92,32 @@ export function rewriteAgentFrontmatterTools(mdContent: string): {
 // ---------------------------------------------------------------------------
 
 /**
- * Minimal local type for a single hook entry (command runner).
- * Defined here rather than imported from claude/ to honour the cross-target-import
- * prohibition enforced by ESLint (§3.4).
- */
-interface GeminiHookEntry {
-  type?: string;
-  command?: string;
-  [key: string]: unknown;
-}
-
-/**
- * Minimal local type for a single hook matcher block.
- */
-interface GeminiHookMatcher {
-  matcher?: string;
-  description?: string;
-  hooks?: GeminiHookEntry[];
-  [key: string]: unknown;
-}
-
-/**
- * Minimal local type for the top-level hooks file object.
- * Mirrors the shape used by `build-hooks.ts` in the template repo — a plain
- * object whose optional `hooks` key maps event names to arrays of matchers.
- *
- * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts
- *      `HooksFile` interface (reference)
- */
-interface GeminiHooksFile {
-  hooks?: Record<string, GeminiHookMatcher[]>;
-  [key: string]: unknown;
-}
-
-/**
- * Deep-clone a parsed hooks object and translate `matcher` tool-name strings from
- * Claude Code PascalCase names to Gemini CLI snake_case equivalents via
+ * Map a Claude-dialect hooks source to Gemini's hooks file: a deep copy of the source with each
+ * `matcher` translated from a Claude Code tool name to its Gemini CLI equivalent via
  * {@link CLAUDE_TO_GEMINI_TOOLS}.
  *
- * Matchers that have no entry in the table (e.g. glob patterns, non-tool identifiers)
- * are preserved unchanged — exact port of `translateHooksForGemini` in `build-hooks.ts`.
+ * Everything else passes through unchanged, including events and keys Claude does not define, and
+ * matchers that have no entry in the table (e.g. glob patterns, non-tool identifiers) — exact port
+ * of `translateHooksForGemini` in `build-hooks.ts`.
  *
  * Pure: no I/O, no side-effects. The input object is never mutated.
  *
- * @param source - Parsed hooks object (as returned by the `yaml` package's `parse`).
+ * @param source - The hooks source, as `parseClaudeHooksSource` reads it.
  * @returns A new hooks object with matcher strings translated for Gemini CLI.
  *
  * @see https://geminicli.com/docs/extensions/reference/ — Gemini CLI hooks format
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts
  *      `translateHooksForGemini` (reference implementation)
  */
-export function translateHooksForGemini(source: GeminiHooksFile): GeminiHooksFile {
-  const cloned = JSON.parse(JSON.stringify(source)) as GeminiHooksFile;
-  const { hooks } = cloned;
-  if (!hooks) return cloned;
-
-  for (const event of Object.keys(hooks)) {
-    const matchers = hooks[event];
-    if (!Array.isArray(matchers)) continue;
-    for (const m of matchers) {
-      if (typeof m.matcher === 'string') {
-        const translated = CLAUDE_TO_GEMINI_TOOLS[m.matcher];
-        if (translated !== undefined) {
-          m.matcher = translated;
-        }
-      }
+export function translateHooksForGemini(source: ClaudeHooksSource): ClaudeHooksSource {
+  const cloned = structuredClone(source);
+  for (const blocks of Object.values(cloned.hooks ?? {})) {
+    for (const block of blocks ?? []) {
+      if (block.matcher === undefined) continue;
+      const translated = CLAUDE_TO_GEMINI_TOOLS[block.matcher];
+      if (translated !== undefined) block.matcher = translated;
     }
   }
-
   return cloned;
 }
 
@@ -176,14 +125,19 @@ export function translateHooksForGemini(source: GeminiHooksFile): GeminiHooksFil
  * One-shot conversion: parse a `hooks/claude.yaml` string, translate all tool-name
  * matchers for Gemini CLI, and serialize as pretty-printed JSON.
  *
+ * The source is read leniently (see `parseClaudeHooksSource`) and passed through: events and keys
+ * Claude does not define reach the Gemini file unchanged.
+ *
  * Output format: 2-space indent, trailing newline — byte-identical to the output of
  * `convertHookFile(hooksDir, yamlFile, "gemini")` in the template's `build-hooks.ts`.
  *
- * Pure: no I/O. Throws if the YAML is malformed.
+ * Pure: no I/O.
  *
  * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml` or `.yml`).
  * @returns Pretty-printed JSON string with trailing newline.
  * @throws `Error` if the YAML is malformed.
+ * @throws `ZodError` if the document is not an object or a field has the wrong type (for example
+ *   an event whose value is not a list of matcher blocks).
  *
  * @see https://geminicli.com/docs/extensions/reference/ — Gemini CLI hooks format
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts
@@ -192,7 +146,6 @@ export function translateHooksForGemini(source: GeminiHooksFile): GeminiHooksFil
  * @public
  */
 export function convertClaudeHooksYamlToGeminiJson(yamlContent: string): string {
-  const parsed = parseYaml(yamlContent) as GeminiHooksFile;
-  const translated = translateHooksForGemini(parsed);
+  const translated = translateHooksForGemini(parseClaudeHooksSource(yamlContent));
   return JSON.stringify(translated, null, 2) + '\n';
 }
