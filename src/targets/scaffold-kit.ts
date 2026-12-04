@@ -6,7 +6,8 @@
  * rule forbids importing from a *sibling target* folder, not from shared infrastructure.
  *
  * It carries no target-specific logic: only the common file-descriptor shape, the canonical
- * `schemaVersion` literal (§12.2), and the per-target scaffold option bag.
+ * `schemaVersion` literal (§12.2), the per-target scaffold option bag, and the skeleton manifest
+ * shared by the vendor-prefixed hosts (Claude Code, Codex, Cursor).
  *
  * @see docs/specs/architecture.md §12.2 (schemaVersion on every manifest)
  * @see docs/specs/architecture.md §12.5 (per-target scaffold.ts)
@@ -107,4 +108,39 @@ export function resolveRequiredDescription(
 ): string {
   if (opts.placeholder) return REQUIRED_DESCRIPTION_PLACEHOLDER;
   return opts.description ?? `A plugin for ${pluginName}`;
+}
+
+/**
+ * Produce the skeleton `<manifestDir>/plugin.json` for a vendor-prefixed host (Claude Code's
+ * `.claude-plugin`, Codex's `.codex-plugin`, Cursor's `.cursor-plugin`). These hosts share one
+ * manifest format (`vendor-manifest.ts`), so their skeletons differ only in directory.
+ *
+ * The manifest is kept minimal and valid: `schemaVersion`, `name`, the initial `version` and,
+ * outside placeholder mode, a `description`. No component paths (`hooks`, `mcpServers`, …) are
+ * declared, so no companion files are needed to keep it valid.
+ *
+ * @param manifestDir - The host's manifest directory, relative to the plugin directory.
+ * @param pluginName - Plugin identity; written verbatim as the manifest `name`.
+ * @param opts - Optional description and add-target placeholder behaviour.
+ * @returns The single manifest file, with its path relative to the plugin directory.
+ */
+export function scaffoldVendorManifest(
+  manifestDir: string,
+  pluginName: string,
+  opts: TargetScaffoldOptions,
+): ScaffoldedFile {
+  const description = resolveDescription(pluginName, opts);
+  const manifest: Record<string, unknown> = {
+    schemaVersion: SCHEMA_VERSION,
+    name: pluginName,
+    version: INITIAL_PLUGIN_VERSION,
+    // `description` is optional and constrained to min length 1; omit it in placeholder mode
+    // (add-target) so the skeleton stays schema-valid while leaving the field for the author.
+    ...(description !== '' ? { description } : {}),
+  };
+
+  return {
+    path: `${manifestDir}/plugin.json`,
+    content: `${JSON.stringify(manifest, null, 2)}\n`,
+  };
 }

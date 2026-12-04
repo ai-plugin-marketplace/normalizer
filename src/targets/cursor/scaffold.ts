@@ -6,9 +6,9 @@
  * (`.cursor-plugin/plugin.json`). Every manifest carries `schemaVersion: "0.1.0"` (§12.2). No
  * generated-file sentinels — these are author-authored skeleton files (§4.3).
  *
- * Intentionally duplicated from the Claude scaffold rather than shared: per §3.4 no file in this
- * folder may import from a sibling target folder, and §13 Phase A keeps Cursor/Claude schemas
- * free to diverge later.
+ * The manifest skeleton is shared with the other vendor-prefixed hosts through
+ * `scaffoldVendorManifest` in `../scaffold-kit.ts`; per §3.4 no file in this folder imports
+ * from a sibling target folder.
  *
  * @see docs/specs/architecture.md §4 (plugin source layout)
  * @see docs/specs/architecture.md §6.4 (compatibility-assist)
@@ -17,9 +17,7 @@
  */
 
 import {
-  resolveDescription,
-  INITIAL_PLUGIN_VERSION,
-  SCHEMA_VERSION,
+  scaffoldVendorManifest,
   type ScaffoldedFile,
   type TargetScaffoldOptions,
 } from '../scaffold-kit.js';
@@ -39,20 +37,5 @@ export function scaffoldCursorFiles(
   pluginName: string,
   opts: TargetScaffoldOptions = {},
 ): ScaffoldedFile[] {
-  const description = resolveDescription(pluginName, opts);
-  const manifest: Record<string, unknown> = {
-    schemaVersion: SCHEMA_VERSION,
-    name: pluginName,
-    version: INITIAL_PLUGIN_VERSION,
-    // `description` is optional and constrained to min length 1; omit it in placeholder mode
-    // (add-target) so the skeleton stays schema-valid while leaving the field for the author.
-    ...(description !== '' ? { description } : {}),
-  };
-
-  return [
-    {
-      path: '.cursor-plugin/plugin.json',
-      content: `${JSON.stringify(manifest, null, 2)}\n`,
-    },
-  ];
+  return [scaffoldVendorManifest('.cursor-plugin', pluginName, opts)];
 }
