@@ -1,14 +1,10 @@
 /**
- * Manifest and MCP expectations from Agent Plugins 1.0.0, with legacy marketplace coverage.
+ * Manifest and MCP expectations from Agent Plugins 1.0.0.
  * @see https://agent-plugins.org/specification.md
  * @see https://github.com/agentplugins/agent-plugins-spec/blob/v1.0.0/spec/1.0.0.md
  */
 import { describe, expect, it } from 'vitest';
-import {
-  openPluginsManifestSchema,
-  openPluginsMarketplaceSchema,
-  openPluginsMcpSchema,
-} from './schemas.js';
+import { openPluginsManifestSchema, openPluginsMcpSchema } from './schemas.js';
 
 /** Hand-authored minimal manifest from spec 1.0.0 §5.2. */
 const manifest = {
@@ -157,90 +153,6 @@ describe('Agent Plugins MCP schema', () => {
     ].map((server) => ({ $schema, mcpServers: { invalid: server } })),
   ])('rejects invalid MCP configuration %j', (value) => {
     expect(openPluginsMcpSchema.safeParse(value).success).toBe(false);
-  });
-});
-
-// Legacy marketplace contract is outside Agent Plugins 1.0.0; preserved unchanged.
-describe('openPluginsMarketplaceSchema', () => {
-  const validEntry = { name: 'alpha', source: './plugins/alpha' };
-
-  it('accepts a minimal marketplace with name + one plugin entry', () => {
-    const result = openPluginsMarketplaceSchema.safeParse({
-      name: 'my-market',
-      plugins: [validEntry],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts optional owner and metadata.pluginRoot', () => {
-    const result = openPluginsMarketplaceSchema.safeParse({
-      name: 'my-market',
-      owner: { name: 'Owner', email: 'o@example.com', url: 'https://example.com' },
-      metadata: { pluginRoot: './plugins' },
-      plugins: [validEntry],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts entry-level metadata overrides (description/version/author/license/keywords)', () => {
-    const result = openPluginsMarketplaceSchema.safeParse({
-      name: 'my-market',
-      plugins: [
-        {
-          ...validEntry,
-          description: 'A plugin',
-          version: '1.0.0',
-          author: { name: 'X' },
-          license: 'MIT',
-          keywords: ['k'],
-        },
-      ],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  // Negative cases
-
-  it('rejects an empty plugins array (spec requires >= 1 entry, §2.4)', () => {
-    expect(openPluginsMarketplaceSchema.safeParse({ name: 'my-market', plugins: [] }).success).toBe(
-      false,
-    );
-  });
-
-  it('rejects a missing plugins field', () => {
-    expect(openPluginsMarketplaceSchema.safeParse({ name: 'my-market' }).success).toBe(false);
-  });
-
-  it('rejects a missing name field', () => {
-    expect(openPluginsMarketplaceSchema.safeParse({ plugins: [validEntry] }).success).toBe(false);
-  });
-
-  it('rejects an entry with a non-"./"-relative source', () => {
-    expect(
-      openPluginsMarketplaceSchema.safeParse({
-        name: 'my-market',
-        plugins: [{ name: 'alpha', source: 'plugins/alpha' }],
-      }).success,
-    ).toBe(false);
-  });
-
-  it('rejects an entry with a ".." source', () => {
-    expect(
-      openPluginsMarketplaceSchema.safeParse({
-        name: 'my-market',
-        plugins: [{ name: 'alpha', source: './../alpha' }],
-      }).success,
-    ).toBe(false);
-  });
-
-  it('rejects an unknown top-level field (confirms .strict())', () => {
-    expect(
-      openPluginsMarketplaceSchema.safeParse({
-        name: 'my-market',
-        plugins: [validEntry],
-        bogus: true,
-      }).success,
-    ).toBe(false);
   });
 });
 

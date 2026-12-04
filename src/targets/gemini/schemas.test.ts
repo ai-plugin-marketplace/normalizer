@@ -1,7 +1,7 @@
 /**
  * Tests for Gemini CLI target Zod schemas.
  *
- * Validates `geminiExtensionManifestSchema` and `geminiAgentFrontmatterSchema` against
+ * Validates `geminiExtensionManifestSchema` and `GEMINI_TOOL_NAMES` against
  * realistic inputs derived from the template repository's real plugin examples.
  *
  * @see /plugins/skill-evaluator/gemini-extension.json  (real manifest example)
@@ -10,11 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import {
-  GEMINI_TOOL_NAMES,
-  geminiAgentFrontmatterSchema,
-  geminiExtensionManifestSchema,
-} from './schemas.js';
+import { GEMINI_TOOL_NAMES, geminiExtensionManifestSchema } from './schemas.js';
 
 // ---------------------------------------------------------------------------
 // geminiExtensionManifestSchema
@@ -74,90 +70,6 @@ describe('geminiExtensionManifestSchema', () => {
 
   it('rejects a manifest where version is not a string', () => {
     const result = geminiExtensionManifestSchema.safeParse({ name: 'my-plugin', version: 1 });
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// geminiAgentFrontmatterSchema
-// ---------------------------------------------------------------------------
-
-describe('geminiAgentFrontmatterSchema', () => {
-  it('accepts a fully-populated frontmatter with tools', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'experimenter',
-      description: 'Evaluates AI skills and produces a refinement report',
-      tools: ['read_file', 'run_shell_command', 'activate_skill'],
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.name).toBe('experimenter');
-      expect(result.data.tools).toHaveLength(3);
-    }
-  });
-
-  it('accepts frontmatter with no tools field (optional)', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-      description: 'A simple agent',
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.tools).toBeUndefined();
-    }
-  });
-
-  it('accepts schemaVersion: "0.1.0" per §9.4 reserved field', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-      description: 'An agent with a schema version',
-      schemaVersion: '0.1.0',
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.schemaVersion).toBe('0.1.0');
-    }
-  });
-
-  it('tolerates unknown frontmatter fields (loose schema)', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-      description: 'An agent',
-      someExtraField: true,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts a tool name that is not in GEMINI_TOOL_NAMES (no enum enforcement at schema layer)', () => {
-    // Stage 3's transform layer — not this schema — is responsible for tool-name validation.
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-      description: 'An agent',
-      tools: ['some_future_tool'],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects frontmatter missing the required name field', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      description: 'No name provided',
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects frontmatter missing the required description field', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects frontmatter where tools contains a non-string entry', () => {
-    const result = geminiAgentFrontmatterSchema.safeParse({
-      name: 'my-agent',
-      description: 'An agent',
-      tools: ['read_file', 42],
-    });
     expect(result.success).toBe(false);
   });
 });

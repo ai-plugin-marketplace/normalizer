@@ -57,25 +57,3 @@ export const geminiExtensionManifestSchema = z
     schemaVersion: z.string().optional(),
   })
   .loose();
-
-// ---------------------------------------------------------------------------
-// agents/*.md YAML frontmatter (as emitted for Gemini)
-// ---------------------------------------------------------------------------
-
-/**
- * Schema for the YAML frontmatter of `agents/*.md` files emitted for the Gemini CLI target.
- *
- * NOTE: This schema uses `.loose()` for the same reason as `geminiExtensionManifestSchema` —
- * agent frontmatter may include additional fields that Gemini CLI accepts but that the template
- * does not yet model. The `tools` field accepts `string[]` without constraining to
- * `GEMINI_TOOL_NAMES` because tool-name validation belongs to Stage 3's transform layer, not
- * the shape-only validator here.
- */
-export const geminiAgentFrontmatterSchema = z
-  .object({
-    name: z.string(),
-    description: z.string(),
-    tools: z.array(z.string()).optional(),
-    schemaVersion: z.string().optional(),
-  })
-  .loose();

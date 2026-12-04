@@ -12,7 +12,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   cursorHooksFileSchema,
-  cursorMcpConfigSchema,
   cursorPluginManifestSchema,
   cursorRuleFrontmatterSchema,
 } from './schemas.js';
@@ -134,68 +133,6 @@ describe('cursorPluginManifestSchema', () => {
     const result = cursorPluginManifestSchema.safeParse({
       name: 'my-plugin',
       author: 'just a string',
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// cursorMcpConfigSchema
-// ---------------------------------------------------------------------------
-
-describe('cursorMcpConfigSchema', () => {
-  it('accepts a minimal .mcp.json with empty mcpServers', () => {
-    expect(() => cursorMcpConfigSchema.parse({ mcpServers: {} })).not.toThrow();
-  });
-
-  it('accepts a realistic .mcp.json fixture with a server entry', () => {
-    const fixture = {
-      mcpServers: {
-        'my-server': {
-          command: 'node',
-          args: ['./server.js'],
-          env: { DEBUG: 'true' },
-        },
-      },
-    };
-    expect(() => cursorMcpConfigSchema.parse(fixture)).not.toThrow();
-  });
-
-  it('accepts schemaVersion: "0.1.0"', () => {
-    const result = cursorMcpConfigSchema.parse({
-      mcpServers: {},
-      schemaVersion: '0.1.0',
-    });
-    expect(result.schemaVersion).toBe('0.1.0');
-  });
-
-  it('accepts a server entry without optional args and env', () => {
-    const fixture = {
-      mcpServers: {
-        minimal: { command: 'npx' },
-      },
-    };
-    expect(() => cursorMcpConfigSchema.parse(fixture)).not.toThrow();
-  });
-
-  // Negative tests
-
-  it('rejects a missing mcpServers field', () => {
-    const result = cursorMcpConfigSchema.safeParse({});
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects a server entry with a missing command field', () => {
-    const result = cursorMcpConfigSchema.safeParse({
-      mcpServers: { 'bad-server': { args: [] } },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects an unknown top-level field (confirms .strict())', () => {
-    const result = cursorMcpConfigSchema.safeParse({
-      mcpServers: {},
-      extraField: 'not allowed',
     });
     expect(result.success).toBe(false);
   });
