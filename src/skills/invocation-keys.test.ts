@@ -77,13 +77,17 @@ describe('on Claude Code: a key that restricts the skill to the other audience',
     ['agent', 'disable-model-invocation: true', 'user'],
     ['agent', 'disable-model-invocation: On', 'user'],
   ] as const)('audience %s with %s leaves nobody able to invoke it', (audience, line, to) => {
-    const stated = line.startsWith('user') ? 'user-invocable: false' : 'disable-model-invocation: true';
-    expect(conflictsOf(findings('claude-code', skill(`audience: ${audience}\n${line}\n`)))).toEqual([
-      conflict(
-        `skill "deploy" on Claude Code: ${stated} restricts the skill to the ${to}, but its declared audience is ${audience}; neither the user nor the agent can then invoke it there`,
-        `remove ${stated}, or change audience to match it`,
-      ),
-    ]);
+    const stated = line.startsWith('user')
+      ? 'user-invocable: false'
+      : 'disable-model-invocation: true';
+    expect(conflictsOf(findings('claude-code', skill(`audience: ${audience}\n${line}\n`)))).toEqual(
+      [
+        conflict(
+          `skill "deploy" on Claude Code: ${stated} restricts the skill to the ${to}, but its declared audience is ${audience}; neither the user nor the agent can then invoke it there`,
+          `remove ${stated}, or change audience to match it`,
+        ),
+      ],
+    );
   });
 
   it.each([
@@ -116,9 +120,9 @@ describe('on a target outside the model, beside Claude Code: a key on a skill fo
   });
 
   it('reports nothing about a restricted skill, which is left out there instead', () => {
-    expect(
-      conflictsOf(findings(CURSOR, skill('audience: user\nuser-invocable: false\n'))),
-    ).toEqual([]);
+    expect(conflictsOf(findings(CURSOR, skill('audience: user\nuser-invocable: false\n')))).toEqual(
+      [],
+    );
   });
 });
 
@@ -163,10 +167,7 @@ describe('on Codex, which does not read the keys', () => {
       'codex',
       skill('audience: agent\naudience-fallback: widen\ndisable-model-invocation: true\n'),
     );
-    expect(list.map((f) => f.code)).toEqual([
-      'skill-audience-widened',
-      'skill-audience-conflict',
-    ]);
+    expect(list.map((f) => f.code)).toEqual(['skill-audience-widened', 'skill-audience-conflict']);
     expect(list[1]).toEqual(
       conflict(
         'skill "deploy" on Codex: the frontmatter key "disable-model-invocation" is carried to agents/openai.yaml beside the skill as policy.allow_implicit_invocation: false, which keeps the agent from invoking the skill, but its declared audience is agent; only the user can then invoke it there',

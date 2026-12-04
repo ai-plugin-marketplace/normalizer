@@ -43,7 +43,7 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
  */
 
-import { isAlias, isScalar } from 'yaml';
+import { isScalar } from 'yaml';
 
 import { skillSupport } from '../capability-grid/lookup.js';
 import type { SkillFeature } from '../capability-grid/lookup.js';
@@ -52,14 +52,14 @@ import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
 import type { FidelityOutcome } from '../outcome.js';
 import type { SkillAudienceDeclaration, SkillAudienceFallback } from './audience.js';
-import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import {
   CODEX_POLICY_FILE,
   codexPolicyFileContent,
   currentPolicyFileText,
 } from './codex-policy-file.js';
+import { authoredInvocationConflicts, invocationKeyFor } from './invocation-keys.js';
 import { EMITTED_SKILL_SCOPE, HOST_LABELS, statesSourceKey, withoutSourceKeys } from './model.js';
-import type { AudienceHost, HostSkillDraft, ProjectionContext, SourceSkill } from './model.js';
+import type { HostSkillDraft, ProjectionContext, SourceSkill } from './model.js';
 import { AGENT_ONLY_PREFIX, prefixedNameFailures } from './skill-renames.js';
 
 /** The feature identifier under which audience outcomes are reported. */
@@ -87,6 +87,12 @@ type NativeControl =
   | { readonly kind: 'frontmatter'; readonly key: string; readonly value: boolean }
   | { readonly kind: 'codex-policy-file' };
 
+/** Claude Code's native control for a restricted audience: the invocation key that states it. */
+function invocationKeyControl(audience: 'user' | 'agent'): NativeControl {
+  const { key, restrictingValue } = invocationKeyFor(audience);
+  return { kind: 'frontmatter', key, value: restrictingValue };
+}
+
 /**
  * The native control for each restricted audience on each host that documents one. This table says
  * only how a control is written; whether the host has it is the grid's answer. Audience `both` is
@@ -97,8 +103,8 @@ const NATIVE_CONTROLS: Readonly<
   Record<HostId, Partial<Record<'userOnly' | 'agentOnly', NativeControl>>>
 > = {
   'claude-code': {
-    userOnly: { kind: 'frontmatter', key: 'disable-model-invocation', value: true },
-    agentOnly: { kind: 'frontmatter', key: 'user-invocable', value: false },
+    userOnly: invocationKeyControl('user'),
+    agentOnly: invocationKeyControl('agent'),
   },
   codex: { userOnly: { kind: 'codex-policy-file' } },
   'claude-ai-chat': {},
@@ -272,124 +278,6 @@ function describeEvaluation(evaluation: EvaluationEvidence): string {
   return `${evaluation.ref}${arm} (host version ${evaluation.hostVersion}, model ${evaluation.model}, ${evaluation.date})`;
 }
 /**
- * The host whose own frontmatter keys {@link AUTHORED_RESTRICTIONS} lists. A hand-written key takes
- * effect there and, being passed through unchanged, nowhere else.
- */
-export const AUTHORED_RESTRICTIONS_HOST: HostId = 'claude-code';
-
-/**
- * The Claude Code frontmatter keys an author may have written by hand, and the audience each one
- * restricts a skill to when it holds the given value.
- *
- * A value is read as Claude Code reads a boolean field ({@link readClaudeCodeBoolean}), so `yes`,
- * `on`, `1` and a quoted `"true"` restrict as `true` does. A value Claude Code does not document
- * as a boolean is not treated as a restriction here.
- */
-const AUTHORED_RESTRICTIONS = [
-  { key: 'disable-model-invocation', value: true, restrictsTo: 'user' },
-  { key: 'user-invocable', value: false, restrictsTo: 'agent' },
-] as const;
-
-/**
- * Reports, for one targeted host, hand-written Claude Code invocation keys that disagree with the
- * skill's declared audience.
- *
- * A host key an author writes by hand stays in the skill wherever the host keeps it; this transform
- * projects the declared audience. Where a hand-written key restricts the skill differently from the
- * declaration, the audience outcome, which describes the declared audience, would overstate what a
- * host delivers.
- * Reports are scoped to targeted hosts (spec section 4.1), so each case belongs to the host where
- * it has an effect:
- *
- * - On Claude Code: a key that restricts the skill to the other audience than the declared one.
- *   Both keys are then set there, and nobody can invoke the skill.
- * - On a target the unified model does not cover yet, and only when Claude Code is targeted too: a
- *   restricting key on a skill whose audience is `both`, stated or by default. Claude Code
- *   restricts the skill and this target does not, so a restriction the author wrote is not carried
- *   here (spec section 3). A plugin built for Claude Code alone uses the key as documented and
- *   gets no finding.
- *
- *   On another host the capability grid describes, nothing is reported here: the frontmatter
- *   transform knows from the grid whether that host carries the key in its own form or keeps it
- *   unread, and reports the second case for every restricting key.
- *
- * Findings are `soft`. A skill whose declaration cannot be used is reported by the declaration's
- * reader instead.
- */
-/**
- * Whether {@link authoredRestrictionFindings} can report anything about a skill with this
- * declaration on this host, and so whether it reads the skill's frontmatter as it stands there.
- */
-export function readsAuthoredRestrictions(
-  audienceHost: AudienceHost,
-  declaration: SkillAudienceDeclaration | undefined,
-  restrictingHostTargeted: boolean,
-): boolean {
-  if (declaration === undefined) return false;
-  return audienceHost.kind === 'grid'
-    ? audienceHost.id === AUTHORED_RESTRICTIONS_HOST && declaration.audience !== 'both'
-    : restrictingHostTargeted && declaration.audience === 'both';
-}
-
-function authoredRestrictionFindings(
-  draft: HostSkillDraft,
-  audienceHost: AudienceHost,
-  restrictingHostTargeted: boolean,
-  plugin: string,
-): Finding[] {
-  const { source: skill } = draft;
-  const { declaration } = skill;
-  if (
-    declaration === undefined ||
-    !readsAuthoredRestrictions(audienceHost, declaration, restrictingHostTargeted)
-  ) {
-    return [];
-  }
-  // The keys as they stand for the host: an earlier transform may have changed what one resolves to.
-  const frontmatter = draft.frontmatter ?? skill.file.frontmatter;
-  /** The key's value node, following an alias, so that its spelling can be read. */
-  const valueNode = (key: string): unknown => {
-    if (frontmatter === undefined) return undefined;
-    const node: unknown = frontmatter.get(key, true);
-    return isAlias(node) ? node.resolve(frontmatter) : node;
-  };
-  const restrictingLabel = HOST_LABELS[AUTHORED_RESTRICTIONS_HOST];
-  const onRestrictingHost =
-    audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
-  const label = audienceHost.kind === 'grid' ? HOST_LABELS[audienceHost.id] : audienceHost.label;
-
-  const findings: Finding[] = [];
-  for (const { key, value, restrictsTo } of AUTHORED_RESTRICTIONS) {
-    if (readClaudeCodeBoolean(valueNode(key)) !== value || declaration.audience === restrictsTo) {
-      continue;
-    }
-    const stated = `${key}: ${String(value)}`;
-    if (onRestrictingHost && declaration.audience !== 'both') {
-      findings.push({
-        severity: 'soft',
-        code: 'skill-audience-conflict',
-        plugin,
-        message: `skill "${skill.name}" on ${label}: ${stated} restricts the skill to the ${restrictsTo}, but its declared audience is ${declaration.audience}; neither the user nor the agent can then invoke it there`,
-        hint: `remove ${stated}, or change audience to match it`,
-      });
-    } else if (
-      audienceHost.kind !== 'grid' &&
-      restrictingHostTargeted &&
-      declaration.audience === 'both'
-    ) {
-      findings.push({
-        severity: 'soft',
-        code: 'skill-audience-conflict',
-        plugin,
-        message: `skill "${skill.name}" on ${label}: ${stated} restricts the skill to the ${restrictsTo} on ${restrictingLabel}, but not on ${label}, where it is emitted for both the user and the agent`,
-        hint: `replace ${stated} with audience: ${restrictsTo} to restrict the skill on every host that can`,
-      });
-    }
-  }
-  return findings;
-}
-
-/**
  * Writes the host's `SKILL.md` frontmatter for an emitted skill: the frontmatter as it stands for
  * the host, without the source keys, with the given name and native control set. Nothing is
  * written when the file would be as authored: no earlier edit, no source key, no name or control.
@@ -554,19 +442,14 @@ function leftOutOutcome(host: HostId, skill: SourceSkill, finding: Finding): Fea
  * is then reported as left out.
  *
  * Every host also gets the hand-written invocation keys that disagree with the declaration; see
- * {@link authoredRestrictionFindings}.
+ * {@link authoredInvocationConflicts}.
  *
  * A prefixed name is not checked here; {@link applyPrefixedNameChecks} checks every skill's at once.
  */
 export function projectAudience(draft: HostSkillDraft, context: ProjectionContext): void {
   const { source: skill } = draft;
   const { host: audienceHost, plugin, grid } = context;
-  draft.audience.conflicts = authoredRestrictionFindings(
-    draft,
-    audienceHost,
-    context.restrictingHostTargeted,
-    plugin,
-  );
+  draft.audience.conflicts = authoredInvocationConflicts(draft, context);
   if (audienceHost.kind === 'uncovered') {
     projectOntoUncoveredHost(draft, audienceHost.label, plugin);
     return;
