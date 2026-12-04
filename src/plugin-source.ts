@@ -306,7 +306,10 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
     try {
       real = fs.realpathSync.native(full);
     } catch (error) {
-      return isMissing(error) ? whyMissing(full) : unreadable(error);
+      if (isMissing(error)) return whyMissing(full);
+      // A link along the path that loops resolves nowhere, so it cannot be shown to be inside.
+      if ((error as NodeJS.ErrnoException).code === 'ELOOP') return OUTSIDE;
+      return unreadable(error);
     }
     return isWithin(root, real) ? { kind: 'found', real } : OUTSIDE;
   };

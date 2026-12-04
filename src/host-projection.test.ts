@@ -979,6 +979,21 @@ describe('projectPluginForHosts: entries under skills/ that are not skills', () 
     expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['plain', 'native', []]]);
   });
 
+  it('reports a skills directory that is a looping link as not resolving within the plugin', () => {
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.symlinkSync('skills', path.join(pluginDir, 'skills'));
+    const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+    expect(findings).toEqual([
+      {
+        severity: 'hard',
+        code: 'source-unreadable',
+        plugin: 'ops',
+        message: 'skills: does not resolve within the plugin, so its skills are not read',
+        hint: 'keep the skills directory inside the plugin',
+      },
+    ]);
+  });
+
   it('reports a dangling link, saying that it is dangling', () => {
     write(pluginDir, 'skills/plain/SKILL.md', skillMd('plain'));
     fs.symlinkSync('../nowhere', path.join(pluginDir, 'skills', 'gone'));
