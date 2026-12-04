@@ -17,7 +17,7 @@
  * @see https://agentskills.io/specification (the `SKILL.md` format)
  */
 
-import { isAlias, isCollection, isMap, isPair, isScalar, parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 import { writeFrontmatterYaml } from './frontmatter-yaml.js';
@@ -176,13 +176,16 @@ function commentLines(frontmatter: Document): string {
  * scalars are never re-wrapped. Frontmatter left without keys renders as an empty fence that keeps
  * its comments.
  *
+ * `frontmatterText`, when given, is the frontmatter as {@link writeFrontmatter} already wrote it,
+ * and is used as is.
+ *
  * @throws If the frontmatter can no longer be written as YAML, for example when an edit removed
  *   the anchor an alias elsewhere in it refers to.
  */
-export function renderSkillFile(file: SkillFile): string {
+export function renderSkillFile(file: SkillFile, frontmatterText?: string): string {
   const { frontmatter, body } = file;
   if (frontmatter === undefined) return body;
-  const head = `---\n${frontmatterText(frontmatter)}---\n`;
+  const head = `---\n${frontmatterText ?? writtenFrontmatterText(frontmatter)}---\n`;
   return `${file.bom ? BOM : ''}${file.eol === '\n' ? head : head.replaceAll('\n', file.eol)}${body}`;
 }
 
@@ -191,7 +194,7 @@ export function renderSkillFile(file: SkillFile): string {
  *
  * @throws If the frontmatter can no longer be written as YAML.
  */
-function frontmatterText(frontmatter: Document): string {
+function writtenFrontmatterText(frontmatter: Document): string {
   return writtenAsComments(frontmatter)
     ? commentLines(frontmatter)
     : writeFrontmatterYaml(frontmatter);
@@ -205,63 +208,22 @@ function writtenAsComments(frontmatter: Document): boolean {
   );
 }
 
-/** The tag of a YAML `!!set`, whose members the YAML writer writes as keys without their values. */
-const SET_TAG = 'tag:yaml.org,2002:set';
+/** The frontmatter written as text, or why the YAML writer cannot write it. */
+export type WrittenFrontmatter = { readonly text: string } | { readonly problem: string };
 
 /**
- * The characters the YAML writer refuses in an anchor or alias name, although its reader accepts
- * some of them (a no-break space, for example).
- */
-// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
-const UNWRITABLE_ANCHOR_RE = /[\x00-\x19\s,[\]{}]/;
-
-function invalidAnchorName(name: string): string | undefined {
-  return UNWRITABLE_ANCHOR_RE.test(name)
-    ? `Anchor must not contain whitespace or control characters: ${JSON.stringify(name)}`
-    : undefined;
-}
-
-/**
- * Why the frontmatter cannot be written as YAML, or `undefined` when it can, decided on the
- * document's structure so that {@link renderSkillFile} remains the only thing that writes it. The
- * problem is worded as the YAML writer words the error that rendering would throw.
+ * Writes the frontmatter as the text between the fences, as {@link renderSkillFile} does, or says
+ * why it cannot be written, in the YAML writer's words: for example an alias whose anchor an edit
+ * removed, or an anchor name the writer refuses although the reader accepts it. Pass the text to
+ * {@link renderSkillFile} to render the file without writing the frontmatter again.
  *
- * The check follows what the writer writes, in the order it writes it, in one pass:
- *
- * - frontmatter without keys is written as its comments alone, so nothing in it is checked;
- * - a node's anchor is written before its content, and the writer refuses some anchor names;
- * - an alias is written by name, after checking that name, and needs an anchor of that name
- *   written before it;
- * - the members of a `!!set` are written as keys without their values, so an anchor or alias on
- *   such a value is neither written nor checked.
+ * Only the writer itself tells exactly what it can write, so a caller that must know before it
+ * commits to an output asks it here, and keeps the text.
  */
-export function frontmatterWriteProblem(frontmatter: Document): string | undefined {
-  if (writtenAsComments(frontmatter)) return undefined;
-  const anchors = new Set<string>();
-  const check = (node: unknown): string | undefined => {
-    if (isAlias(node)) {
-      return (
-        invalidAnchorName(node.source) ??
-        (anchors.has(node.source)
-          ? undefined
-          : `Unresolved alias (the anchor must be set before the alias): ${node.source}`)
-      );
-    }
-    if (!isScalar(node) && !isCollection(node)) return undefined;
-    if (node.anchor !== undefined && node.anchor !== '') {
-      const problem = invalidAnchorName(node.anchor);
-      if (problem !== undefined) return problem;
-      anchors.add(node.anchor);
-    }
-    if (!isCollection(node)) return undefined;
-    const writesValues = !(isMap(node) && node.tag === SET_TAG);
-    for (const item of node.items) {
-      const problem = isPair(item)
-        ? (check(item.key) ?? (writesValues ? check(item.value) : undefined))
-        : check(item);
-      if (problem !== undefined) return problem;
-    }
-    return undefined;
-  };
-  return check(frontmatter.contents);
+export function writeFrontmatter(frontmatter: Document): WrittenFrontmatter {
+  try {
+    return { text: writtenFrontmatterText(frontmatter) };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
 }

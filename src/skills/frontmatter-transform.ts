@@ -52,7 +52,7 @@ import {
 } from './codex-policy-file.js';
 import { EMITTED_SKILL_SCOPE, HOST_LABELS, SOURCE_KEYS, withoutSourceKeys } from './model.js';
 import type { HostSkillDraft, ProjectionContext } from './model.js';
-import { removeFrontmatterPair, frontmatterWriteProblem } from './skill-file.js';
+import { removeFrontmatterPair, writeFrontmatter } from './skill-file.js';
 
 /**
  * The feature identifier under which every frontmatter key's outcome is reported. The key is part
@@ -420,15 +420,16 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
   }
   if (fileEdited) {
     // The audience transform takes its own keys out of the same frontmatter before it is written,
-    // so what must be writable is the frontmatter without those as well.
-    const problem = frontmatterWriteProblem(withoutSourceKeys(copy));
-    if (problem !== undefined) {
+    // so what must be writable is the frontmatter without those as well. It is written here, and
+    // the text is kept for rendering when the audience transform changes nothing more in it.
+    const written = writeFrontmatter(withoutSourceKeys(copy));
+    if ('problem' in written) {
       leaveOut(
         [
           finding(
             'hard',
             'source-unreadable',
-            `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${problem}), so the skill is left out`,
+            `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${written.problem}), so the skill is left out`,
             'do not refer to the value of one frontmatter key from another',
           ),
         ],
@@ -437,6 +438,7 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
       return;
     }
     draft.frontmatter = copy;
+    draft.frontmatterText = written.text;
     if (policyFileContent !== undefined) draft.policyFileContent = policyFileContent;
   }
   draft.keys = { outcomes, findings, unrecordedKeys };

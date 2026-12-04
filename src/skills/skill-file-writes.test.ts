@@ -1,7 +1,12 @@
 /**
- * Tests that a host's `SKILL.md` is written once per change: the reader and the transforms decide
- * whether a skill's frontmatter can be written without writing it, and rendering the drafts writes
- * each changed file once.
+ * Tests how often a skill's frontmatter is written as YAML while a plugin is read and projected.
+ *
+ * Two writes are intended. The reader writes each skill's frontmatter once, without the source keys,
+ * to check that it can be written at all: only the YAML writer itself tells exactly what it can
+ * write, and a skill it cannot write is reported once, at read time. The frontmatter transform
+ * writes a skill's frontmatter once per host where it edits it, to check the same after its edits.
+ * Rendering then writes a host's `SKILL.md` only when the audience transform changed the frontmatter
+ * after that (a name or a native control); otherwise it reuses the text already written.
  *
  * `writeFrontmatterYaml` is the one place a skill's frontmatter is handed to the YAML writer, so it
  * is the seam counted here. It is wrapped, not replaced: every call still writes the YAML.
@@ -61,33 +66,46 @@ function gridRemovingOverride(): Grid {
   return grid;
 }
 
-describe('each SKILL.md change is written once', () => {
-  it.each<[string, HostId | AudienceHost]>([
-    ['Claude Code', 'claude-code'],
-    ['Codex', 'codex'],
-    ['Claude.ai Chat', 'claude-ai-chat'],
-    ['a host the model does not cover yet', { kind: 'uncovered', label: 'Cursor' }],
+/** One skill per way its frontmatter can be read, edited and written. */
+function writeFixture(): void {
+  write('skills/plain/SKILL.md', skillMd('plain'));
+  write('skills/both/SKILL.md', skillMd('both', 'audience: both\n'));
+  write('skills/model/SKILL.md', skillMd('model', 'model: inherit\nx-override: on\n'));
+  write('skills/manual/SKILL.md', skillMd('manual', 'disable-model-invocation: true\n'));
+  write('skills/user/SKILL.md', skillMd('user', 'audience: user\n'));
+  write('skills/helper/SKILL.md', skillMd('helper', 'audience: agent\naudience-fallback: widen\n'));
+  write('skills/hidden/SKILL.md', skillMd('hidden', 'audience: agent\n'));
+}
+
+/** Every skill of the fixture has frontmatter, so the reader writes each one once. */
+const READ_WRITES = 7;
+
+describe('how often frontmatter is written', () => {
+  // Per host: the frontmatter transform's writes, rendering's writes, and the SKILL.md changes.
+  it.each<[string, HostId | AudienceHost, number, number, readonly string[]]>([
+    // `model` loses x-override (1). `user`, `helper` and `hidden` get a native control (3);
+    // `both` and `model` reuse the text already written.
+    ['Claude Code', 'claude-code', 1, 3, ['both', 'model', 'user', 'helper', 'hidden']],
+    // `manual` relocates its key (1). `helper` is renamed under the prefix (1); `both`, `manual`
+    // and `user` (whose control is a policy file) reuse the text already written.
+    ['Codex', 'codex', 1, 1, ['both', 'manual', 'user', 'helper']],
+    // `model` loses both keys (1); `manual` is left out before its file is written. `helper` is
+    // renamed under the prefix (1).
+    ['Claude.ai Chat', 'claude-ai-chat', 1, 1, ['both', 'model', 'helper']],
+    // Only the source keys are removed: the reader's text is reused.
+    ['a host the model does not cover yet', { kind: 'uncovered', label: 'Cursor' }, 0, 0, ['both']],
     [
       'a host that installs from the source',
       { kind: 'source-installed', label: 'Vercel Skills', gap: 'It reads the source.' },
+      0,
+      0,
+      ['both', 'user', 'helper', 'hidden'],
     ],
-  ])('on %s, reading and projecting included', (_label, host) => {
-    // Kept as written, source keys removed, a key removed or relocated, a native control written,
-    // renamed under the prefix, and left out: every way a skill's file is or is not written.
-    write('skills/plain/SKILL.md', skillMd('plain'));
-    write('skills/both/SKILL.md', skillMd('both', 'audience: both\n'));
-    write('skills/model/SKILL.md', skillMd('model', 'model: inherit\nx-override: on\n'));
-    write('skills/manual/SKILL.md', skillMd('manual', 'disable-model-invocation: true\n'));
-    write('skills/user/SKILL.md', skillMd('user', 'audience: user\n'));
-    write(
-      'skills/helper/SKILL.md',
-      skillMd('helper', 'audience: agent\naudience-fallback: widen\n'),
-    );
-    write('skills/hidden/SKILL.md', skillMd('hidden', 'audience: agent\n'));
-
+  ])('on %s', (_label, host, transformWrites, renderWrites, written) => {
+    writeFixture();
     const source = readSourceSkills(pluginDir, PLUGIN);
     expect(source.findings).toEqual([]);
-    expect(vi.mocked(writeFrontmatterYaml)).not.toHaveBeenCalled();
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(READ_WRITES);
 
     const result = projectSkillsForHost(source.skills, {
       grid: gridRemovingOverride(),
@@ -96,17 +114,21 @@ describe('each SKILL.md change is written once', () => {
       skillsEntries: source.entries,
       restrictingHostTargeted: true,
     });
-    const skillFileWrites = result.changes.filter(
-      (change) => change.kind === 'write' && change.path.endsWith('/SKILL.md'),
+    const skillFileWrites = result.changes.flatMap((change) =>
+      change.kind === 'write' && change.path.endsWith('/SKILL.md')
+        ? [change.path.split('/')[1]?.replace(/^agent-only-/, '')]
+        : [],
     );
-    expect(skillFileWrites.length).toBeGreaterThan(0);
-    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(skillFileWrites.length);
+    expect(skillFileWrites.sort()).toEqual([...written].sort());
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(
+      READ_WRITES + transformWrites + renderWrites,
+    );
   });
 
-  it('does not write a file that the reader leaves out because it cannot be written', () => {
+  it('writes a skill the reader cannot write only to find that out', () => {
     write('skills/deploy/SKILL.md', skillMd('deploy', 'audience: &who user\nowner: *who\n'));
     const source = readSourceSkills(pluginDir, PLUGIN);
     expect(source.findings.map((finding) => finding.code)).toEqual(['source-unreadable']);
-    expect(vi.mocked(writeFrontmatterYaml)).not.toHaveBeenCalled();
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(1);
   });
 });

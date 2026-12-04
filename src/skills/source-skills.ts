@@ -28,7 +28,7 @@ import { parseSkillAudienceDeclaration } from './audience.js';
 import { CODEX_POLICY_FILE } from './codex-policy-file.js';
 import { withoutSourceKeys } from './model.js';
 import type { CodexPolicyFileSource, SourceSkill } from './model.js';
-import { frontmatterValues, parseSkillFile, frontmatterWriteProblem } from './skill-file.js';
+import { frontmatterValues, parseSkillFile, writeFrontmatter } from './skill-file.js';
 
 /** Where a plugin keeps its skills, relative to its root: one directory per skill. */
 const SKILLS_DIR = 'skills';
@@ -335,18 +335,23 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
       );
       continue;
     }
-    const unwritable =
-      parsed.file.frontmatter === undefined
-        ? undefined
-        : frontmatterWriteProblem(withoutSourceKeys(parsed.file.frontmatter));
-    if (unwritable !== undefined) {
-      report(
-        'source-unreadable',
-        skillPath,
-        `the frontmatter cannot be written without its audience keys (${unwritable})`,
-        'do not refer to the audience or audience-fallback value from another key',
-      );
-      continue;
+    // The frontmatter every host's SKILL.md starts from must be writable. Only the YAML writer
+    // itself tells exactly what it can write, and a skill it cannot write is reported here, once,
+    // before any host is projected; so it is written here, and the text is kept for the hosts that
+    // write it unchanged.
+    let hostFrontmatterText: string | undefined;
+    if (parsed.file.frontmatter !== undefined) {
+      const written = writeFrontmatter(withoutSourceKeys(parsed.file.frontmatter));
+      if ('problem' in written) {
+        report(
+          'source-unreadable',
+          skillPath,
+          `the frontmatter cannot be written without its audience keys (${written.problem})`,
+          'do not refer to the audience or audience-fallback value from another key',
+        );
+        continue;
+      }
+      hostFrontmatterText = written.text;
     }
 
     const values = frontmatterValues(parsed.file);
@@ -360,6 +365,7 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
       file: parsed.file,
       declaration: audience.declaration,
       codexPolicyFile: readCodexPolicyFile(pluginDir, dir),
+      ...(hostFrontmatterText === undefined ? {} : { hostFrontmatterText }),
     });
   }
 

@@ -81,6 +81,11 @@ export interface SourceSkill {
   readonly declaration: SkillAudienceDeclaration | undefined;
   /** The skill's existing `agents/openai.yaml`. */
   readonly codexPolicyFile: CodexPolicyFileSource;
+  /**
+   * The frontmatter without the source keys, written as YAML text, when the reader wrote it to
+   * check that it can be: what a host's `SKILL.md` holds when nothing else changes it.
+   */
+  readonly hostFrontmatterText?: string;
 }
 
 /** The host a projection is for, as the skill transforms need to know it. */
@@ -169,6 +174,12 @@ export interface HostSkillDraft {
    * source's; `undefined` while it is as authored. The file is written exactly when this is set.
    */
   frontmatter: Document | undefined;
+  /**
+   * The text the host's frontmatter is written as (`frontmatter` without the source keys), when
+   * it was already written while checking that it can be and nothing has changed it since;
+   * rendering then uses it as is.
+   */
+  frontmatterText: string | undefined;
   /** New text for the skill's `agents/openai.yaml`; `undefined` when the file is not written. */
   policyFileContent: string | undefined;
   /** The skill's name, and its directory's name when it is renamed, in the host's output. */
@@ -186,6 +197,7 @@ export function createDraft(source: SourceSkill): HostSkillDraft {
   return {
     source,
     frontmatter: undefined,
+    frontmatterText: undefined,
     policyFileContent: undefined,
     outputName: source.name,
     status: 'emitted',

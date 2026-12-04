@@ -524,6 +524,36 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     ]);
   });
 
+  // A mapping tagged !!int is written as a number (.nan), without its contents.
+  it('reports an alias to an anchor inside a mapping written as a number', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-int: !!int { k: &skipped 1 }\nx-ref: *skipped\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'hard',
+        code: 'source-unreadable',
+        message:
+          'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Unresolved alias (the anchor must be set before the alias): skipped)',
+      }),
+    ]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([]);
+  });
+
+  it('accepts an anchor name YAML cannot write inside a mapping written as a number', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-int: !!int { k: &two\u00A0words 1 }\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    expect(hostFor(hosts, 'codex').changes.map((change) => change.kind)).toEqual(['write']);
+  });
+
   it.skipIf(process.getuid?.() === 0)('reports a SKILL.md it has no permission to read', () => {
     write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
     const file = path.join(pluginDir, 'skills', 'deploy', 'SKILL.md');

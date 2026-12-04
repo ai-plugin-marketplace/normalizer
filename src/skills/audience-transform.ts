@@ -373,6 +373,8 @@ function authoredRestrictionFindings(
  * Writes the host's `SKILL.md` frontmatter for an emitted skill: the frontmatter as it stands for
  * the host, without the source keys, with the given name and native control set. Nothing is
  * written when the file would be as authored: no earlier edit, no source key, no name or control.
+ * Without a name or control, the frontmatter is the one the reader or the frontmatter transform
+ * already wrote as text while checking it, and that text is kept for rendering.
  */
 function writeHostFrontmatter(
   draft: HostSkillDraft,
@@ -388,10 +390,14 @@ function writeHostFrontmatter(
   ) {
     return;
   }
+  const writtenText =
+    draft.frontmatter === undefined ? draft.source.hostFrontmatterText : draft.frontmatterText;
   const copy = withoutSourceKeys(base);
   if (edits.name !== undefined) copy.set('name', edits.name);
   if (edits.key !== undefined) copy.set(edits.key.key, edits.key.value);
   draft.frontmatter = copy;
+  draft.frontmatterText =
+    edits.name === undefined && edits.key === undefined ? writtenText : undefined;
 }
 
 /**

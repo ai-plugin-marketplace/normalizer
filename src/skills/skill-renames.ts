@@ -206,7 +206,10 @@ export function renderDrafts(drafts: readonly HostSkillDraft[]): HostFileChange[
       writes.push({
         kind: 'write',
         path: `${dir}/SKILL.md`,
-        content: renderSkillFile({ ...source.file, frontmatter: draft.frontmatter }),
+        content: renderSkillFile(
+          { ...source.file, frontmatter: draft.frontmatter },
+          draft.frontmatterText,
+        ),
       });
     }
     if (draft.policyFileContent !== undefined) {

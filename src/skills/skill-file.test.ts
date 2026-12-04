@@ -8,6 +8,7 @@
  * @see https://yaml.org/spec/1.2.2/#mapping — keys of a mapping are unique
  */
 
+import type { Document } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -15,7 +16,7 @@ import {
   parseSkillFile,
   removeFrontmatterKey,
   renderSkillFile,
-  frontmatterWriteProblem,
+  writeFrontmatter,
 } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
@@ -150,108 +151,57 @@ describe('renderSkillFile', () => {
   });
 });
 
-describe('frontmatterWriteProblem', () => {
+describe('writeFrontmatter', () => {
   /** The frontmatter of `content` after removing `key`. */
-  function withoutKey(content: string, key: string): SkillFile {
+  function withoutKey(content: string, key: string): SkillFile & { frontmatter: Document } {
     const file = parsed(content);
     if (file.frontmatter === undefined) throw new Error('expected frontmatter');
     removeFrontmatterKey(file.frontmatter, key);
-    return file;
+    return { ...file, frontmatter: file.frontmatter };
   }
 
-  it('names an alias whose anchor an edit removed, as rendering would fail on it', () => {
-    const file = withoutKey('---\naudience: &who user\nowner: *who\n---\n', 'audience');
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    const problem = frontmatterWriteProblem(file.frontmatter);
-    expect(problem).toBe('Unresolved alias (the anchor must be set before the alias): who');
-    expect(() => renderSkillFile(file)).toThrow(problem);
-  });
+  /** The error rendering the file throws, or `undefined`. */
+  function renderError(file: SkillFile): string | undefined {
+    try {
+      renderSkillFile(file);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
 
-  it('accepts frontmatter whose aliases all resolve, which renders', () => {
+  it('writes the text rendering puts between the fences, which rendering then reuses', () => {
     const file = withoutKey(
-      '---\nmodel: &m inherit\naudience: user\nowner: *m\nnested:\n  value: *m\n---\n',
+      '---\n# Who.\nname: deploy\naudience: user\nmetadata: { owner: ops }\n---\nBody.\n',
       'audience',
     );
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
-    expect(() => renderSkillFile(file)).not.toThrow();
+    const written = writeFrontmatter(file.frontmatter);
+    expect(written).toEqual({ text: '# Who.\nname: deploy\nmetadata: { owner: ops }\n' });
+    if (!('text' in written)) throw new Error('expected text');
+    expect(renderSkillFile(file, written.text)).toBe(renderSkillFile(file));
   });
 
-  it('accepts an anchor that a removed key alone referred to', () => {
-    const file = withoutKey('---\nmodel: &m inherit\naudience: *m\n---\n', 'audience');
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
+  it('writes frontmatter left without keys as its comments', () => {
+    const file = withoutKey('---\n# Only a comment.\naudience: user\n---\nBody.\n', 'audience');
+    expect(writeFrontmatter(file.frontmatter)).toEqual({ text: '# Only a comment.\n' });
   });
 
-  it('names an alias nested in a collection', () => {
-    const file = withoutKey('---\naudience: &who user\nmeta:\n  - *who\n---\n', 'audience');
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(frontmatterWriteProblem(file.frontmatter)).toContain(': who');
-  });
-
-  it('names an anchor name the YAML writer refuses, which the reader accepts', () => {
-    const file = parsed('---\nx-label: &two\u00A0words test\n---\n');
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    const problem = frontmatterWriteProblem(file.frontmatter);
-    expect(problem).toBe(
-      'Anchor must not contain whitespace or control characters: "two\u00A0words"',
-    );
-    expect(() => renderSkillFile(file)).toThrow(problem);
-  });
-
-  it('accepts an alias to an anchor on a collection that contains it', () => {
-    const file = parsed('---\nloop: &self\n  - *self\n---\n');
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
-    expect(() => renderSkillFile(file)).not.toThrow();
-  });
-
-  it('checks thousands of anchors and aliases in one pass', () => {
-    // Resolving each alias by walking the whole document would take seconds here.
-    const rows = Array.from({ length: 8000 }, (_, i) => `  - [&a${String(i)} x, *a${String(i)}]\n`);
-    const file = parsed(`---\nx-data:\n${rows.join('')}---\n`);
-    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    const started = performance.now();
-    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
-    expect(performance.now() - started).toBeLessThan(1000);
-  });
-
-  // The YAML writer is the authority on what can be written: for each document, as read and once
-  // the audience key is removed, the check must give the error rendering throws, or none.
   it.each([
-    ['an alias to a removed anchor', 'audience: &who user\nowner: *who\n'],
-    ['an anchor name with a no-break space', 'x-label: &two\u00A0words test\n'],
-    ['an alias name with a no-break space', 'x-label: *two\u00A0words\n'],
-    [
-      'an alias to an anchor on a set value',
-      'x-set: !!set { k: &skipped null }\nx-ref: *skipped\n',
-    ],
-    ['an unwritable anchor name on a set value', 'x-set: !!set { k: &two\u00A0words null }\n'],
-    ['an anchor on a set member', 'x-set: !!set { ? &a k }\nx-ref: *a\n'],
-    ['a block set', 'x-set: !!set\n  ? a\n  ? &q b\nx-ref: *q\n'],
-    ['an empty set', 'x-set: !!set {}\n'],
-    ['an anchor on a plain null value', 'x: { a: &n null }\ny: *n\n'],
-    ['an ordered map', 'x: !!omap [ { a: &o 1 } ]\ny: *o\n'],
-    ['an anchored collection key', '? &k [a]\n: v\ny: *k\n'],
-    ['a merge key', '<<: &m { a: 1 }\nb: *m\n'],
-    ['a custom tag', 'x: !foo &t bar\ny: *t\n'],
-    ['an alias inside the collection it refers to', 'loop: &self\n  - *self\n'],
-    ['an anchor redefined before an alias', 'a: &x 1\naudience: &x 2\nb: *x\n'],
-    ['only an anchored root mapping', '&two\u00A0words { audience: user }\n'],
-    ['an anchored root mapping with another key', '&two\u00A0words { audience: user, x: 1 }\n'],
-    ['nothing', ''],
-  ])('agrees with the YAML writer on %s', (_label, yamlText) => {
-    for (const removeAudience of [false, true]) {
-      const file = parsed(`---\n${yamlText}---\nBody.\n`);
-      if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-      if (removeAudience) removeFrontmatterKey(file.frontmatter, 'audience');
-      let thrown: string | undefined;
-      try {
-        renderSkillFile(file);
-      } catch (error) {
-        thrown = error instanceof Error ? error.message : String(error);
-      }
-      expect(frontmatterWriteProblem(file.frontmatter)).toBe(thrown);
-    }
+    ['an alias whose anchor an edit removed', 'audience: &who user\nowner: *who\n'],
+    ['an anchor name the writer refuses', 'x-label: &two\u00A0words test\n'],
+    ['an alias to an anchor on a set value', 'x-set: !!set { k: &s null }\nx-ref: *s\n'],
+    ['an alias to an anchor on a mapping written as a number', 'x: !!int { k: &s 1 }\ny: *s\n'],
+  ])('reports %s in the words of the error rendering throws', (_label, yamlText) => {
+    const file = withoutKey(`---\n${yamlText}---\nBody.\n`, 'audience');
+    const problem = renderError(file);
+    expect(problem).toBeDefined();
+    expect(writeFrontmatter(file.frontmatter)).toEqual({ problem });
+  });
+
+  it('names the alias whose anchor is gone', () => {
+    const file = withoutKey('---\naudience: &who user\nowner: *who\n---\n', 'audience');
+    expect(writeFrontmatter(file.frontmatter)).toEqual({
+      problem: 'Unresolved alias (the anchor must be set before the alias): who',
+    });
   });
 });
