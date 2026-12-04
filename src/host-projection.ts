@@ -26,7 +26,7 @@ import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
-import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
+import { INVOCATION_KEYS_HOST } from './skills/invocation-keys.js';
 import type { AudienceHost } from './skills/model.js';
 import { projectSkillsForHost } from './skills/skill-projection.js';
 import { readSourceSkills } from './skills/source-skills.js';
@@ -296,7 +296,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
 
   const restrictingHostTargeted = targets.some((target) => {
     const audienceHost = AUDIENCE_HOSTS[target];
-    return audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
+    return audienceHost.kind === 'grid' && audienceHost.id === INVOCATION_KEYS_HOST;
   });
 
   const hosts = targets.map((target): HostProjection => {

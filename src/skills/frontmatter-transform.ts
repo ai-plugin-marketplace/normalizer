@@ -44,13 +44,20 @@ import { frontmatterHandling } from '../capability-grid/lookup.js';
 import type { HostId } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
-import { decideAudience, readsAuthoredRestrictions } from './audience-transform.js';
+import { decideAudience } from './audience-transform.js';
 import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import {
   CODEX_POLICY_FILE,
   codexPolicyFileContent,
   statedImplicitInvocation,
 } from './codex-policy-file.js';
+import {
+  INVOCATION_KEYS,
+  invocationKey,
+  invocationKeyConflict,
+  readsAuthoredRestrictions,
+  statesDefault,
+} from './invocation-keys.js';
 import { EMITTED_SKILL_SCOPE, HOST_LABELS, SOURCE_KEYS, withoutSourceKeys } from './model.js';
 import type { HostSkillDraft, ProjectionContext } from './model.js';
 import { removeFrontmatterPair, writeFrontmatter } from './skill-file.js';
@@ -71,10 +78,10 @@ const SKILL_FRONTMATTER_FEATURE = 'skills.frontmatter';
  * - `disable-model-invocation`: keeps the agent from invoking the skill, unless it states false.
  * - `user-invocable`: keeps the user from invoking the skill, unless it states true.
  *
- * The first two restrict nothing when they hold no value or an empty list. The last two are
- * Claude Code boolean fields and are read as Claude Code reads them. Any value that does not state
- * the documented default counts, including one that is not a boolean at all: what the author meant
- * is then unknown, and the safe reading is that a restriction was meant.
+ * The first two restrict nothing when they hold no value or an empty list. The last two are the
+ * invocation keys ({@link INVOCATION_KEYS}), read as Claude Code reads them. Any value that does not
+ * state the documented default counts, including one that is not a boolean at all: what the author
+ * meant is then unknown, and the safe reading is that a restriction was meant.
  *
  * Each predicate takes the value's YAML node, with an alias already followed.
  *
@@ -87,8 +94,9 @@ const RESTRICTING_KEYS: ReadonlyMap<string, (value: unknown) => boolean> = new M
 >([
   ['disallowed-tools', (value) => !statesNothing(value)],
   ['paths', (value) => !statesNothing(value)],
-  ['disable-model-invocation', (value) => readClaudeCodeBoolean(value) !== false],
-  ['user-invocable', (value) => readClaudeCodeBoolean(value) !== true],
+  ...INVOCATION_KEYS.map(
+    (entry) => [entry.key, (value: unknown) => !statesDefault(entry, value)] as const,
+  ),
 ]);
 
 /** Whether a value node holds nothing: no value, an empty string or an empty list. */
@@ -97,16 +105,6 @@ function statesNothing(value: unknown): boolean {
   if (isScalar(value)) return value.value === null || value.value === '';
   return isSeq(value) && value.items.length === 0;
 }
-
-/**
- * The restricting keys that say who may invoke a skill, which is what a declared audience says in
- * host-neutral terms, each with the audience it restricts the skill to and whom it keeps out.
- */
-const AUDIENCE_KEYS: ReadonlyMap<string, { restrictsTo: 'user' | 'agent'; keepsOut: string }> =
-  new Map([
-    ['disable-model-invocation', { restrictsTo: 'user', keepsOut: 'agent' }],
-    ['user-invocable', { restrictsTo: 'agent', keepsOut: 'user' }],
-  ]);
 
 /**
  * How a relocated key is written on a host.
@@ -266,21 +264,19 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
       // ignores it, which has the effect of removing it.
       if (!restricts || answer.basis !== 'unlisted') continue;
       // Where the skill declares who may invoke it, the host is built from that declaration. An
-      // invocation key that restricts the skill to the declared audience says the same thing, and
-      // the audience transform reports how it fared. One that restricts it to the other audience
-      // contradicts the declaration, and on this host the declaration is what holds.
-      const audienceKey = AUDIENCE_KEYS.get(key);
-      if (audienceKey !== undefined && declaration.audience !== 'both') {
-        if (audienceKey.restrictsTo !== declaration.audience) {
-          findings.push(
-            finding(
-              'soft',
-              'skill-audience-conflict',
-              `the frontmatter key "${key}" keeps the ${audienceKey.keepsOut} from invoking the skill, but its declared audience is ${declaration.audience}; ${label} does not read the key, so the declared audience is what applies there and the ${audienceKey.keepsOut} is not kept out by it`,
-              `remove "${key}", or change audience to match it`,
-            ),
-          );
-        }
+      // invocation key says what the declaration says in host terms: the audience transform
+      // reports how the declaration fared, and a key that contradicts it is a conflict.
+      const invocation = invocationKey(key);
+      if (invocation !== undefined && declaration.audience !== 'both') {
+        const conflict = invocationKeyConflict(
+          skill,
+          declaration,
+          invocation,
+          { kind: 'unread' },
+          host,
+          plugin,
+        );
+        if (conflict !== undefined) findings.push(conflict);
         continue;
       }
       findings.push(
@@ -329,7 +325,11 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
       );
     }
 
-    // The one writer there is: `codex-implicit-invocation-policy`.
+    // The one writer there is: `codex-implicit-invocation-policy`, for an invocation key.
+    const invocation = invocationKey(key);
+    if (invocation === undefined) {
+      throw new Error(`The frontmatter key "${key}" is not an invocation key.`);
+    }
     const policyPath = `${skill.dir}/${CODEX_POLICY_FILE}`;
     const stated = readClaudeCodeBoolean(value);
     if (stated === undefined) {
@@ -365,17 +365,18 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
     // which the audience transform does.
     if (
       existing !== undefined &&
-      declaration.audience !== 'user' &&
+      declaration.audience !== invocation.restrictsTo &&
       statedImplicitInvocation(existing) === true
     ) {
-      findings.push(
-        finding(
-          'soft',
-          'skill-audience-conflict',
-          `the frontmatter key "${key}" keeps the agent from invoking the skill, but ${policyPath} states policy.allow_implicit_invocation: true; the file is the statement about ${label} and is kept as written, so the agent can invoke the skill there`,
-          `remove policy.allow_implicit_invocation from ${policyPath} to have "${key}" apply on ${label}, or declare audience: user`,
-        ),
+      const conflict = invocationKeyConflict(
+        skill,
+        declaration,
+        invocation,
+        { kind: 'codex-policy-file-wins', policyPath },
+        host,
+        plugin,
       );
+      if (conflict !== undefined) findings.push(conflict);
       continue;
     }
     const policy = codexPolicyFileContent(existing);
@@ -403,16 +404,15 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
       fidelity: [],
       findings: [],
     });
-    if (declaration.audience === 'agent') {
-      findings.push(
-        finding(
-          'soft',
-          'skill-audience-conflict',
-          `the frontmatter key "${key}" is carried to ${CODEX_POLICY_FILE} beside the skill as policy.allow_implicit_invocation: false, which keeps the agent from invoking the skill, but its declared audience is agent; only the user can then invoke it there`,
-          `remove "${key}", or change audience to match it`,
-        ),
-      );
-    }
+    const conflict = invocationKeyConflict(
+      skill,
+      declaration,
+      invocation,
+      { kind: 'codex-policy-written' },
+      host,
+      plugin,
+    );
+    if (conflict !== undefined) findings.push(conflict);
   }
 
   if (failures.length > 0) {
