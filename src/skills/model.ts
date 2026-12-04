@@ -12,6 +12,7 @@
 
 import type { Document } from 'yaml';
 
+import type { BuildTarget } from '../build-targets.js';
 import type { Grid, HostId, SkillScope } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
@@ -88,34 +89,17 @@ export interface SourceSkill {
   readonly hostFrontmatterText?: string;
 }
 
-/** The host a projection is for, as the skill transforms need to know it. */
+/**
+ * The host a projection is for, as the skill transforms need to know it: a build target's entry,
+ * with a source-installed target's gap as the capability grid records it. A `grid` host may be any
+ * host of the grid, including those no build target reaches.
+ */
 export type AudienceHost =
-  | {
-      /** A host the capability grid describes. */
-      readonly kind: 'grid';
-      readonly id: HostId;
-    }
-  | {
-      /**
-       * A host the unified model does not cover yet (spec section 4.2), whose output is built from
-       * the plugin, so a skill can be left out of it.
-       */
-      readonly kind: 'uncovered';
-      /** How the host is named in a diagnostic. */
-      readonly label: string;
-    }
-  | {
-      /**
-       * A host the unified model does not cover yet that installs a plugin's skills by scanning its
-       * authored source rather than a built output. Nothing a build leaves out stays out there, so
-       * a restricted skill is kept and reported instead.
-       */
-      readonly kind: 'source-installed';
-      /** How the host is named in a diagnostic. */
-      readonly label: string;
+  | Exclude<BuildTarget, { readonly kind: 'source-installed' }>
+  | (Extract<BuildTarget, { readonly kind: 'source-installed' }> & {
       /** The recorded gap that makes omission impossible there, as a sentence for diagnostics. */
       readonly gap: string;
-    };
+    });
 
 /** What every skill transform knows about the host and plugin it projects onto. */
 export interface ProjectionContext {

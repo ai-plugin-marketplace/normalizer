@@ -33,13 +33,10 @@ export type {
 
 // Host projection: the entry point that carries a plugin's authored features to each targeted
 // host and reports the outcome of each.
-export { hostForTarget, projectPluginForHosts } from './host-projection.js';
-export type {
-  HostProjection,
-  HostTarget,
-  PluginProjection,
-  PluginProjectionInput,
-} from './host-projection.js';
+export { hostForTarget } from './build-targets.js';
+export type { HostTarget } from './build-targets.js';
+export { projectPluginForHosts } from './host-projection.js';
+export type { HostProjection, PluginProjection, PluginProjectionInput } from './host-projection.js';
 export type { HostFileChange } from './host-file-change.js';
 
 // Hook payload adapter: the generated script that presents every host's hook payload to a
