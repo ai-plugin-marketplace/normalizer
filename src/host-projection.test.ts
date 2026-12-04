@@ -427,6 +427,43 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     ]);
   });
 
+  // The YAML reader accepts a no-break space in an anchor name; the writer refuses it.
+  it.each([
+    ['with', 'audience: both\n'],
+    ['without', ''],
+  ])(
+    'reports an anchor name YAML cannot write, %s an audience key, and projects the other skills',
+    (_label, audience) => {
+      write(
+        pluginDir,
+        'skills/deploy/SKILL.md',
+        skillMd('deploy', `${audience}x-label: &two\u00A0words test\n`),
+      );
+      write(pluginDir, 'skills/review/SKILL.md', skillMd('review', 'audience: user\n'));
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: 'hard',
+        code: 'source-unreadable',
+        plugin: 'ops',
+      });
+      expect(findings[0]?.message).toBe(
+        'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Anchor must not contain whitespace or control characters: "two\u00A0words")',
+      );
+      // The other skill is still projected: Codex turns implicit invocation off beside it.
+      const codex = hostFor(hosts, 'codex');
+      expect(codex.outcomes.map((outcome) => [outcome.subject, outcome.implementation])).toEqual([
+        ['review', 'native'],
+      ]);
+      expect(
+        codex.changes.map((change) => [change.kind, 'path' in change ? change.path : '']),
+      ).toEqual([
+        ['write', 'skills/review/SKILL.md'],
+        ['write', 'skills/review/agents/openai.yaml'],
+      ]);
+    },
+  );
+
   it.skipIf(process.getuid?.() === 0)('reports a SKILL.md it has no permission to read', () => {
     write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
     const file = path.join(pluginDir, 'skills', 'deploy', 'SKILL.md');

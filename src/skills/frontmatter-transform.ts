@@ -52,7 +52,7 @@ import {
 } from './codex-policy-file.js';
 import { EMITTED_SKILL_SCOPE, HOST_LABELS, SOURCE_KEYS, withoutSourceKeys } from './model.js';
 import type { HostSkillDraft, ProjectionContext } from './model.js';
-import { removeFrontmatterPair, unresolvedAlias } from './skill-file.js';
+import { removeFrontmatterPair, frontmatterWriteProblem } from './skill-file.js';
 
 /**
  * The feature identifier under which every frontmatter key's outcome is reported. The key is part
@@ -421,7 +421,7 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
   if (fileEdited) {
     // The audience transform takes its own keys out of the same frontmatter before it is written,
     // so what must be writable is the frontmatter without those as well.
-    const problem = unresolvedAlias(withoutSourceKeys(copy));
+    const problem = frontmatterWriteProblem(withoutSourceKeys(copy));
     if (problem !== undefined) {
       leaveOut(
         [

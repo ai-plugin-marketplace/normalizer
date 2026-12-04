@@ -17,7 +17,7 @@
  * @see https://agentskills.io/specification (the `SKILL.md` format)
  */
 
-import { isMap, isScalar, parseDocument, visit } from 'yaml';
+import { isAlias, isMap, isScalar, parseDocument, visit } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 /** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
@@ -189,18 +189,42 @@ export function renderSkillFile(file: SkillFile): string {
 }
 
 /**
- * Why the frontmatter cannot be written as YAML, or `undefined` when it can. The one way an edit
- * can make it unwritable is by removing the anchor an alias elsewhere in it refers to (or every
- * occurrence of it before the alias); this is checked on the document's structure, and the problem
- * is worded as the YAML library words the error {@link renderSkillFile} would throw.
+ * The characters the YAML library refuses in an anchor or alias name when it writes a document,
+ * although its parser accepts some of them (a no-break space, for example).
  */
-export function unresolvedAlias(frontmatter: Document): string | undefined {
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
+const UNWRITABLE_ANCHOR_RE = /[\x00-\x19\s,[\]{}]/;
+
+/**
+ * Why the frontmatter cannot be written as YAML, or `undefined` when it can. This is checked on the
+ * document's structure in one pass, in the order {@link renderSkillFile} writes it, and the problem
+ * is worded as the YAML library words the error that rendering would throw:
+ *
+ * - an anchor or alias name the library refuses to write;
+ * - an alias with no anchor of that name before it, which is what an edit leaves when it removes
+ *   the anchor an alias elsewhere refers to.
+ */
+export function frontmatterWriteProblem(frontmatter: Document): string | undefined {
+  const anchors = new Set<string>();
+  const invalidName = (name: string): string | undefined =>
+    UNWRITABLE_ANCHOR_RE.test(name)
+      ? `Anchor must not contain whitespace or control characters: ${JSON.stringify(name)}`
+      : undefined;
   let problem: string | undefined;
   visit(frontmatter, {
-    Alias(_key, node) {
-      if (node.resolve(frontmatter) !== undefined) return undefined;
-      problem = `Unresolved alias (the anchor must be set before the alias): ${node.source}`;
-      return visit.BREAK;
+    Node(_key, node) {
+      if (isAlias(node)) {
+        problem =
+          invalidName(node.source) ??
+          (anchors.has(node.source)
+            ? undefined
+            : `Unresolved alias (the anchor must be set before the alias): ${node.source}`);
+      } else if (node.anchor !== undefined && node.anchor !== '') {
+        // The anchor is in scope for everything written after it, its own content included.
+        problem = invalidName(node.anchor);
+        anchors.add(node.anchor);
+      }
+      return problem === undefined ? undefined : visit.BREAK;
     },
   });
   return problem;

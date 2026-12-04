@@ -15,7 +15,7 @@ import {
   parseSkillFile,
   removeFrontmatterKey,
   renderSkillFile,
-  unresolvedAlias,
+  frontmatterWriteProblem,
 } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
@@ -150,7 +150,7 @@ describe('renderSkillFile', () => {
   });
 });
 
-describe('unresolvedAlias', () => {
+describe('frontmatterWriteProblem', () => {
   /** The frontmatter of `content` after removing `key`. */
   function withoutKey(content: string, key: string): SkillFile {
     const file = parsed(content);
@@ -162,7 +162,7 @@ describe('unresolvedAlias', () => {
   it('names an alias whose anchor an edit removed, as rendering would fail on it', () => {
     const file = withoutKey('---\naudience: &who user\nowner: *who\n---\n', 'audience');
     if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    const problem = unresolvedAlias(file.frontmatter);
+    const problem = frontmatterWriteProblem(file.frontmatter);
     expect(problem).toBe('Unresolved alias (the anchor must be set before the alias): who');
     expect(() => renderSkillFile(file)).toThrow(problem);
   });
@@ -173,19 +173,46 @@ describe('unresolvedAlias', () => {
       'audience',
     );
     if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(unresolvedAlias(file.frontmatter)).toBeUndefined();
+    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
     expect(() => renderSkillFile(file)).not.toThrow();
   });
 
   it('accepts an anchor that a removed key alone referred to', () => {
     const file = withoutKey('---\nmodel: &m inherit\naudience: *m\n---\n', 'audience');
     if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(unresolvedAlias(file.frontmatter)).toBeUndefined();
+    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
   });
 
   it('names an alias nested in a collection', () => {
     const file = withoutKey('---\naudience: &who user\nmeta:\n  - *who\n---\n', 'audience');
     if (file.frontmatter === undefined) throw new Error('expected frontmatter');
-    expect(unresolvedAlias(file.frontmatter)).toContain(': who');
+    expect(frontmatterWriteProblem(file.frontmatter)).toContain(': who');
+  });
+
+  it('names an anchor name the YAML writer refuses, which the reader accepts', () => {
+    const file = parsed('---\nx-label: &two\u00A0words test\n---\n');
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    const problem = frontmatterWriteProblem(file.frontmatter);
+    expect(problem).toBe(
+      'Anchor must not contain whitespace or control characters: "two\u00A0words"',
+    );
+    expect(() => renderSkillFile(file)).toThrow(problem);
+  });
+
+  it('accepts an alias to an anchor on a collection that contains it', () => {
+    const file = parsed('---\nloop: &self\n  - *self\n---\n');
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
+    expect(() => renderSkillFile(file)).not.toThrow();
+  });
+
+  it('checks thousands of anchors and aliases in one pass', () => {
+    // Resolving each alias by walking the whole document would take seconds here.
+    const rows = Array.from({ length: 8000 }, (_, i) => `  - [&a${String(i)} x, *a${String(i)}]\n`);
+    const file = parsed(`---\nx-data:\n${rows.join('')}---\n`);
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    const started = performance.now();
+    expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

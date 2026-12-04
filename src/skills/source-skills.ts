@@ -28,7 +28,7 @@ import { parseSkillAudienceDeclaration } from './audience.js';
 import { CODEX_POLICY_FILE } from './codex-policy-file.js';
 import { withoutSourceKeys } from './model.js';
 import type { CodexPolicyFileSource, SourceSkill } from './model.js';
-import { frontmatterValues, parseSkillFile, unresolvedAlias } from './skill-file.js';
+import { frontmatterValues, parseSkillFile, frontmatterWriteProblem } from './skill-file.js';
 
 /** Where a plugin keeps its skills, relative to its root: one directory per skill. */
 const SKILLS_DIR = 'skills';
@@ -338,7 +338,7 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
     const unwritable =
       parsed.file.frontmatter === undefined
         ? undefined
-        : unresolvedAlias(withoutSourceKeys(parsed.file.frontmatter));
+        : frontmatterWriteProblem(withoutSourceKeys(parsed.file.frontmatter));
     if (unwritable !== undefined) {
       report(
         'source-unreadable',
