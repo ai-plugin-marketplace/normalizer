@@ -11,6 +11,9 @@
  * a link is not handed on as something to rewrite, because the rewrite would land on the link's
  * target.
  *
+ * It reads the plugin only through a {@link PluginSource}, which keeps every read inside the plugin;
+ * the rules here are about skills alone.
+ *
  * Whether a skill's name matches its directory, and whether the frontmatter satisfies a host's
  * schema, are the host validators' concerns and are not checked here.
  *
@@ -19,16 +22,18 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md (Codex follows symlinked skill folders)
  */
 
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { z } from 'zod';
+
 import type { Finding } from '../findings.js';
-import { isContainedPackagePath } from '../targets/agent-plugins-mcp.js';
+import { isSameOrWithin, parseFrontmatterFile, parseJsonFile } from '../plugin-source.js';
+import type { PluginEntry, PluginFile, PluginSource } from '../plugin-source.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
 import { CODEX_POLICY_FILE } from './codex-policy-file.js';
 import { withoutSourceKeys } from './model.js';
 import type { CodexPolicyFileSource, SourceSkill } from './model.js';
-import { frontmatterValues, parseSkillFile, writeFrontmatter } from './skill-file.js';
+import { frontmatterValues, writeFrontmatter } from './skill-file.js';
 
 /** Where a plugin keeps its skills, relative to its root: one directory per skill. */
 const SKILLS_DIR = 'skills';
@@ -49,6 +54,12 @@ const SKILL_NAMING_MANIFESTS = [
 /** Directories that hold dependencies or repository data, never a plugin's own skills. */
 const NOT_PLUGIN_CONTENT: ReadonlySet<string> = new Set(['node_modules', '.git']);
 
+/**
+ * The part of a host manifest this reader needs: its `skills` field. Anything else in it, and
+ * whether it is valid for its host, is the validators' concern.
+ */
+const skillNamingManifestSchema = z.looseObject({ skills: z.unknown() });
+
 /** A source key at the start of a line, for a `SKILL.md` whose frontmatter cannot be parsed. */
 const SOURCE_KEY_LINE_RE = /^["']?audience(?:-fallback)?["']?[ \t]*:/m;
 
@@ -65,37 +76,40 @@ export interface SourceSkills {
   readonly findings: readonly Finding[];
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * The skill's existing `agents/openai.yaml`. Anything other than a regular file inside the plugin,
  * reached without following a link at that path, is unusable: the file would have to be rewritten
  * or created there, and that must not land outside the plugin or on a directory.
  */
-function readCodexPolicyFile(pluginDir: string, skillDir: string): CodexPolicyFileSource {
-  const segments = CODEX_POLICY_FILE.split('/');
-  const full = path.join(pluginDir, ...skillDir.split('/'), ...segments);
-  try {
-    if (!isContainedPackagePath(pluginDir, full)) {
-      return { kind: 'unusable', problem: 'does not resolve within the plugin' };
-    }
-    const parent = fs.lstatSync(path.dirname(full), { throwIfNoEntry: false });
-    if (parent === undefined) return { kind: 'absent' };
-    if (!parent.isDirectory()) {
-      return {
-        kind: 'unusable',
-        problem: `cannot exist, because ${segments[0] ?? ''} beside the skill is not a directory`,
-      };
-    }
-    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-    if (stat === undefined) return { kind: 'absent' };
-    if (!stat.isFile()) return { kind: 'unusable', problem: 'is not a regular file' };
-    return { kind: 'file', content: fs.readFileSync(full, 'utf-8') };
-  } catch (error) {
-    return { kind: 'unusable', problem: `could not be read (${describeError(error)})` };
+function readCodexPolicyFile(source: PluginSource, skillDir: string): CodexPolicyFileSource {
+  const [parentName = ''] = CODEX_POLICY_FILE.split('/');
+  const policyPath = `${skillDir}/${CODEX_POLICY_FILE}`;
+  const outside = { kind: 'unusable', problem: 'does not resolve within the plugin' } as const;
+  // A path that cannot be looked up, or that a link along it takes out of the plugin or nowhere,
+  // cannot be shown to be inside the plugin.
+  const policy = source.entry(policyPath);
+  if (policy.kind === 'unusable') return outside;
+  if (policy.kind === 'entry' && 'via' in policy.entry && policy.entry.via === 'link-outside') {
+    return outside;
   }
+  const parent = source.entry(`${skillDir}/${parentName}`);
+  if (parent.kind === 'unusable') return outside;
+  if (parent.kind === 'absent') return parent;
+  if (parent.entry.kind === 'unreadable' || parent.entry.via === 'link-outside') return outside;
+  if (parent.entry.kind !== 'directory' || parent.entry.via !== 'direct') {
+    return {
+      kind: 'unusable',
+      problem: `cannot exist, because ${parentName} beside the skill is not a directory`,
+    };
+  }
+  if (policy.kind === 'absent') return policy;
+  if (policy.entry.kind !== 'file' || !('via' in policy.entry) || policy.entry.via !== 'direct') {
+    return { kind: 'unusable', problem: 'is not a regular file' };
+  }
+  // Only a file shown to be inside the plugin is reported as one that could not be read.
+  const read = source.read(policyPath);
+  if (read.kind !== 'file') return read;
+  return { kind: 'file', content: read.file.text };
 }
 
 /**
@@ -104,22 +118,24 @@ function readCodexPolicyFile(pluginDir: string, skillDir: string): CodexPolicyFi
  * not plugin content and are not searched.
  */
 function findSkillFiles(
-  pluginDir: string,
+  source: PluginSource,
   relDir = '',
   found: { files: string[]; unreadableDirs: string[] } = { files: [], unreadableDirs: [] },
 ): { readonly files: string[]; readonly unreadableDirs: string[] } {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(path.join(pluginDir, ...relDir.split('/')), { withFileTypes: true });
-  } catch {
+  const listed = source.list(relDir);
+  if (listed.kind !== 'directory') {
     found.unreadableDirs.push(relDir);
     return found;
   }
-  for (const entry of entries) {
+  for (const entry of listed.entries) {
+    // An entry that cannot be looked at is searched as the listing names it, so that a directory
+    // that cannot be searched is still reported.
+    const kind =
+      entry.kind === 'unreadable' ? entry.listed : entry.via === 'direct' ? entry.kind : 'link';
     const rel = relDir === '' ? entry.name : `${relDir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      if (!NOT_PLUGIN_CONTENT.has(entry.name)) findSkillFiles(pluginDir, rel, found);
-    } else if (entry.isFile() && entry.name === SKILL_FILE) {
+    if (kind === 'directory') {
+      if (!NOT_PLUGIN_CONTENT.has(entry.name)) findSkillFiles(source, rel, found);
+    } else if (kind === 'file' && entry.name === SKILL_FILE) {
       found.files.push(rel);
     }
   }
@@ -131,31 +147,35 @@ function findSkillFiles(
  * cannot be parsed, a line that looks like a source key counts, so that a broken file does not
  * hide a declaration.
  */
-function statesAudience(content: string): boolean {
-  const parsed = parseSkillFile(content);
-  if (!parsed.ok) return SOURCE_KEY_LINE_RE.test(content);
+function statesAudience(file: PluginFile): boolean {
+  const parsed = parseFrontmatterFile(file);
+  if (!parsed.ok) return SOURCE_KEY_LINE_RE.test(file.text);
   const values = frontmatterValues(parsed.file);
   return Object.hasOwn(values, 'audience') || Object.hasOwn(values, 'audience-fallback');
 }
 
 /**
  * The directories a host manifest's `skills` field names, relative to the plugin's root. A host
- * loads a `SKILL.md` under one of these as a skill. Manifests that are missing or malformed name
- * none; reporting those is the validators' concern.
+ * loads a `SKILL.md` under one of these as a skill. Manifests that are missing, unreadable or
+ * malformed name none; reporting those is the validators' concern. A manifest that resolves outside
+ * the plugin through a link is not read, and counts as naming every directory.
  */
-function manifestSkillDirs(pluginDir: string): string[] {
+function manifestSkillDirs(source: PluginSource): string[] {
   const dirs: string[] = [];
   for (const manifest of SKILL_NAMING_MANIFESTS) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(fs.readFileSync(path.join(pluginDir, ...manifest.split('/')), 'utf-8'));
-    } catch {
+    const read = source.read(manifest);
+    if (read.kind === 'unusable' && read.reason === 'outside') {
+      // A manifest reached through a link pointing outside the plugin is not read, yet a host that
+      // follows the link loads whatever it names. Counting it as naming every directory (`''`)
+      // keeps a skill a host might load from ever being under-reported. A link that dangles or
+      // loops inside the plugin leads to no manifest, so it names none, like a missing one.
+      dirs.push('');
       continue;
     }
-    const stated: unknown =
-      typeof raw === 'object' && raw !== null
-        ? (raw as Record<string, unknown>)['skills']
-        : undefined;
+    if (read.kind !== 'file') continue;
+    const parsed = parseJsonFile(read.file, skillNamingManifestSchema);
+    if (!parsed.ok) continue;
+    const stated = parsed.value.skills;
     for (const value of Array.isArray(stated) ? stated : [stated]) {
       if (typeof value !== 'string' || path.isAbsolute(value)) continue;
       const segments = value.split(/[\\/]/).filter((segment) => segment !== '' && segment !== '.');
@@ -176,11 +196,6 @@ function isLoadedBySomeHost(rel: string, manifestDirs: readonly string[]): boole
     rel.startsWith(`${SKILLS_DIR}/`) ||
     manifestDirs.some((dir) => dir === '' || rel.startsWith(`${dir}/`))
   );
-}
-
-/** Whether `inner` is `outer` itself or a path below it. Both are resolved, absolute paths. */
-function isSameOrWithin(inner: string, outer: string): boolean {
-  return inner === outer || inner.startsWith(`${outer}${path.sep}`);
 }
 
 /**
@@ -204,14 +219,10 @@ function isSameOrWithin(inner: string, outer: string): boolean {
  * Two skills that state the same name are a `hard` finding: their outcomes and findings could not
  * be told apart, and hosts load only one of them.
  *
- * @throws If `pluginDir` is not an existing directory. That is a caller error, not a property of
- *   the plugin's content.
+ * Findings name the plugin as `source.name`.
  */
-export function readSourceSkills(pluginDir: string, plugin: string): SourceSkills {
-  if (fs.statSync(pluginDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
-    throw new Error(`Plugin directory does not exist or is not a directory: ${pluginDir}`);
-  }
-
+export function readSourceSkills(source: PluginSource): SourceSkills {
+  const plugin = source.name;
   let skills: SourceSkill[] = [];
   const findings: Finding[] = [];
   const report = (
@@ -223,109 +234,105 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
   ): void => {
     findings.push({ severity, code, plugin, message: `${where}: ${problem}`, hint });
   };
-  /** Resolved paths of every `SKILL.md` this reader has accounted for, read or reported. */
+  /** Where every `SKILL.md` this reader has accounted for, read or reported, resolves. */
   const accountedFor = new Set<string>();
-  const account = (full: string): void => {
-    try {
-      accountedFor.add(fs.realpathSync(full));
-    } catch {
-      // A path that does not resolve cannot be found again by the search below.
-    }
+  const account = (rel: string): void => {
+    // A path that does not resolve inside the plugin cannot be found again by the search below.
+    const resolved = source.resolve(rel);
+    if (resolved !== undefined) accountedFor.add(resolved);
   };
 
-  const skillsRoot = path.join(pluginDir, SKILLS_DIR);
-  let entries: string[] = [];
-  if (fs.lstatSync(skillsRoot, { throwIfNoEntry: false }) !== undefined) {
-    if (!isContainedPackagePath(pluginDir, skillsRoot)) {
-      report(
-        'source-unreadable',
-        SKILLS_DIR,
-        'does not resolve within the plugin, so its skills are not read',
-        'keep the skills directory inside the plugin',
-      );
-    } else if (fs.statSync(skillsRoot, { throwIfNoEntry: false })?.isDirectory() === true) {
-      try {
-        entries = fs.readdirSync(skillsRoot).sort();
-      } catch (error) {
-        report(
-          'source-unreadable',
-          SKILLS_DIR,
-          `could not be read (${describeError(error)})`,
-          'check its permissions',
-        );
-      }
-    }
+  let entries: readonly PluginEntry[] = [];
+  const skillsRoot = source.list(SKILLS_DIR);
+  if (skillsRoot.kind === 'directory') {
+    entries = skillsRoot.entries;
+  } else if (
+    skillsRoot.kind === 'unusable' &&
+    (skillsRoot.reason === 'outside' || skillsRoot.reason === 'unresolved')
+  ) {
+    report(
+      'source-unreadable',
+      SKILLS_DIR,
+      'does not resolve within the plugin, so its skills are not read',
+      'keep the skills directory inside the plugin',
+    );
+  } else if (skillsRoot.kind === 'unusable' && skillsRoot.reason === 'unreadable') {
+    report('source-unreadable', SKILLS_DIR, skillsRoot.problem, 'check its permissions');
   }
 
   /** Every entry under `skills/` that is a directory inside the plugin, with where it resolves. */
   const directories: { readonly dir: string; readonly resolved: string }[] = [];
 
-  for (const dirName of entries) {
+  for (const entry of entries) {
+    const dirName = entry.name;
     const dir = `${SKILLS_DIR}/${dirName}`;
-    const fullDir = path.join(skillsRoot, dirName);
     const skillPath = `${dir}/${SKILL_FILE}`;
-    const fullSkillPath = path.join(fullDir, SKILL_FILE);
 
-    let content: string;
-    try {
-      const entry = fs.lstatSync(fullDir, { throwIfNoEntry: false });
-      if (entry === undefined) continue;
-      if (entry.isSymbolicLink()) {
-        let target: fs.Stats | undefined;
-        try {
-          target = fs.statSync(fullDir, { throwIfNoEntry: false });
-        } catch {
-          target = undefined;
-        }
-        if (target === undefined) {
-          report(
-            'source-unreadable',
-            dir,
-            'is a dangling link: what it points to does not exist, so nothing can be read there',
-            'remove the link, or restore what it points to',
-          );
-          continue;
-        }
-        // A link to a file is not a skill; where it points is the packaging validators' concern.
-        if (!target.isDirectory()) continue;
-        if (!isContainedPackagePath(pluginDir, fullDir)) {
-          report(
-            'source-unreadable',
-            dir,
-            'is a link to a directory outside the plugin, so the skill is not read',
-            'keep the skill inside the plugin, or link to a directory inside it',
-          );
-          continue;
-        }
-      } else if (!entry.isDirectory()) {
-        continue;
-      }
-      directories.push({ dir, resolved: fs.realpathSync(fullDir) });
-
-      const stat = fs.lstatSync(fullSkillPath, { throwIfNoEntry: false });
-      if (stat === undefined || stat.isDirectory()) continue;
-      account(fullSkillPath);
-      if (!stat.isFile()) {
-        report(
-          'source-unreadable',
-          skillPath,
-          'is not a regular file, so the skill is not read',
-          `make ${skillPath} a regular file rather than a link`,
-        );
-        continue;
-      }
-      content = fs.readFileSync(fullSkillPath, 'utf-8');
-    } catch (error) {
+    if (entry.kind === 'unreadable') {
+      report('source-unreadable', skillPath, entry.problem, 'check its permissions');
+      continue;
+    }
+    if (entry.kind === 'missing') {
+      report(
+        'source-unreadable',
+        dir,
+        'is a dangling link: what it points to does not exist, so nothing can be read there',
+        'remove the link, or restore what it points to',
+      );
+      continue;
+    }
+    // Anything but a directory, such as a link to a file, is not a skill; where it points is the
+    // packaging validators' concern.
+    if (entry.kind !== 'directory') continue;
+    if (entry.via === 'link-outside') {
+      report(
+        'source-unreadable',
+        dir,
+        'is a link to a directory outside the plugin, so the skill is not read',
+        'keep the skill inside the plugin, or link to a directory inside it',
+      );
+      continue;
+    }
+    // Every skill directory inside the plugin takes part in the overlap check below, whatever its
+    // SKILL.md turns out to be.
+    const resolved = source.resolve(dir);
+    if (resolved === undefined) {
       report(
         'source-unreadable',
         skillPath,
-        `could not be read (${describeError(error)})`,
+        'could not be read (it no longer resolves within the plugin)',
         'check its permissions',
       );
       continue;
     }
+    directories.push({ dir, resolved });
 
-    const parsed = parseSkillFile(content);
+    const skillEntry = source.entry(skillPath);
+    if (skillEntry.kind === 'absent') continue;
+    if (skillEntry.kind === 'unusable') {
+      report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
+      continue;
+    }
+    const found = skillEntry.entry;
+    if (found.kind === 'directory' && found.via === 'direct') continue;
+    account(skillPath);
+    if (found.kind !== 'file' || found.via !== 'direct') {
+      report(
+        'source-unreadable',
+        skillPath,
+        'is not a regular file, so the skill is not read',
+        `make ${skillPath} a regular file rather than a link`,
+      );
+      continue;
+    }
+    const read = source.read(skillPath);
+    if (read.kind === 'absent') continue;
+    if (read.kind === 'unusable') {
+      report('source-unreadable', skillPath, read.problem, 'check its permissions');
+      continue;
+    }
+
+    const parsed = parseFrontmatterFile(read.file);
     if (!parsed.ok) {
       report(
         'schema-invalid',
@@ -364,7 +371,7 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
       name,
       file: parsed.file,
       declaration: audience.declaration,
-      codexPolicyFile: readCodexPolicyFile(pluginDir, dir),
+      codexPolicyFile: readCodexPolicyFile(source, dir),
       ...(hostFrontmatterText === undefined ? {} : { hostFrontmatterText }),
     });
   }
@@ -412,8 +419,8 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
     });
   }
 
-  const manifestDirs = manifestSkillDirs(pluginDir);
-  const search = findSkillFiles(pluginDir);
+  const manifestDirs = manifestSkillDirs(source);
+  const search = findSkillFiles(source);
   for (const dir of search.unreadableDirs) {
     report(
       'source-unreadable',
@@ -424,15 +431,10 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
     );
   }
   for (const rel of search.files) {
-    const full = path.join(pluginDir, ...rel.split('/'));
-    let content: string;
-    try {
-      if (accountedFor.has(fs.realpathSync(full))) continue;
-      content = fs.readFileSync(full, 'utf-8');
-    } catch {
-      continue;
-    }
-    if (!statesAudience(content)) continue;
+    const resolved = source.resolve(rel);
+    if (resolved === undefined || accountedFor.has(resolved)) continue;
+    const read = source.read(rel);
+    if (read.kind !== 'file' || !statesAudience(read.file)) continue;
     findings.push({
       severity: isLoadedBySomeHost(rel, manifestDirs) ? 'hard' : 'soft',
       code: 'skill-location-unsupported',
@@ -442,5 +444,5 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
     });
   }
 
-  return { skills, entries, findings };
+  return { skills, entries: entries.map((entry) => entry.name), findings };
 }

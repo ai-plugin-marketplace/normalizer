@@ -11,30 +11,22 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildConsumer } from './builder.js';
+import type { IConsumerEnvironment } from './builder.js';
 import * as runtime from './runtime.js';
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, realpath: vi.fn(actual.realpath) };
-});
+/** Model account home placement entirely in owned temporary directories. */
+function environmentWithHome(homeDirectory: string): IConsumerEnvironment {
+  return { realpath, homeDirectory };
+}
 
-vi.mock('node:os', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:os')>();
-  // Model account home placement entirely in owned temporary directories.
-  const home = vi.fn(actual.homedir);
-  return { ...actual, homedir: home, userInfo: () => ({ ...actual.userInfo(), homedir: home() }) };
-});
-
-const systemHome = homedir();
 const roots: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  vi.mocked(homedir).mockReturnValue(systemHome);
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 async function fixture(): Promise<string> {
@@ -150,15 +142,16 @@ it.each(['home', 'descendant', 'symlink alias'])(
     await mkdir(child, { recursive: true });
     const alias = join(home, '../home-alias');
     await symlink(home, alias);
-    vi.mocked(homedir).mockReturnValue(home);
     vi.stubEnv(
       'TMPDIR',
       placement === 'home' ? home : placement === 'descendant' ? child : join(alias, 'tmp'),
     );
-    const outcome = buildConsumer('claude', source).then((consumer) => {
-      roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
-      return consumer;
-    });
+    const outcome = buildConsumer('claude', source, {}, environmentWithHome(home)).then(
+      (consumer) => {
+        roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
+        return consumer;
+      },
+    );
     await expect(outcome).rejects.toThrow(/TMPDIR.*home directory/i);
     expect(await readdir(child)).toEqual([]);
     expect(await readdir(home)).toEqual(['tmp']);
@@ -194,8 +187,8 @@ it.skipIf(process.platform !== 'darwin')(
   'checks short temp ancestry independently of the caller TMPDIR',
   async () => {
     const source = await fixture();
-    vi.mocked(homedir).mockReturnValue(await realpath('/private/tmp'));
-    const outcome = buildConsumer('claude', source).then((consumer) => {
+    const environment = environmentWithHome(await realpath('/private/tmp'));
+    const outcome = buildConsumer('claude', source, {}, environment).then((consumer) => {
       roots.push(consumer.root, ...(consumer.claudeTemp ? [consumer.claudeTemp] : []));
       return consumer;
     });
@@ -221,17 +214,21 @@ it('removes both owned allocations when consumer preparation fails', async () =>
 
 it('removes the short shell directory if canonicalization fails', async () => {
   const source = await fixture();
-  const original = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   let allocated = '';
-  vi.mocked(realpath).mockImplementation(async (path, ...args) => {
-    if (typeof path === 'string' && /\/ne-[^/]+$/.test(path)) {
-      allocated = path;
-      roots.push(path);
-      throw new Error('canonicalization failed');
-    }
-    return original.realpath(path, ...args);
-  });
-  await expect(buildConsumer('claude', source)).rejects.toThrow('canonicalization failed');
+  const environment: IConsumerEnvironment = {
+    homeDirectory: userInfo().homedir,
+    realpath: async (path) => {
+      if (/\/ne-[^/]+$/.test(path)) {
+        allocated = path;
+        roots.push(path);
+        throw new Error('canonicalization failed');
+      }
+      return realpath(path);
+    },
+  };
+  await expect(buildConsumer('claude', source, {}, environment)).rejects.toThrow(
+    'canonicalization failed',
+  );
   expect(allocated).not.toBe('');
   await expect(stat(allocated)).rejects.toMatchObject({ code: 'ENOENT' });
 });
