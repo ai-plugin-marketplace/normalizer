@@ -158,16 +158,17 @@ function statesAudience(file: PluginFile): boolean {
  * The directories a host manifest's `skills` field names, relative to the plugin's root. A host
  * loads a `SKILL.md` under one of these as a skill. Manifests that are missing, unreadable or
  * malformed name none; reporting those is the validators' concern. A manifest that resolves outside
- * the plugin is not read, and counts as naming every directory.
+ * the plugin through a link is not read, and counts as naming every directory.
  */
 function manifestSkillDirs(source: PluginSource): string[] {
   const dirs: string[] = [];
   for (const manifest of SKILL_NAMING_MANIFESTS) {
     const read = source.read(manifest);
     if (read.kind === 'unusable' && read.reason === 'outside') {
-      // A manifest that cannot be read safely might name any directory, and a host following its
-      // link would load skills from there. Counting it as naming every directory (`''`) keeps a
-      // skill a host might load from ever being under-reported.
+      // A manifest reached through a link pointing outside the plugin is not read, yet a host that
+      // follows the link loads whatever it names. Counting it as naming every directory (`''`)
+      // keeps a skill a host might load from ever being under-reported. A link that dangles or
+      // loops inside the plugin leads to no manifest, so it names none, like a missing one.
       dirs.push('');
       continue;
     }
@@ -245,7 +246,10 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
   const skillsRoot = source.list(SKILLS_DIR);
   if (skillsRoot.kind === 'directory') {
     entries = skillsRoot.entries;
-  } else if (skillsRoot.kind === 'unusable' && skillsRoot.reason === 'outside') {
+  } else if (
+    skillsRoot.kind === 'unusable' &&
+    (skillsRoot.reason === 'outside' || skillsRoot.reason === 'unresolved')
+  ) {
     report(
       'source-unreadable',
       SKILLS_DIR,

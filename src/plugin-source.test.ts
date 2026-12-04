@@ -146,10 +146,33 @@ describe('PluginSource.read', () => {
     });
   });
 
-  it('refuses a dangling link, whose containment cannot be established', () => {
+  it('refuses a link that dangles or loops inside the plugin as unresolved', () => {
     link('../nowhere.md', 'agents/x.md');
+    link('loop.md', 'agents/loop.md');
+    const source = openPlugin(pluginDir);
+    expect(source.read('agents/x.md')).toMatchObject({ reason: 'unresolved' });
+    expect(source.read('agents/loop.md')).toMatchObject({ reason: 'unresolved' });
+  });
+
+  it('refuses a dangling link that points outside the plugin as outside', () => {
+    link(path.join(workDir, 'nowhere.md'), 'agents/x.md');
     expect(openPlugin(pluginDir).read('agents/x.md')).toMatchObject({ reason: 'outside' });
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'refuses a link outside the plugin whose target cannot be looked at as outside',
+    () => {
+      fs.mkdirSync(path.join(workDir, 'locked'));
+      fs.writeFileSync(path.join(workDir, 'locked', 'x.md'), 'secret\n');
+      link(path.join(workDir, 'locked', 'x.md'), 'agents/x.md');
+      fs.chmodSync(path.join(workDir, 'locked'), 0o000);
+      try {
+        expect(openPlugin(pluginDir).read('agents/x.md')).toMatchObject({ reason: 'outside' });
+      } finally {
+        fs.chmodSync(path.join(workDir, 'locked'), 0o755);
+      }
+    },
+  );
 
   it('refuses a path below a dangling link, rather than calling it absent', () => {
     link('../nowhere', '.codex-plugin');

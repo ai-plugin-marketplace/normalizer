@@ -5,11 +5,11 @@
  *
  * - a path is given relative to the plugin's root, and one that is absolute or steps out with `..`
  *   is refused;
- * - a path whose target resolves outside the plugin, through a link anywhere along it, is refused,
- *   and so is a link whose target does not exist, since its containment cannot be established;
+ * - a path that a link anywhere along it takes outside the plugin is refused, and so is one along
+ *   which a link dangles or loops;
  * - only a regular file is read as text. What is opened is the resolved file itself, and a read
- *   that cannot show the opened file is the one it checked, because the plugin changed meanwhile,
- *   is refused rather than trusted.
+ *   whose checks detect that the plugin changed meanwhile is rejected, its bytes discarded. The
+ *   checks do not cover every change made during a read; see {@link openPlugin}.
  *
  * Text read this way travels as a {@link PluginFile}. The parsers below take only that type, so text
  * that did not come through these rules cannot reach them.
@@ -64,15 +64,16 @@ export type PluginFile = PluginFileValue;
 /**
  * Why something at a path cannot be used. `problem` completes the sentence "`<path>` ...".
  *
- * - `outside`: the path, or a link along it, resolves outside the plugin, or a link along it does
- *   not resolve at all.
+ * - `outside`: a link along the path points outside the plugin, or the path resolves outside it.
+ * - `unresolved`: a link along the path dangles or loops inside the plugin, so it leads nowhere.
  * - `not-a-file` / `not-a-directory`: something is there, but not what was asked for.
  * - `unreadable`: the file system refused the read.
  * - `changed`: what was opened is not what was checked, because the plugin changed meanwhile.
  */
 interface Unusable {
   readonly kind: 'unusable';
-  readonly reason: 'outside' | 'not-a-file' | 'not-a-directory' | 'unreadable' | 'changed';
+  readonly reason:
+    'outside' | 'unresolved' | 'not-a-file' | 'not-a-directory' | 'unreadable' | 'changed';
   readonly problem: string;
 }
 
@@ -212,6 +213,11 @@ function unusable(reason: Unusable['reason'], problem: string): Unusable {
 
 const OUTSIDE = unusable('outside', 'does not resolve within the plugin');
 
+const UNRESOLVED = unusable('unresolved', 'does not resolve within the plugin');
+
+/** How many links one lookup follows before it counts as a loop, as the operating system does. */
+const MAX_LINK_HOPS = 40;
+
 const CHANGED = unusable(
   'changed',
   'changed while it was being read, so what was read cannot be shown to be inside the plugin',
@@ -245,9 +251,11 @@ function kindOf(stat: fs.Stats | fs.Dirent): 'file' | 'directory' | 'other' {
  * `pluginDir` and its absolute form read alike.
  *
  * Node offers no lookup that confines itself to a directory, so each read checks what it opened
- * against what it resolved: the opened file must be the object at the resolved path, and that path
- * must still resolve to itself, with no link along it. A plugin that changes under a read so that
- * this cannot be shown is reported as `changed`, never read.
+ * against what it resolved: the opened file must be the object at the resolved path, and, after the
+ * bytes are read, that path must still resolve to itself, with no link along it. A read whose
+ * checks fail is reported as `changed` and its bytes are discarded. An ancestor directory swapped
+ * and restored within a single read or listing can escape these checks
+ * (ai-plugin-marketplace/normalizer#49).
  *
  * @param name - The plugin's name for findings; the resolved directory's base name when omitted.
  * @throws If `pluginDir` is not an existing directory. That is a caller error, not a property of
@@ -275,27 +283,83 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
   };
 
   /**
-   * Why nothing resolves at `full`: absent when the nearest thing that exists on the way to it
-   * resolves inside the plugin, `outside` when that is a dangling link or resolves outside.
+   * Where a link target resolves, canonically, when that can be told without looking inside
+   * anything the plugin does not hold: the target itself when it is lexically inside the root,
+   * otherwise its nearest existing ancestor resolved by the file system (which only looks at
+   * metadata). `undefined` when that cannot be established.
    */
-  const whyMissing = (full: string): { readonly kind: 'absent' } | Unusable => {
-    for (let at = full; ; at = path.dirname(at)) {
+  const canonicalTarget = (target: string): string | undefined => {
+    if (isWithin(root, target)) return target;
+    const suffix: string[] = [];
+    for (let at = target; ; at = path.dirname(at)) {
+      try {
+        return path.join(fs.realpathSync.native(at), ...suffix);
+      } catch (error) {
+        if (!isMissing(error) || path.dirname(at) === at) return undefined;
+        suffix.unshift(path.basename(at));
+      }
+    }
+  };
+
+  /**
+   * Why `full` does not resolve to something inside the plugin, found by following it one
+   * component at a time from the root, reading each link's target without following it and never
+   * looking past a target that leads outside:
+   *
+   * - `outside`: a link along it points outside the plugin, or where it points cannot be resolved;
+   * - `unresolved`: a link along it dangles or loops inside the plugin;
+   * - `absent`: it resolves inside the plugin, but nothing is there;
+   * - `found`: it resolves inside the plugin after all;
+   * - an error: a component inside the plugin could not be looked at.
+   */
+  const trace = (
+    full: string,
+  ): 'outside' | 'unresolved' | 'absent' | 'found' | { readonly error: unknown } => {
+    const segmentsOf = (p: string): string[] =>
+      path
+        .relative(root, p)
+        .split(path.sep)
+        .filter((segment) => segment !== '' && segment !== '.');
+    const pending = segmentsOf(full);
+    let current = root;
+    let hops = 0;
+    // `pending` segments beyond this many come from a link target: a missing one there dangles.
+    let restLength = pending.length;
+    while (pending.length > 0) {
+      const inTarget = pending.length > restLength;
+      const segment = pending.shift() ?? '';
+      restLength = Math.min(restLength, pending.length);
+      if (segment === '..') {
+        current = path.dirname(current);
+        if (!isWithin(root, current)) return 'outside';
+        continue;
+      }
+      const next = path.join(current, segment);
       let stat: fs.Stats | undefined;
       try {
-        stat = fs.lstatSync(at, { throwIfNoEntry: false });
+        stat = fs.lstatSync(next, { throwIfNoEntry: false });
       } catch (error) {
-        if (!isMissing(error)) return unreadable(error);
+        if (!isMissing(error)) return { error };
       }
-      if (stat !== undefined) {
-        try {
-          return isWithin(root, fs.realpathSync.native(at)) ? { kind: 'absent' } : OUTSIDE;
-        } catch {
-          // A link that exists but does not resolve: where it leads cannot be established.
-          return OUTSIDE;
-        }
+      if (stat === undefined) return inTarget ? 'unresolved' : 'absent';
+      if (!stat.isSymbolicLink()) {
+        current = next;
+        continue;
       }
-      if (at === root || path.dirname(at) === at) return { kind: 'absent' };
+      hops += 1;
+      if (hops > MAX_LINK_HOPS) return 'unresolved';
+      let target: string;
+      try {
+        target = fs.readlinkSync(next);
+      } catch (error) {
+        return { error };
+      }
+      const canonical = canonicalTarget(path.resolve(current, target));
+      if (canonical === undefined || !isWithin(root, canonical)) return 'outside';
+      pending.unshift(...segmentsOf(canonical));
+      current = root;
     }
+    return 'found';
   };
 
   /** The real path of an existing `full` inside the plugin, or why there is none. */
@@ -306,10 +370,11 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
     try {
       real = fs.realpathSync.native(full);
     } catch (error) {
-      if (isMissing(error)) return whyMissing(full);
-      // A link along the path that loops resolves nowhere, so it cannot be shown to be inside.
-      if ((error as NodeJS.ErrnoException).code === 'ELOOP') return OUTSIDE;
-      return unreadable(error);
+      const traced = trace(full);
+      if (traced === 'outside') return OUTSIDE;
+      if (traced === 'unresolved') return UNRESOLVED;
+      if (traced === 'absent') return { kind: 'absent' };
+      return unreadable(traced === 'found' ? error : traced.error);
     }
     return isWithin(root, real) ? { kind: 'found', real } : OUTSIDE;
   };
@@ -322,13 +387,16 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
    *
    * - Links present before the operation are followed by `realpath` and must resolve inside the
    *   root, or the path is refused as `outside`.
-   * - A leaf swapped between the check and the open is not followed: `read` opens with
-   *   `O_NOFOLLOW`, and the opened file's dev/ino must equal those of the object checked.
-   * - After reading or listing, the path must still resolve to itself and still be that object.
+   * - A leaf swapped between the check and the open: on POSIX, `read` opens with `O_NOFOLLOW`, so a
+   *   link put there is not followed; on every platform the opened file's dev/ino must equal those
+   *   of the object checked. Windows has no `O_NOFOLLOW`, so there the dev/ino check stands alone.
+   * - After the bytes are read (or the directory listed), the path must still resolve to itself and
+   *   still be that object. A change found then rejects the result and discards what was read; it
+   *   does not prevent the read.
    *
-   * What they do not establish: an ancestor directory replaced during a single read or listing,
-   * then put back before the re-check, goes unnoticed. Node has no `RESOLVE_BENEATH`-style lookup
-   * that confines path resolution to a directory, so this cannot be closed here.
+   * What they do not establish: an ancestor directory swapped during a single read or listing and
+   * restored before the re-check can escape them. Node has no `RESOLVE_BENEATH`-style lookup that
+   * confines path resolution to a directory, so this cannot be closed here.
    *
    * @see https://github.com/ai-plugin-marketplace/normalizer/issues/49
    */

@@ -632,6 +632,39 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
       expect(findings).toEqual([MISPLACED]);
     });
 
+    it.skipIf(process.getuid?.() === 0)(
+      'counts as naming every directory when its target outside cannot even be looked at',
+      () => {
+        const locked = path.join(workDir, 'locked');
+        fs.mkdirSync(locked);
+        fs.writeFileSync(path.join(locked, 'plugin.json'), '{"name":"ops"}\n');
+        fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+        fs.symlinkSync(
+          path.join(locked, 'plugin.json'),
+          path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+        );
+        write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+        fs.chmodSync(locked, 0o000);
+        try {
+          const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+          expect(findings).toEqual([MISPLACED]);
+        } finally {
+          fs.chmodSync(locked, 0o755);
+        }
+      },
+    );
+
+    it.each([
+      ['dangles inside the plugin', '../missing.json'],
+      ['loops inside the plugin', 'plugin.json'],
+    ])('names nothing when the link %s, as a missing manifest', (_label, target) => {
+      fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+      fs.symlinkSync(target, path.join(pluginDir, '.codex-plugin', 'plugin.json'));
+      write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([{ ...MISPLACED, severity: 'soft' }]);
+    });
+
     it('adds no finding to a plugin without misplaced skills', () => {
       linkManifestOutside('{"name":"ops","skills":["./extra/"]}\n');
       write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
