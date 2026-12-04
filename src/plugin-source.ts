@@ -258,8 +258,8 @@ function kindOf(stat: fs.Stats | fs.Dirent): 'file' | 'directory' | 'other' {
  * (ai-plugin-marketplace/normalizer#49).
  *
  * @param name - The plugin's name for findings; the resolved directory's base name when omitted.
- * @throws If `pluginDir` is not an existing directory. That is a caller error, not a property of
- *   the plugin's content.
+ * @throws If `pluginDir` is not an existing directory, or its entries cannot be looked up. That is
+ *   a caller error, not a property of the plugin's content.
  */
 export function openPlugin(pluginDir: string, name?: string): PluginSource {
   // The file system, not path arithmetic, decides what `pluginDir` names: `<link>/..` is the
@@ -273,85 +273,51 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
   if (root === '' || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Plugin directory does not exist or is not a directory: ${pluginDir}`);
   }
+  // A directory whose entries cannot be looked up holds nothing that can be read; that is the
+  // caller's problem, as a missing directory is, and the file system's error says why.
+  fs.accessSync(root, fs.constants.X_OK);
 
   /** The absolute path under the root of a plugin-relative one; `undefined` if it is not one. */
   const locate = (relPath: string): string | undefined => {
-    if (relPath.includes('\0') || path.isAbsolute(relPath) || hasTraversalSegment(relPath)) {
+    // Names are split as this platform's file system splits them: a backslash is part of a name
+    // on POSIX, so a directory named `drafts\..\docs` is a name, not a traversal.
+    // (hasTraversalSegment is the portable rule for paths written in manifests, not for names.)
+    const segments = relPath
+      .split(path.sep === '\\' ? /[\\/]/ : '/')
+      .filter((segment) => segment !== '' && segment !== '.');
+    if (relPath.includes('\0') || path.isAbsolute(relPath) || segments.includes('..')) {
       return undefined;
     }
-    return path.join(root, ...relPath.split('/').filter((segment) => segment !== ''));
+    return path.join(root, ...segments);
   };
 
   /**
-   * Where the target of a link in the real directory `linkParent` lands, decided by the file system
-   * and never by path arithmetic: the target's parent is resolved with `realpath` (so aliases of the
-   * plugin and `..` after a link resolve as they would on access), and its last component is kept
-   * unresolved for the caller to follow.
+   * Why `full` does not resolve to something inside the plugin, found by resolving it the way the
+   * file system does, one component at a time, following each link where it leads and reading
+   * nothing but names and link targets.
    *
-   * - `{ at }`: the target's parent is inside the plugin; `at` is that real parent plus the last
-   *   component.
-   * - `outside`: it lands outside the plugin.
-   * - `unresolved`: its parent does not resolve, and the nearest part of it that does is inside the
-   *   plugin, so the link is broken where it stands.
+   * Where resolution stops decides the answer: when a component is missing, cannot be looked at,
+   * or a link loops, the real directory that holds it is inside the plugin (`unresolved`, or
+   * `absent` when no link led there) or outside it (`outside`). A path that resolves completely
+   * is `found`, or `outside` when it ends outside the plugin. `blocked` is a component inside the
+   * plugin, reached without a link, that cannot be looked at.
    */
-  const landing = (
-    linkParent: string,
-    target: string,
-  ): { readonly at: string } | 'outside' | 'unresolved' => {
-    // Joined as text so that the file system, not path.join, interprets every `..`.
-    const joined = path.isAbsolute(target) ? target : `${linkParent}${path.sep}${target}`;
-    const leaf = path.basename(joined);
-    const whole = leaf === '.' || leaf === '..';
-    const parent = whole ? joined : path.dirname(joined);
-    try {
-      const real = whole
-        ? fs.realpathSync.native(parent)
-        : path.join(fs.realpathSync.native(parent), leaf);
-      return isWithin(root, real) ? { at: real } : 'outside';
-    } catch {
-      // The parent does not resolve. Where its nearest resolvable ancestor lies decides whether
-      // the broken link points into the plugin or out of it.
-      for (let at = path.dirname(parent); ; at = path.dirname(at)) {
-        try {
-          return isWithin(root, fs.realpathSync.native(at)) ? 'unresolved' : 'outside';
-        } catch {
-          if (path.dirname(at) === at) return 'outside';
-        }
-      }
-    }
-  };
-
-  /**
-   * Why `full` does not resolve to something inside the plugin, found by following it one
-   * component at a time from the root and deciding where each link lands with {@link landing}. It
-   * stops at the first link that lands outside the plugin, and opens nothing:
-   *
-   * - `outside`: a link along it lands outside the plugin;
-   * - `unresolved`: a link along it dangles or loops inside the plugin;
-   * - `absent`: it resolves inside the plugin, but nothing is there;
-   * - `found`: it resolves inside the plugin after all;
-   * - an error: a component inside the plugin could not be looked at.
-   */
-  const trace = (
-    full: string,
-  ): 'outside' | 'unresolved' | 'absent' | 'found' | { readonly error: unknown } => {
-    const segmentsOf = (p: string): string[] =>
-      path
-        .relative(root, p)
-        .split(path.sep)
-        .filter((segment) => segment !== '' && segment !== '.');
-    const pending = segmentsOf(full);
+  const trace = (full: string): 'outside' | 'unresolved' | 'absent' | 'blocked' | 'found' => {
+    const split = (p: string): string[] =>
+      p.split(path.sep).filter((segment) => segment !== '' && segment !== '.');
+    const pending = split(path.relative(root, full));
     let current = root;
     let hops = 0;
-    // `pending` segments beyond this many come from a link target: a missing one there dangles.
+    // `pending` segments beyond this many come from a link target: a gap there is a broken link.
     let restLength = pending.length;
+    const stopAt = (directory: string, inTarget: boolean) =>
+      !isWithin(root, directory) ? 'outside' : inTarget ? 'unresolved' : 'absent';
     while (pending.length > 0) {
       const inTarget = pending.length > restLength;
       const segment = pending.shift() ?? '';
       restLength = Math.min(restLength, pending.length);
       if (segment === '..') {
         current = path.dirname(current);
-        if (!isWithin(root, current)) return 'outside';
         continue;
       }
       const next = path.join(current, segment);
@@ -359,27 +325,28 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       try {
         stat = fs.lstatSync(next, { throwIfNoEntry: false });
       } catch (error) {
-        if (!isMissing(error)) return { error };
+        // A component the plugin holds that cannot be looked at, reached without a link, is an
+        // ordinary read failure, not a statement about where the path leads.
+        if (!isMissing(error) && !inTarget && isWithin(root, current)) return 'blocked';
+        stat = undefined;
       }
-      if (stat === undefined) return inTarget ? 'unresolved' : 'absent';
+      if (stat === undefined) return stopAt(current, inTarget);
       if (!stat.isSymbolicLink()) {
         current = next;
         continue;
       }
       hops += 1;
-      if (hops > MAX_LINK_HOPS) return 'unresolved';
+      if (hops > MAX_LINK_HOPS) return stopAt(current, true);
       let target: string;
       try {
         target = fs.readlinkSync(next);
-      } catch (error) {
-        return { error };
+      } catch {
+        return stopAt(current, true);
       }
-      const landed = landing(current, target);
-      if (landed === 'outside' || landed === 'unresolved') return landed;
-      pending.unshift(...segmentsOf(landed.at));
-      current = root;
+      if (path.isAbsolute(target)) current = path.parse(target).root;
+      pending.unshift(...split(target));
     }
-    return 'found';
+    return isWithin(root, current) ? 'found' : 'outside';
   };
 
   /** The real path of an existing `full` inside the plugin, or why there is none. */
@@ -394,7 +361,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       if (traced === 'outside') return OUTSIDE;
       if (traced === 'unresolved') return UNRESOLVED;
       if (traced === 'absent') return { kind: 'absent' };
-      return unreadable(traced === 'found' ? error : traced.error);
+      return unreadable(error);
     }
     return isWithin(root, real) ? { kind: 'found', real } : OUTSIDE;
   };
@@ -535,7 +502,9 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
         own = fs.lstatSync(at, { throwIfNoEntry: false });
       } catch (error) {
         if (isMissing(error)) return { kind: 'absent' };
-        return unreadable(error);
+        // Name the path as the caller wrote it, through any link, not where the link leads.
+        const { problem } = unreadable(error);
+        return unusable('unreadable', problem.split(at).join(full));
       }
       if (own === undefined) return { kind: 'absent' };
       const entry: PluginEntry = own.isSymbolicLink()
