@@ -8,6 +8,7 @@
  * @see https://yaml.org/spec/1.2.2/#mapping — keys of a mapping are unique
  */
 
+import type { Document } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -15,6 +16,7 @@ import {
   parseSkillFile,
   removeFrontmatterKey,
   renderSkillFile,
+  writeFrontmatter,
 } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
@@ -146,5 +148,60 @@ describe('renderSkillFile', () => {
     const file = parsed(`---\n${long}\naudience: user\n---\nBody.\n`);
     file.frontmatter?.delete('audience');
     expect(renderSkillFile(file)).toBe(`---\n${long}\n---\nBody.\n`);
+  });
+});
+
+describe('writeFrontmatter', () => {
+  /** The frontmatter of `content` after removing `key`. */
+  function withoutKey(content: string, key: string): SkillFile & { frontmatter: Document } {
+    const file = parsed(content);
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    removeFrontmatterKey(file.frontmatter, key);
+    return { ...file, frontmatter: file.frontmatter };
+  }
+
+  /** The error rendering the file throws, or `undefined`. */
+  function renderError(file: SkillFile): string | undefined {
+    try {
+      renderSkillFile(file);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  it('writes the text rendering puts between the fences, which rendering then reuses', () => {
+    const file = withoutKey(
+      '---\n# Who.\nname: deploy\naudience: user\nmetadata: { owner: ops }\n---\nBody.\n',
+      'audience',
+    );
+    const written = writeFrontmatter(file.frontmatter);
+    expect(written).toEqual({ text: '# Who.\nname: deploy\nmetadata: { owner: ops }\n' });
+    if (!('text' in written)) throw new Error('expected text');
+    expect(renderSkillFile(file, written.text)).toBe(renderSkillFile(file));
+  });
+
+  it('writes frontmatter left without keys as its comments', () => {
+    const file = withoutKey('---\n# Only a comment.\naudience: user\n---\nBody.\n', 'audience');
+    expect(writeFrontmatter(file.frontmatter)).toEqual({ text: '# Only a comment.\n' });
+  });
+
+  it.each([
+    ['an alias whose anchor an edit removed', 'audience: &who user\nowner: *who\n'],
+    ['an anchor name the writer refuses', 'x-label: &two\u00A0words test\n'],
+    ['an alias to an anchor on a set value', 'x-set: !!set { k: &s null }\nx-ref: *s\n'],
+    ['an alias to an anchor on a mapping written as a number', 'x: !!int { k: &s 1 }\ny: *s\n'],
+  ])('reports %s in the words of the error rendering throws', (_label, yamlText) => {
+    const file = withoutKey(`---\n${yamlText}---\nBody.\n`, 'audience');
+    const problem = renderError(file);
+    expect(problem).toBeDefined();
+    expect(writeFrontmatter(file.frontmatter)).toEqual({ problem });
+  });
+
+  it('names the alias whose anchor is gone', () => {
+    const file = withoutKey('---\naudience: &who user\nowner: *who\n---\n', 'audience');
+    expect(writeFrontmatter(file.frontmatter)).toEqual({
+      problem: 'Unresolved alias (the anchor must be set before the alias): who',
+    });
   });
 });

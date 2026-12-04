@@ -23,10 +23,11 @@
  * - where a host keeps a restricting key it does not read, the restriction does not apply there,
  *   and that is reported as a `soft` finding.
  *
- * The transform does not write files. It returns the skill as it stands for the host after its
- * edits, in the same in-memory form it received; the audience transform runs on that and renders
- * each file once, with both transforms' edits. The `audience` and `audience-fallback` keys belong to
- * the audience transform and are not looked at here.
+ * The transform does not write files. It records its edits in the skill's per-host draft: the
+ * host's frontmatter, the text of `agents/openai.yaml`, or that the skill is left out and why. The
+ * audience transform runs on that draft next, and the drafts are rendered once, with both
+ * transforms' edits. The `audience` and `audience-fallback` keys belong to the audience transform
+ * and are not looked at here.
  *
  * @see ../../docs/specs/unified-model.md sections 3, 4, 5.3 and 7
  * @see ../../docs/capability-grid.md
@@ -40,20 +41,19 @@ import { isAlias, isMap, isNode, isScalar, isSeq } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 import { frontmatterHandling } from '../capability-grid/lookup.js';
-import type { Grid, HostId } from '../capability-grid/schema.js';
+import type { HostId } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
+import { decideAudience, readsAuthoredRestrictions } from './audience-transform.js';
+import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import {
   CODEX_POLICY_FILE,
   codexPolicyFileContent,
-  EMITTED_SKILL_SCOPE,
-  HOST_LABELS,
-  SOURCE_KEYS,
   statedImplicitInvocation,
-} from './audience-transform.js';
-import type { CodexPolicyFileSource, SourceSkill } from './audience-transform.js';
-import { readClaudeCodeBoolean } from './claude-code-boolean.js';
-import { removeFrontmatterKey, removeFrontmatterPair, renderSkillFile } from './skill-file.js';
+} from './codex-policy-file.js';
+import { EMITTED_SKILL_SCOPE, HOST_LABELS, SOURCE_KEYS, withoutSourceKeys } from './model.js';
+import type { HostSkillDraft, ProjectionContext } from './model.js';
+import { removeFrontmatterPair, writeFrontmatter } from './skill-file.js';
 
 /**
  * The feature identifier under which every frontmatter key's outcome is reported. The key is part
@@ -131,32 +131,6 @@ const RELOCATION_WRITERS: Readonly<Record<HostId, ReadonlyMap<string, Relocation
   'claude-ai-cowork': new Map(),
 };
 
-/** What the frontmatter transform produced for one skill on one host. */
-export interface SkillFrontmatterResult {
-  /**
-   * The skill as it stands for the host: the given skill when nothing changed; a copy whose
-   * `SKILL.md` and `agents/openai.yaml` hold the edits and are marked as edited; or, when the skill
-   * cannot be part of the host's output, a copy that carries the `hard` findings saying why
-   * (`leftOutFindings`), for the audience transform to leave out.
-   */
-  readonly skill: SourceSkill;
-  /**
-   * One outcome per key that was removed or relocated; a key that stays has none. When the skill
-   * is left out, only the outcomes of the keys that caused it.
-   */
-  readonly outcomes: readonly FeatureOutcome[];
-  /**
-   * Findings about this skill's keys on the host, including those attached to `outcomes`. When the
-   * skill is left out, only the `hard` findings that caused it.
-   */
-  readonly findings: readonly Finding[];
-  /**
-   * The keys that were kept because the grid records neither the key nor a rule for unlisted keys
-   * on the host. The caller reports each once per host.
-   */
-  readonly unrecordedKeys: readonly string[];
-}
-
 /**
  * How a top-level key is named in lookups and reports. A key is normally a plain string. One that
  * is not is named as the author wrote it when it is a scalar (`1`, `~`, `true`) or an alias (`*k`),
@@ -193,13 +167,20 @@ function valueNode(frontmatter: Document, pair: Pair): unknown {
 }
 
 /**
- * Carries one skill's frontmatter keys to one host the capability grid describes.
+ * Carries one skill's frontmatter keys to one host, editing its draft. On a host the unified model
+ * does not cover yet nothing records what the host does with a key, so the keys are left as
+ * written.
+ *
+ * The draft's key report gets one outcome per key that was removed or relocated (a key that stays
+ * has none), the findings about the keys, and the keys kept because the grid records neither the key
+ * nor a rule for unlisted keys on the host.
  *
  * A `hard` finding means the build fails for the host, and the skill is left out of it, as the
  * audience transform does for its own failures: a restricting key the host's form cannot carry, a
  * relocation that cannot be written, and frontmatter that cannot be written back without the keys
- * taken out of it (another key refers to an anchor on one of them). The outcome of the key
- * concerned is then `unavailable` with the finding attached.
+ * taken out of it (another key refers to an anchor on one of them). The draft's status then holds
+ * those findings, and its key report only the outcomes of the keys that caused it, `unavailable`
+ * with the finding attached.
  *
  * Nothing the author wrote makes this function throw. A skill whose audience declaration cannot be
  * used is left out of every such host by the audience transform, and is not looked at here.
@@ -207,16 +188,15 @@ function valueNode(frontmatter: Document, pair: Pair): unknown {
  * @throws If the grid records a relocation for a key on a host that this package does not know how
  *   to write. The grid shipped with this package records none it cannot write.
  */
-export function projectFrontmatterForHost(
-  grid: Grid,
-  host: HostId,
-  skill: SourceSkill,
-  plugin: string,
-): SkillFrontmatterResult {
+export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionContext): void {
+  if (context.host.kind !== 'grid') return;
+  const { grid, plugin } = context;
+  const host = context.host.id;
+  const { source: skill } = draft;
   const { frontmatter } = skill.file;
   const { declaration } = skill;
   if (frontmatter === undefined || declaration === undefined || !isMap(frontmatter.contents)) {
-    return { skill, outcomes: [], findings: [], unrecordedKeys: [] };
+    return;
   }
 
   const label = HOST_LABELS[host];
@@ -243,20 +223,17 @@ export function projectFrontmatterForHost(
     fidelity: ['omitted'],
     findings: [because],
   });
-  /** The skill left out of the host, with the outcomes and `hard` findings that say why. */
-  const leftOut = (
-    failures: readonly Finding[],
-    failedKeys: readonly FeatureOutcome[],
-  ): SkillFrontmatterResult => ({
-    skill: { ...skill, leftOutFindings: failures },
-    outcomes: failedKeys,
-    findings: failures,
-    unrecordedKeys: [],
-  });
+  /** Leaves the skill out of the host, with the outcomes and `hard` findings that say why. */
+  const leaveOut = (failures: readonly Finding[], failedKeys: readonly FeatureOutcome[]): void => {
+    draft.status = { leftOut: failures };
+    draft.keys = { outcomes: failedKeys, findings: [], unrecordedKeys: [] };
+  };
 
   const copy = frontmatter.clone();
   let fileEdited = false;
-  let policyFile: CodexPolicyFileSource = skill.codexPolicyFile;
+  const policyFile = skill.codexPolicyFile;
+  /** New text for `agents/openai.yaml`, once a relocation has written to it. */
+  let policyFileContent: string | undefined;
   const outcomes: FeatureOutcome[] = [];
   const findings: Finding[] = [];
   const unrecordedKeys: string[] = [];
@@ -381,7 +358,8 @@ export function projectFrontmatterForHost(
       );
       continue;
     }
-    const existing = policyFile.kind === 'file' ? policyFile.content : undefined;
+    const existing =
+      policyFileContent ?? (policyFile.kind === 'file' ? policyFile.content : undefined);
     // A file the author wrote for this host says more about this host than a key written for
     // another. A declared user-only audience is the host-neutral intent and overrides the file,
     // which the audience transform does.
@@ -415,7 +393,7 @@ export function projectFrontmatterForHost(
       continue;
     }
     if (policy.content !== undefined) {
-      policyFile = { kind: 'file', content: policy.content, edited: true };
+      policyFileContent = policy.content;
     }
     removeFrontmatterPair(copy, pair);
     fileEdited = true;
@@ -437,33 +415,45 @@ export function projectFrontmatterForHost(
     }
   }
 
-  if (failures.length > 0) return leftOut(failures, failedKeys);
-  if (!fileEdited) return { skill, outcomes, findings, unrecordedKeys };
-
-  // The audience transform takes its own keys out of the same frontmatter before it is written, so
-  // what must be writable is the frontmatter without those as well.
-  const file = { ...skill.file, frontmatter: copy };
-  try {
-    const written = copy.clone();
-    for (const key of SOURCE_KEYS) removeFrontmatterKey(written, key);
-    renderSkillFile({ ...file, frontmatter: written });
-  } catch (error) {
-    return leftOut(
-      [
-        finding(
-          'hard',
-          'source-unreadable',
-          `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${error instanceof Error ? error.message : String(error)}), so the skill is left out`,
-          'do not refer to the value of one frontmatter key from another',
-        ),
-      ],
-      [],
-    );
+  if (failures.length > 0) {
+    leaveOut(failures, failedKeys);
+    return;
   }
-  return {
-    skill: { ...skill, file, fileEdited: true, codexPolicyFile: policyFile },
-    outcomes,
-    findings,
-    unrecordedKeys,
-  };
+  if (fileEdited) {
+    // The audience transform takes its own keys out of the same frontmatter before it is written,
+    // so what must be writable is the frontmatter without those as well. It is written here, and
+    // the text is kept for rendering when the audience transform changes nothing more in it.
+    //
+    // A skill the host leaves out because of its declared audience has no frontmatter there: the
+    // audience transform reports why it is left out and drops this transform's report. Whether the
+    // edited frontmatter could be written then matters only to the check of hand-written
+    // invocation keys, which reads the edited frontmatter where it is kept and the authored one
+    // where it is not. Where that check reports nothing, the frontmatter is not written to find out.
+    const audience = decideAudience(grid, host, declaration).kind;
+    const leftOutForAudience = audience === 'omit' || audience === 'conditional-read';
+    if (
+      !leftOutForAudience ||
+      readsAuthoredRestrictions(context.host, declaration, context.restrictingHostTargeted)
+    ) {
+      const written = writeFrontmatter(withoutSourceKeys(copy));
+      if ('problem' in written) {
+        leaveOut(
+          [
+            finding(
+              'hard',
+              'source-unreadable',
+              `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${written.problem}), so the skill is left out`,
+              'do not refer to the value of one frontmatter key from another',
+            ),
+          ],
+          [],
+        );
+        return;
+      }
+      draft.frontmatterText = written.text;
+    }
+    draft.frontmatter = copy;
+    if (policyFileContent !== undefined) draft.policyFileContent = policyFileContent;
+  }
+  draft.keys = { outcomes, findings, unrecordedKeys };
 }

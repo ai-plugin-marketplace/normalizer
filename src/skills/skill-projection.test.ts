@@ -33,7 +33,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import { applyHostChanges } from '../test-support/apply-host-changes.js';
-import type { AudienceHost } from './audience-transform.js';
+import type { AudienceHost } from './model.js';
 import { projectSkillsForHost } from './skill-projection.js';
 import type { HostSkillsResult } from './skill-projection.js';
 import { readSourceSkills } from './source-skills.js';
@@ -72,14 +72,13 @@ function project(
 ): HostSkillsResult {
   const source = readSourceSkills(pluginDir, PLUGIN);
   expect(source.findings).toEqual([]);
-  return projectSkillsForHost(
+  return projectSkillsForHost(source.skills, {
     grid,
-    typeof host === 'string' ? { kind: 'grid', id: host } : host,
-    source.skills,
-    source.entries,
-    PLUGIN,
-    claudeCodeTargeted,
-  );
+    host: typeof host === 'string' ? { kind: 'grid', id: host } : host,
+    plugin: PLUGIN,
+    skillsEntries: source.entries,
+    restrictingHostTargeted: claudeCodeTargeted,
+  });
 }
 
 /** Applies the changes strictly to a fresh copy of the plugin and returns a reader of the copy. */
@@ -405,6 +404,32 @@ describe('a host that accepts only the floor (Claude.ai, §5.3)', () => {
     ]);
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
     expect(apply(result).exists('skills/deploy')).toBe(false);
+  });
+});
+
+describe('the audience transform reads the keys as the frontmatter transform left them', () => {
+  it('does not report a conflict that a removed key resolved, through an alias, before removal', () => {
+    // A grid on which Claude Code does not accept `x-override`, so the key is removed there.
+    const grid = structuredClone(GRID);
+    grid.hosts['claude-code'].skills.frontmatter.keys['x-override'] = {
+      handling: 'remove',
+      evidence: [{ kind: 'documentation', ref: 'https://example.com', date: '2026-01-15' }],
+    };
+    // `*invoke` refers to the last `&invoke` before it: `true` as written, `false` once
+    // `x-override` is removed. Claude Code then reads disable-model-invocation: false, which
+    // agrees with the agent-only audience.
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd(
+        'deploy',
+        'audience: agent\nx-fallback: &invoke false\nx-override: &invoke true\ndisable-model-invocation: *invoke\n',
+      ),
+    );
+    const result = project('claude-code', { grid });
+    expect(codes(result)).toEqual([['soft', 'skill-frontmatter-removed']]);
+    expect(apply(result).read('skills/deploy/SKILL.md')).toContain(
+      'disable-model-invocation: *invoke',
+    );
   });
 });
 

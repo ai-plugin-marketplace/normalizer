@@ -20,8 +20,10 @@
 import { isMap, isScalar, parseDocument } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
+import { writeFrontmatterYaml } from './frontmatter-yaml.js';
+
 /** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
-const BOM = '﻿';
+export const BOM = '﻿';
 
 /**
  * The frontmatter fence: an opening `---` line, the YAML text (possibly empty), and a closing
@@ -174,16 +176,54 @@ function commentLines(frontmatter: Document): string {
  * scalars are never re-wrapped. Frontmatter left without keys renders as an empty fence that keeps
  * its comments.
  *
+ * `frontmatterText`, when given, is the frontmatter as {@link writeFrontmatter} already wrote it,
+ * and is used as is.
+ *
  * @throws If the frontmatter can no longer be written as YAML, for example when an edit removed
  *   the anchor an alias elsewhere in it refers to.
  */
-export function renderSkillFile(file: SkillFile): string {
+export function renderSkillFile(file: SkillFile, frontmatterText?: string): string {
   const { frontmatter, body } = file;
   if (frontmatter === undefined) return body;
-  const isEmpty =
-    frontmatter.contents === null ||
-    (isMap(frontmatter.contents) && frontmatter.contents.items.length === 0);
-  const yamlText = isEmpty ? commentLines(frontmatter) : frontmatter.toString({ lineWidth: 0 });
-  const head = `---\n${yamlText}---\n`;
+  const head = `---\n${frontmatterText ?? writtenFrontmatterText(frontmatter)}---\n`;
   return `${file.bom ? BOM : ''}${file.eol === '\n' ? head : head.replaceAll('\n', file.eol)}${body}`;
+}
+
+/**
+ * The YAML text between the fences. Frontmatter without keys is written as its comments alone.
+ *
+ * @throws If the frontmatter can no longer be written as YAML.
+ */
+function writtenFrontmatterText(frontmatter: Document): string {
+  return writtenAsComments(frontmatter)
+    ? commentLines(frontmatter)
+    : writeFrontmatterYaml(frontmatter);
+}
+
+/** Whether the frontmatter has no keys, and is written as its comments alone, without YAML. */
+function writtenAsComments(frontmatter: Document): boolean {
+  return (
+    frontmatter.contents === null ||
+    (isMap(frontmatter.contents) && frontmatter.contents.items.length === 0)
+  );
+}
+
+/** The frontmatter written as text, or why the YAML writer cannot write it. */
+export type WrittenFrontmatter = { readonly text: string } | { readonly problem: string };
+
+/**
+ * Writes the frontmatter as the text between the fences, as {@link renderSkillFile} does, or says
+ * why it cannot be written, in the YAML writer's words: for example an alias whose anchor an edit
+ * removed, or an anchor name the writer refuses although the reader accepts it. Pass the text to
+ * {@link renderSkillFile} to render the file without writing the frontmatter again.
+ *
+ * Only the writer itself tells exactly what it can write, so a caller that must know before it
+ * commits to an output asks it here, and keeps the text.
+ */
+export function writeFrontmatter(frontmatter: Document): WrittenFrontmatter {
+  try {
+    return { text: writtenFrontmatterText(frontmatter) };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
 }

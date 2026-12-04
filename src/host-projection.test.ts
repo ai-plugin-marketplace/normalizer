@@ -427,6 +427,133 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     ]);
   });
 
+  // The YAML reader accepts a no-break space in an anchor name; the writer refuses it.
+  it.each([
+    ['with', 'audience: both\n'],
+    ['without', ''],
+  ])(
+    'reports an anchor name YAML cannot write, %s an audience key, and projects the other skills',
+    (_label, audience) => {
+      write(
+        pluginDir,
+        'skills/deploy/SKILL.md',
+        skillMd('deploy', `${audience}x-label: &two\u00A0words test\n`),
+      );
+      write(pluginDir, 'skills/review/SKILL.md', skillMd('review', 'audience: user\n'));
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]).toMatchObject({
+        severity: 'hard',
+        code: 'source-unreadable',
+        plugin: 'ops',
+      });
+      expect(findings[0]?.message).toBe(
+        'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Anchor must not contain whitespace or control characters: "two\u00A0words")',
+      );
+      // The other skill is still projected: Codex turns implicit invocation off beside it.
+      const codex = hostFor(hosts, 'codex');
+      expect(codex.outcomes.map((outcome) => [outcome.subject, outcome.implementation])).toEqual([
+        ['review', 'native'],
+      ]);
+      expect(
+        codex.changes.map((change) => [change.kind, 'path' in change ? change.path : '']),
+      ).toEqual([
+        ['write', 'skills/review/SKILL.md'],
+        ['write', 'skills/review/agents/openai.yaml'],
+      ]);
+    },
+  );
+
+  // A `!!set` is written without its values, so an anchor on one is not written either.
+  it('reports an alias to an anchor on a set value, which is not written', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-set: !!set { k: &skipped null }\nx-ref: *skipped\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'hard',
+        code: 'source-unreadable',
+        message:
+          'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Unresolved alias (the anchor must be set before the alias): skipped)',
+      }),
+    ]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([]);
+  });
+
+  it('accepts an anchor name YAML cannot write on a set value, which is not written', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-set: !!set { k: &two\u00A0words null }\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content:
+          '---\nname: deploy\ndescription: Does deploy.\nx-set: !!set { k }\n---\n# deploy\n',
+      },
+    ]);
+  });
+
+  it('accepts an anchor name YAML cannot write on frontmatter left without keys', () => {
+    // Frontmatter without keys is written as empty fences, so its anchor is not written.
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      '---\n&two\u00A0words { audience: user }\n---\nBody.\n',
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.changes).toEqual([
+      { kind: 'write', path: 'skills/deploy/SKILL.md', content: '---\n---\nBody.\n' },
+      {
+        kind: 'write',
+        path: 'skills/deploy/agents/openai.yaml',
+        content: 'policy:\n  allow_implicit_invocation: false\n',
+      },
+    ]);
+    expect(codex.outcomes.map((outcome) => [outcome.subject, outcome.implementation])).toEqual([
+      ['deploy', 'native'],
+    ]);
+  });
+
+  // A mapping tagged !!int is written as a number (.nan), without its contents.
+  it('reports an alias to an anchor inside a mapping written as a number', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-int: !!int { k: &skipped 1 }\nx-ref: *skipped\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'hard',
+        code: 'source-unreadable',
+        message:
+          'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Unresolved alias (the anchor must be set before the alias): skipped)',
+      }),
+    ]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([]);
+  });
+
+  it('accepts an anchor name YAML cannot write inside a mapping written as a number', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-int: !!int { k: &two\u00A0words 1 }\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    expect(hostFor(hosts, 'codex').changes.map((change) => change.kind)).toEqual(['write']);
+  });
+
   it.skipIf(process.getuid?.() === 0)('reports a SKILL.md it has no permission to read', () => {
     write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
     const file = path.join(pluginDir, 'skills', 'deploy', 'SKILL.md');
