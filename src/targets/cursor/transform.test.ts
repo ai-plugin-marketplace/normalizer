@@ -14,6 +14,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+
 import {
   CLAUDE_TO_CURSOR_EVENTS,
   CLAUDE_TO_CURSOR_TOOLS,
@@ -21,6 +23,7 @@ import {
   adaptMatcherBlockToCursorEntries,
   convertClaudeHooksYamlToCursorJson,
   cursorDocHasGatingHook,
+  toCursorHooks,
 } from './transform.js';
 
 // ---------------------------------------------------------------------------
@@ -293,6 +296,11 @@ describe('convertClaudeHooksYamlToCursorJson — negatives', () => {
     expect(doc.hooks).toStrictEqual({
       postToolUse: [{ command: './ok.sh', type: 'command', matcher: 'Shell' }],
     });
+  });
+
+  it('drops a hooks entry that is null, keeping its valid sibling', () => {
+    const doc = convertToDoc('hooks:\n  Stop:\n    - hooks: [null, { command: ./ok.sh }]\n');
+    expect(doc.hooks).toStrictEqual({ stop: [{ command: './ok.sh' }] });
   });
 
   it('ignores a block description that is not a string', () => {
@@ -600,5 +608,21 @@ describe('cursorDocHasGatingHook — build gating-hook predicate over the conver
     expect(cursorDocHasGatingHook('not a doc')).toBe(false);
     expect(cursorDocHasGatingHook({})).toBe(false);
     expect(cursorDocHasGatingHook({ hooks: null })).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// toCursorHooks — mapper boundary
+// ---------------------------------------------------------------------------
+
+describe('toCursorHooks', () => {
+  it('maps the parsed source, and accepts nothing else', () => {
+    const source = parseClaudeHooksSource('hooks:\n  Stop:\n    - hooks: [{ command: ./x.sh }]\n');
+    expect(toCursorHooks(source)).toStrictEqual({
+      version: 1,
+      hooks: { stop: [{ command: './x.sh' }] },
+    });
+    // @ts-expect-error The raw YAML string must go through parseClaudeHooksSource first.
+    expect(() => toCursorHooks('hooks: {}')).toThrow();
   });
 });

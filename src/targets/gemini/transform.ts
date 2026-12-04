@@ -9,7 +9,11 @@
  * @see docs/specs/architecture.md §12.5 (internal module shape)
  */
 
-import { isObjectValue, parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import type { ClaudeHooksSource, JsonValue } from '../../hooks/claude-hooks-source.js';
+import {
+  copyClaudeHooksSourceAsJson,
+  parseClaudeHooksSource,
+} from '../../hooks/claude-hooks-source.js';
 import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import type { GeminiToolName } from './schemas.js';
 
@@ -101,34 +105,27 @@ export function rewriteAgentFrontmatterTools(mdContent: string): {
  *
  * Pure: no I/O, no side-effects. The input object is never mutated.
  *
- * @typeParam T - The source's shape; the result has the same shape, as JSON.
- * @param source - The hooks source as written, from `parseClaudeHooksSource`.
- * @returns A JSON copy of the source with matcher strings translated for Gemini CLI.
+ * @param source - The hooks source, from `parseClaudeHooksSource`.
+ * @returns A JSON copy of the source document with matcher strings translated for Gemini CLI.
  * @throws `TypeError` if the source is empty (`null`).
  *
  * @see https://geminicli.com/docs/extensions/reference/ — Gemini CLI hooks format
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts
  *      `translateHooksForGemini` (reference implementation)
  */
-export function translateHooksForGemini<T>(source: T): T {
-  // A JSON round trip, not a structural clone: the copy is what JSON serialization will emit, so
-  // values reached through a YAML alias are copied separately and translated only where they sit
-  // under `hooks`, and non-JSON values take their JSON form.
-  const cloned = JSON.parse(JSON.stringify(source)) as T;
-  if (cloned === null) throw new TypeError('The hooks source is empty.');
-  const hooks = isObjectValue(cloned) ? cloned['hooks'] : undefined;
-  if (!isObjectValue(hooks)) return cloned;
+export function translateHooksForGemini(source: ClaudeHooksSource): JsonValue {
+  const copy = copyClaudeHooksSourceAsJson(source);
+  if (copy.document === null) throw new TypeError('The hooks source is empty.');
 
-  for (const blocks of Object.values(hooks)) {
-    if (!Array.isArray(blocks)) continue;
-    for (const block of blocks as unknown[]) {
-      if (!isObjectValue(block) || typeof block['matcher'] !== 'string') continue;
-      const translated = CLAUDE_TO_GEMINI_TOOLS[block['matcher']];
-      if (translated !== undefined) block['matcher'] = translated;
+  for (const { blocks } of copy.events) {
+    for (const block of blocks) {
+      if (typeof block.matcher !== 'string') continue;
+      const translated = CLAUDE_TO_GEMINI_TOOLS[block.matcher];
+      if (translated !== undefined) block.node['matcher'] = translated;
     }
   }
 
-  return cloned;
+  return copy.document;
 }
 
 /**

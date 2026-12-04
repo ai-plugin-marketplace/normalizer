@@ -5,7 +5,7 @@
  * bounded to a single target. No I/O is performed here, and no file in this folder imports from
  * a sibling target folder (§3.4). The Claude-dialect source is read once, through the shared
  * `parseClaudeHooksSource` in `hooks/claude-hooks-source.ts`, and mapped object-to-object by
- * `toCursorHooks`, which narrows each part it reads.
+ * `toCursorHooks` over its typed view.
  *
  * The Claude-dialect hook source (`hooks/claude.yaml`) is fanned out per target by the build
  * pipeline. Cursor's hook format differs from Claude's in three ways (spec §1):
@@ -38,7 +38,8 @@
  * @see https://cursor.com/docs/hooks.md — Cursor hook format
  */
 
-import { isObjectValue, parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import type { ClaudeHookBlockFields, ClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
 import { posixSingleQuote } from '../../shell-quoting.js';
 import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import { CURSOR_SHIM_FILENAME } from './shim-runner.js';
@@ -139,28 +140,22 @@ interface CursorHooksDocument {
  *
  * Pure: no I/O, no mutation of the input.
  *
- * @param block - One element of a `hooks/claude.yaml` event array, as written. Anything that is not
- *   an object yields no entries.
+ * @param block - The fields of one matcher block, as {@link ClaudeHooksSource} reads them.
  * @returns One Cursor entry per Claude `hooks[]` element (empty array when the block has none).
  */
-export function adaptMatcherBlockToCursorEntries(block: unknown): CursorHookEntry[] {
-  if (!isObjectValue(block)) return [];
-
+export function adaptMatcherBlockToCursorEntries(block: ClaudeHookBlockFields): CursorHookEntry[] {
   // The lookup keys by the matcher's string form (as a property lookup always has), so a matcher
   // authored as a non-string is translated by what it reads as and otherwise passes through as
   // authored.
-  const { matcher, hooks: entries } = block;
+  const { matcher } = block;
   const translatedMatcher =
     // eslint-disable-next-line @typescript-eslint/no-base-to-string -- see the comment above
     matcher !== undefined ? (CLAUDE_TO_CURSOR_TOOLS[String(matcher)] ?? matcher) : undefined;
 
-  if (!Array.isArray(entries)) return [];
-  return entries.flatMap((entry: unknown) => {
+  return (block.hooks ?? []).flatMap(({ command, type }) => {
     // Drop entries with a missing/blank command rather than inventing an empty string: emitting a
     // Cursor hook with `command: ''` would be a silently-broken hook. Dropping keeps the transform
     // total over malformed input, consistent with the "unsupported event is dropped" rule.
-    if (!isObjectValue(entry)) return [];
-    const { command, type } = entry;
     if (typeof command !== 'string' || command.trim() === '') return [];
     const cursorEntry: CursorHookEntry = { command };
     if (type !== undefined) cursorEntry.type = type;
@@ -247,19 +242,15 @@ export function cursorDocHasGatingHook(doc: unknown): boolean {
  *
  * Pure: no I/O, no mutation of the input.
  *
- * @param source - The hooks source as written, from `parseClaudeHooksSource`. Content Cursor cannot
- *   map (a non-object document or `hooks`, a non-list event value) is dropped.
+ * @param source - The hooks source, from `parseClaudeHooksSource`. What its view leaves out (a
+ *   non-object `hooks`, a non-list event value, a non-object block or entry) is dropped.
  * @returns The Cursor hooks document.
  */
-function toCursorHooks(source: unknown): CursorHooksDocument {
-  const sourceHooks = isObjectValue(source) ? source['hooks'] : undefined;
-  const events = isObjectValue(sourceHooks) ? Object.entries(sourceHooks) : [];
-
+export function toCursorHooks(source: ClaudeHooksSource): CursorHooksDocument {
   const hooks: Partial<Record<CursorHookEvent, CursorHookEntry[]>> = {};
-  for (const [claudeEvent, blocks] of events) {
+  for (const { name: claudeEvent, blocks } of source.events) {
     const cursorEvent = CLAUDE_TO_CURSOR_EVENTS[claudeEvent];
     if (cursorEvent === undefined) continue; // no faithful Cursor equivalent → drop
-    if (!Array.isArray(blocks)) continue; // not a list of matcher blocks (e.g. left empty) → drop
 
     const entries = blocks.flatMap(adaptMatcherBlockToCursorEntries);
     // Gating events are controllers: rewrite each entry to invoke the fail-closed shim (spec

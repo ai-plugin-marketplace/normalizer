@@ -36,10 +36,15 @@ const CLAUDE_TOOL_EQUIVALENTS = {
 
 type EquivalentRow = (typeof CLAUDE_TOOL_EQUIVALENTS)[keyof typeof CLAUDE_TOOL_EQUIVALENTS];
 
-/** The tool names a host's column holds. */
-type HostToolName<H extends ToolRenamingHost> = EquivalentRow extends infer Row
-  ? Row extends Record<H, infer Name>
-    ? Name
+/**
+ * The tool names a host's column holds. Distributes over a union of hosts, so a host chosen at run
+ * time types the table with every name any of those columns holds.
+ */
+type HostToolName<H extends ToolRenamingHost> = H extends ToolRenamingHost
+  ? EquivalentRow extends infer Row
+    ? Row extends Record<H, infer Name>
+      ? Name
+      : never
     : never
   : never;
 
