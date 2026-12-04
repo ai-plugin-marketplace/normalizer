@@ -283,30 +283,50 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
   };
 
   /**
-   * Where a link target resolves, canonically, when that can be told without looking inside
-   * anything the plugin does not hold: the target itself when it is lexically inside the root,
-   * otherwise its nearest existing ancestor resolved by the file system (which only looks at
-   * metadata). `undefined` when that cannot be established.
+   * Where the target of a link in the real directory `linkParent` lands, decided by the file system
+   * and never by path arithmetic: the target's parent is resolved with `realpath` (so aliases of the
+   * plugin and `..` after a link resolve as they would on access), and its last component is kept
+   * unresolved for the caller to follow.
+   *
+   * - `{ at }`: the target's parent is inside the plugin; `at` is that real parent plus the last
+   *   component.
+   * - `outside`: it lands outside the plugin.
+   * - `unresolved`: its parent does not resolve, and the nearest part of it that does is inside the
+   *   plugin, so the link is broken where it stands.
    */
-  const canonicalTarget = (target: string): string | undefined => {
-    if (isWithin(root, target)) return target;
-    const suffix: string[] = [];
-    for (let at = target; ; at = path.dirname(at)) {
-      try {
-        return path.join(fs.realpathSync.native(at), ...suffix);
-      } catch (error) {
-        if (!isMissing(error) || path.dirname(at) === at) return undefined;
-        suffix.unshift(path.basename(at));
+  const landing = (
+    linkParent: string,
+    target: string,
+  ): { readonly at: string } | 'outside' | 'unresolved' => {
+    // Joined as text so that the file system, not path.join, interprets every `..`.
+    const joined = path.isAbsolute(target) ? target : `${linkParent}${path.sep}${target}`;
+    const leaf = path.basename(joined);
+    const whole = leaf === '.' || leaf === '..';
+    const parent = whole ? joined : path.dirname(joined);
+    try {
+      const real = whole
+        ? fs.realpathSync.native(parent)
+        : path.join(fs.realpathSync.native(parent), leaf);
+      return isWithin(root, real) ? { at: real } : 'outside';
+    } catch {
+      // The parent does not resolve. Where its nearest resolvable ancestor lies decides whether
+      // the broken link points into the plugin or out of it.
+      for (let at = path.dirname(parent); ; at = path.dirname(at)) {
+        try {
+          return isWithin(root, fs.realpathSync.native(at)) ? 'unresolved' : 'outside';
+        } catch {
+          if (path.dirname(at) === at) return 'outside';
+        }
       }
     }
   };
 
   /**
    * Why `full` does not resolve to something inside the plugin, found by following it one
-   * component at a time from the root, reading each link's target without following it and never
-   * looking past a target that leads outside:
+   * component at a time from the root and deciding where each link lands with {@link landing}. It
+   * stops at the first link that lands outside the plugin, and opens nothing:
    *
-   * - `outside`: a link along it points outside the plugin, or where it points cannot be resolved;
+   * - `outside`: a link along it lands outside the plugin;
    * - `unresolved`: a link along it dangles or loops inside the plugin;
    * - `absent`: it resolves inside the plugin, but nothing is there;
    * - `found`: it resolves inside the plugin after all;
@@ -354,9 +374,9 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       } catch (error) {
         return { error };
       }
-      const canonical = canonicalTarget(path.resolve(current, target));
-      if (canonical === undefined || !isWithin(root, canonical)) return 'outside';
-      pending.unshift(...segmentsOf(canonical));
+      const landed = landing(current, target);
+      if (landed === 'outside' || landed === 'unresolved') return landed;
+      pending.unshift(...segmentsOf(landed.at));
       current = root;
     }
     return 'found';

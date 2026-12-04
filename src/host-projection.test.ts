@@ -665,6 +665,39 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
       expect(findings).toEqual([{ ...MISPLACED, severity: 'soft' }]);
     });
 
+    it.each([
+      ['an alias of the plugin', 'alias', '', 'alias/.codex-plugin/plugin.json'],
+      ['an alias of its manifest directory', 'alias', '.codex-plugin', 'alias/plugin.json'],
+    ])(
+      'names nothing when the link loops back into the plugin through %s',
+      (_label, aliasName, aliasTarget, linkTarget) => {
+        // The alias lies outside the plugin, but the link lands back on itself inside it.
+        fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+        fs.symlinkSync(path.join(pluginDir, aliasTarget), path.join(workDir, aliasName));
+        fs.symlinkSync(
+          path.join(workDir, linkTarget),
+          path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+        );
+        write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+        const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        expect(findings).toEqual([{ ...MISPLACED, severity: 'soft' }]);
+      },
+    );
+
+    it('names nothing when the link dangles inside the plugin after a linked directory and ..', () => {
+      // Physically deep/a/../.. is the plugin root; as text, dirlink/../.. would leave it.
+      fs.mkdirSync(path.join(pluginDir, 'deep', 'a'), { recursive: true });
+      fs.symlinkSync('deep/a', path.join(pluginDir, 'dirlink'));
+      fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+      fs.symlinkSync(
+        '../dirlink/../../missing.json',
+        path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+      );
+      write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([{ ...MISPLACED, severity: 'soft' }]);
+    });
+
     it('adds no finding to a plugin without misplaced skills', () => {
       linkManifestOutside('{"name":"ops","skills":["./extra/"]}\n');
       write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
