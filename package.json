@@ -1,6 +1,6 @@
 {
   "name": "@ai-plugin-marketplace/normalizer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Host normalization for AI coding-assistant content: per-host schemas, validators, transforms, and the adapters that carry one authored source to each agent host.",
   "type": "module",
   "author": "Mike North <michael.l.north@gmail.com>",
