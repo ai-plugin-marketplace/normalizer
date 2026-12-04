@@ -64,6 +64,18 @@ function fileAt(source: PluginSource, relPath: string): PluginFile {
 }
 
 describe('openPlugin', () => {
+  it('opens the directory the file system resolves, so a link followed by .. leaves the link target', () => {
+    write('marker', 'physical\n');
+    fs.mkdirSync(path.join(pluginDir, 'inner'));
+    fs.writeFileSync(path.join(workDir, 'marker'), 'lexical\n');
+    fs.symlinkSync(path.join(pluginDir, 'inner'), path.join(workDir, 'hop'));
+    // Lexically `hop/..` is workDir; the file system resolves it to the plugin directory.
+    const source = openPlugin(`${workDir}/hop/..`);
+    expect(source.name).toBe('ops');
+    expect(fileAt(source, 'marker').text).toBe('physical\n');
+    expect(source.resolve('inner')).toBe('inner');
+  });
+
   it('names the plugin after its directory unless a name is given', () => {
     expect(openPlugin(pluginDir).name).toBe('ops');
     expect(openPlugin(pluginDir, 'renamed').name).toBe('renamed');

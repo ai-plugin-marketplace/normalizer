@@ -914,6 +914,25 @@ describe('projectPluginForHosts: known names are looked up as the file system lo
   );
 
   it.skipIf(process.getuid?.() === 0)(
+    'reports a skill under a skills directory that can be listed but not searched',
+    () => {
+      write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const dir = path.join(pluginDir, 'skills');
+      fs.chmodSync(dir, 0o444);
+      try {
+        const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        expect(findings.map((f) => [f.severity, f.code, f.message.split(':')[0]])).toEqual([
+          ['hard', 'source-unreadable', 'skills/deploy/SKILL.md'],
+          ['soft', 'source-unreadable', 'skills/deploy'],
+        ]);
+        expect(hostFor(hosts, 'claude').outcomes).toEqual([]);
+      } finally {
+        fs.chmodSync(dir, 0o755);
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
     'reads a skill whose directory can be searched but not listed, and warns that it was not searched',
     () => {
       write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));

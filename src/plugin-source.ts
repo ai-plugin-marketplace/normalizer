@@ -87,12 +87,18 @@ type ReadResult =
  * `via` says how the entry is reached: `direct` for an entry that is not a link, `link-within` for a
  * link whose target resolves inside the plugin, `link-outside` for one that resolves outside it or
  * does not resolve at all.
+ *
+ * A link the file system would not let be followed, for instance in a directory that can be listed
+ * but not searched, is `unreadable`, with the refusal in `problem` (which completes the sentence
+ * "`<path>` ..."). It is kept, so that a caller can report it rather than miss it.
  */
-export interface PluginEntry {
-  readonly name: string;
-  readonly kind: 'file' | 'directory' | 'other' | 'missing';
-  readonly via: 'direct' | 'link-within' | 'link-outside';
-}
+export type PluginEntry =
+  | {
+      readonly name: string;
+      readonly kind: 'file' | 'directory' | 'other' | 'missing';
+      readonly via: 'direct' | 'link-within' | 'link-outside';
+    }
+  | { readonly name: string; readonly kind: 'unreadable'; readonly problem: string };
 
 /** What {@link PluginSource.list} found at a path: the directory's entries in name order. */
 type ListResult =
@@ -220,35 +226,39 @@ function sameObject(a: fs.Stats, b: fs.Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
-/** What a stat says is there, in the terms of {@link PluginEntry}. */
-function kindOf(stat: fs.Stats): PluginEntry['kind'] {
+/** What a stat or a directory listing says is there, in the terms of {@link PluginEntry}. */
+function kindOf(stat: fs.Stats | fs.Dirent): 'file' | 'directory' | 'other' {
   return stat.isFile() ? 'file' : stat.isDirectory() ? 'directory' : 'other';
 }
 
 /**
  * Opens a plugin's directory for reading.
  *
- * The directory is resolved once, here, to one absolute real path, the pinned root. Every lookup
- * is made under it, and every result is checked against it: a relative `pluginDir` and its
- * absolute form read alike.
+ * The directory is resolved once, here, by the file system, to one absolute real path, the pinned
+ * root. Every lookup is made under it, and every result is checked against it: a relative
+ * `pluginDir` and its absolute form read alike.
  *
  * Node offers no lookup that confines itself to a directory, so each read checks what it opened
  * against what it resolved: the opened file must be the object at the resolved path, and that path
  * must still resolve to itself, with no link along it. A plugin that changes under a read so that
  * this cannot be shown is reported as `changed`, never read.
  *
- * @param name - The plugin's name for findings; the directory's base name when omitted.
+ * @param name - The plugin's name for findings; the resolved directory's base name when omitted.
  * @throws If `pluginDir` is not an existing directory. That is a caller error, not a property of
  *   the plugin's content.
  */
-export function openPlugin(
-  pluginDir: string,
-  name = path.basename(path.resolve(pluginDir)),
-): PluginSource {
-  if (fs.statSync(pluginDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+export function openPlugin(pluginDir: string, name?: string): PluginSource {
+  // The file system, not path arithmetic, decides what `pluginDir` names: `<link>/..` is the
+  // directory above the link's target, not the directory holding the link.
+  let root: string;
+  try {
+    root = fs.realpathSync.native(pluginDir);
+  } catch {
+    root = '';
+  }
+  if (root === '' || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Plugin directory does not exist or is not a directory: ${pluginDir}`);
   }
-  const root = fs.realpathSync.native(path.resolve(pluginDir));
 
   /** The absolute path under the root of a plugin-relative one; `undefined` if it is not one. */
   const locate = (relPath: string): string | undefined => {
@@ -307,23 +317,23 @@ export function openPlugin(
     }
   };
 
-  /** Classifies the entry at `full`, whose own stat (not following a link) is `own`. */
-  const classify = (entryName: string, full: string, own: fs.Stats): PluginEntry => {
-    if (!own.isSymbolicLink()) return { name: entryName, kind: kindOf(own), via: 'direct' };
+  /** Classifies the link at `full` by where it leads. */
+  const classifyLink = (entryName: string, full: string): PluginEntry => {
     let real: string;
     let target: fs.Stats;
     try {
       real = fs.realpathSync.native(full);
       target = fs.statSync(real);
-    } catch {
-      return { name: entryName, kind: 'missing', via: 'link-outside' };
+    } catch (error) {
+      if (isMissing(error)) return { name: entryName, kind: 'missing', via: 'link-outside' };
+      return { name: entryName, kind: 'unreadable', problem: unreadable(error).problem };
     }
     const via = isWithin(root, real) ? 'link-within' : 'link-outside';
     return { name: entryName, kind: kindOf(target), via };
   };
 
   return {
-    name,
+    name: name ?? path.basename(root),
 
     read(relPath) {
       const full = locate(relPath);
@@ -380,15 +390,13 @@ export function openPlugin(
       if (!stillAt(at.real, before)) return CHANGED;
       const entries: PluginEntry[] = [];
       for (const dirent of dirents) {
-        const child = path.join(at.real, dirent.name);
-        let own: fs.Stats | undefined;
-        try {
-          own = fs.lstatSync(child, { throwIfNoEntry: false });
-        } catch {
-          own = undefined;
-        }
-        // An entry removed since the listing is no longer there to classify.
-        if (own !== undefined) entries.push(classify(dirent.name, child, own));
+        // The listing says what each entry is, so only a link needs looking at; an entry that
+        // cannot be looked into is still listed, and the refusal surfaces when it is read.
+        entries.push(
+          dirent.isSymbolicLink()
+            ? classifyLink(dirent.name, path.join(at.real, dirent.name))
+            : { name: dirent.name, kind: kindOf(dirent), via: 'direct' },
+        );
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       return { kind: 'directory', entries };
@@ -409,7 +417,10 @@ export function openPlugin(
         return unreadable(error);
       }
       if (own === undefined) return { kind: 'absent' };
-      return { kind: 'entry', entry: classify(entryName, at, own) };
+      const entry: PluginEntry = own.isSymbolicLink()
+        ? classifyLink(entryName, at)
+        : { name: entryName, kind: kindOf(own), via: 'direct' };
+      return { kind: 'entry', entry };
     },
 
     resolve(relPath) {

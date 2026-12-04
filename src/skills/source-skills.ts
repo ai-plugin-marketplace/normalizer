@@ -87,9 +87,13 @@ function readCodexPolicyFile(source: PluginSource, skillDir: string): CodexPolic
   const outside = { kind: 'unusable', problem: 'does not resolve within the plugin' } as const;
   const policy = source.entry(policyPath);
   if (policy.kind === 'unusable' && policy.reason === 'outside') return outside;
-  if (policy.kind === 'entry' && policy.entry.via === 'link-outside') return outside;
+  if (policy.kind === 'entry' && 'via' in policy.entry && policy.entry.via === 'link-outside') {
+    return outside;
+  }
   const parent = source.entry(`${skillDir}/${parentName}`);
   if (parent.kind !== 'entry') return parent;
+  if (parent.entry.kind === 'unreadable')
+    return { kind: 'unusable', problem: parent.entry.problem };
   if (parent.entry.via === 'link-outside') return outside;
   if (parent.entry.kind !== 'directory' || parent.entry.via !== 'direct') {
     return {
@@ -98,6 +102,8 @@ function readCodexPolicyFile(source: PluginSource, skillDir: string): CodexPolic
     };
   }
   if (policy.kind !== 'entry') return policy;
+  if (policy.entry.kind === 'unreadable')
+    return { kind: 'unusable', problem: policy.entry.problem };
   if (policy.entry.kind !== 'file' || policy.entry.via !== 'direct') {
     return { kind: 'unusable', problem: 'is not a regular file' };
   }
@@ -122,7 +128,7 @@ function findSkillFiles(
     return found;
   }
   for (const entry of listed.entries) {
-    if (entry.via !== 'direct') continue;
+    if (entry.kind === 'unreadable' || entry.via !== 'direct') continue;
     const rel = relDir === '' ? entry.name : `${relDir}/${entry.name}`;
     if (entry.kind === 'directory') {
       if (!NOT_PLUGIN_CONTENT.has(entry.name)) findSkillFiles(source, rel, found);
@@ -248,6 +254,10 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
     const dir = `${SKILLS_DIR}/${dirName}`;
     const skillPath = `${dir}/${SKILL_FILE}`;
 
+    if (entry.kind === 'unreadable') {
+      report('source-unreadable', skillPath, entry.problem, 'check its permissions');
+      continue;
+    }
     if (entry.kind === 'missing') {
       report(
         'source-unreadable',
@@ -269,11 +279,20 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
       );
       continue;
     }
+    const skillEntry = source.entry(skillPath);
+    if (skillEntry.kind === 'unusable') {
+      report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
+      continue;
+    }
+    if (skillEntry.kind === 'entry' && skillEntry.entry.kind === 'unreadable') {
+      report('source-unreadable', skillPath, skillEntry.entry.problem, 'check its permissions');
+      continue;
+    }
     const resolved = source.resolve(dir);
     if (resolved === undefined) {
       report(
         'source-unreadable',
-        dir,
+        skillPath,
         'could not be read (it no longer resolves within the plugin)',
         'check its permissions',
       );
@@ -281,12 +300,7 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
     }
     directories.push({ dir, resolved });
 
-    const skillEntry = source.entry(skillPath);
     if (skillEntry.kind === 'absent') continue;
-    if (skillEntry.kind === 'unusable') {
-      report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
-      continue;
-    }
     if (skillEntry.entry.kind === 'directory' && skillEntry.entry.via === 'direct') continue;
     account(skillPath);
     if (skillEntry.entry.kind !== 'file' || skillEntry.entry.via !== 'direct') {
