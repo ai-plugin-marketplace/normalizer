@@ -17,7 +17,7 @@
  * @see https://agentskills.io/specification (the `SKILL.md` format)
  */
 
-import { isAlias, isMap, isScalar, parseDocument, visit } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 /** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
@@ -180,52 +180,36 @@ function commentLines(frontmatter: Document): string {
 export function renderSkillFile(file: SkillFile): string {
   const { frontmatter, body } = file;
   if (frontmatter === undefined) return body;
-  const isEmpty =
-    frontmatter.contents === null ||
-    (isMap(frontmatter.contents) && frontmatter.contents.items.length === 0);
-  const yamlText = isEmpty ? commentLines(frontmatter) : frontmatter.toString({ lineWidth: 0 });
-  const head = `---\n${yamlText}---\n`;
+  const head = `---\n${frontmatterText(frontmatter)}---\n`;
   return `${file.bom ? BOM : ''}${file.eol === '\n' ? head : head.replaceAll('\n', file.eol)}${body}`;
 }
 
 /**
- * The characters the YAML library refuses in an anchor or alias name when it writes a document,
- * although its parser accepts some of them (a no-break space, for example).
+ * The YAML text between the fences. Frontmatter without keys is written as its comments alone.
+ *
+ * @throws If the frontmatter can no longer be written as YAML.
  */
-// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
-const UNWRITABLE_ANCHOR_RE = /[\x00-\x19\s,[\]{}]/;
+function frontmatterText(frontmatter: Document): string {
+  const isEmpty =
+    frontmatter.contents === null ||
+    (isMap(frontmatter.contents) && frontmatter.contents.items.length === 0);
+  return isEmpty ? commentLines(frontmatter) : frontmatter.toString({ lineWidth: 0 });
+}
 
 /**
- * Why the frontmatter cannot be written as YAML, or `undefined` when it can. This is checked on the
- * document's structure in one pass, in the order {@link renderSkillFile} writes it, and the problem
- * is worded as the YAML library words the error that rendering would throw:
+ * Why the frontmatter cannot be written as YAML, or `undefined` when it can: the message of the
+ * error {@link renderSkillFile} would throw for it, such as an alias whose anchor an edit removed,
+ * or an anchor name the YAML writer refuses although its reader accepts it.
  *
- * - an anchor or alias name the library refuses to write;
- * - an alias with no anchor of that name before it, which is what an edit leaves when it removes
- *   the anchor an alias elsewhere refers to.
+ * Whether a document can be written is decided by the writer alone (it leaves out the values of a
+ * `!!set`, for example, and writes frontmatter without keys as its comments), so the answer comes
+ * from writing the YAML text the way rendering does, which takes time linear in its size.
  */
 export function frontmatterWriteProblem(frontmatter: Document): string | undefined {
-  const anchors = new Set<string>();
-  const invalidName = (name: string): string | undefined =>
-    UNWRITABLE_ANCHOR_RE.test(name)
-      ? `Anchor must not contain whitespace or control characters: ${JSON.stringify(name)}`
-      : undefined;
-  let problem: string | undefined;
-  visit(frontmatter, {
-    Node(_key, node) {
-      if (isAlias(node)) {
-        problem =
-          invalidName(node.source) ??
-          (anchors.has(node.source)
-            ? undefined
-            : `Unresolved alias (the anchor must be set before the alias): ${node.source}`);
-      } else if (node.anchor !== undefined && node.anchor !== '') {
-        // The anchor is in scope for everything written after it, its own content included.
-        problem = invalidName(node.anchor);
-        anchors.add(node.anchor);
-      }
-      return problem === undefined ? undefined : visit.BREAK;
-    },
-  });
-  return problem;
+  try {
+    frontmatterText(frontmatter);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }

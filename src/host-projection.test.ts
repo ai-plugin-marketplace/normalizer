@@ -464,6 +464,66 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     },
   );
 
+  // A `!!set` is written without its values, so an anchor on one is not written either.
+  it('reports an alias to an anchor on a set value, which is not written', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-set: !!set { k: &skipped null }\nx-ref: *skipped\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([
+      expect.objectContaining({
+        severity: 'hard',
+        code: 'source-unreadable',
+        message:
+          'skills/deploy/SKILL.md: the frontmatter cannot be written without its audience keys (Unresolved alias (the anchor must be set before the alias): skipped)',
+      }),
+    ]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([]);
+  });
+
+  it('accepts an anchor name YAML cannot write on a set value, which is not written', () => {
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: both\nx-set: !!set { k: &two\u00A0words null }\n'),
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    expect(hostFor(hosts, 'codex').changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content:
+          '---\nname: deploy\ndescription: Does deploy.\nx-set: !!set { k }\n---\n# deploy\n',
+      },
+    ]);
+  });
+
+  it('accepts an anchor name YAML cannot write on frontmatter left without keys', () => {
+    // Frontmatter without keys is written as empty fences, so its anchor is not written.
+    write(
+      pluginDir,
+      'skills/deploy/SKILL.md',
+      '---\n&two\u00A0words { audience: user }\n---\nBody.\n',
+    );
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+    expect(findings).toEqual([]);
+    const codex = hostFor(hosts, 'codex');
+    expect(codex.changes).toEqual([
+      { kind: 'write', path: 'skills/deploy/SKILL.md', content: '---\n---\nBody.\n' },
+      {
+        kind: 'write',
+        path: 'skills/deploy/agents/openai.yaml',
+        content: 'policy:\n  allow_implicit_invocation: false\n',
+      },
+    ]);
+    expect(codex.outcomes.map((outcome) => [outcome.subject, outcome.implementation])).toEqual([
+      ['deploy', 'native'],
+    ]);
+  });
+
   it.skipIf(process.getuid?.() === 0)('reports a SKILL.md it has no permission to read', () => {
     write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
     const file = path.join(pluginDir, 'skills', 'deploy', 'SKILL.md');
