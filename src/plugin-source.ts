@@ -83,14 +83,15 @@ type ReadResult =
 /**
  * One entry of a directory, with any link already classified.
  *
- * `kind` is what is there once a link is followed; `missing` is a link whose target does not exist.
- * `via` says how the entry is reached: `direct` for an entry that is not a link, `link-within` for a
- * link whose target resolves inside the plugin, `link-outside` for one that resolves outside it or
- * does not resolve at all.
+ * `kind` is what is there once a link is followed; `missing` is a link whose target cannot be
+ * reached, because it does not exist, loops, or cannot be looked at. `via` says how the entry is
+ * reached: `direct` for an entry that is not a link, `link-within` for a link whose target resolves
+ * inside the plugin, `link-outside` for one that resolves outside it or does not resolve at all.
  *
- * A link the file system would not let be followed, for instance in a directory that can be listed
- * but not searched, is `unreadable`, with the refusal in `problem` (which completes the sentence
- * "`<path>` ..."). It is kept, so that a caller can report it rather than miss it.
+ * An entry that the directory listing names but that cannot itself be looked at, for instance in a
+ * directory that can be listed but not searched, is `unreadable`: `problem` holds the refusal (it
+ * completes the sentence "`<path>` ...") and `listed` what the listing alone says it is, which is
+ * not checked. It is kept, so that a caller can report it rather than miss it.
  */
 export type PluginEntry =
   | {
@@ -98,7 +99,12 @@ export type PluginEntry =
       readonly kind: 'file' | 'directory' | 'other' | 'missing';
       readonly via: 'direct' | 'link-within' | 'link-outside';
     }
-  | { readonly name: string; readonly kind: 'unreadable'; readonly problem: string };
+  | {
+      readonly name: string;
+      readonly kind: 'unreadable';
+      readonly listed: 'file' | 'directory' | 'link' | 'other';
+      readonly problem: string;
+    };
 
 /** What {@link PluginSource.list} found at a path: the directory's entries in name order. */
 type ListResult =
@@ -324,9 +330,8 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
     try {
       real = fs.realpathSync.native(full);
       target = fs.statSync(real);
-    } catch (error) {
-      if (isMissing(error)) return { name: entryName, kind: 'missing', via: 'link-outside' };
-      return { name: entryName, kind: 'unreadable', problem: unreadable(error).problem };
+    } catch {
+      return { name: entryName, kind: 'missing', via: 'link-outside' };
     }
     const via = isWithin(root, real) ? 'link-within' : 'link-outside';
     return { name: entryName, kind: kindOf(target), via };
@@ -390,12 +395,23 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       if (!stillAt(at.real, before)) return CHANGED;
       const entries: PluginEntry[] = [];
       for (const dirent of dirents) {
-        // The listing says what each entry is, so only a link needs looking at; an entry that
-        // cannot be looked into is still listed, and the refusal surfaces when it is read.
+        const child = path.join(at.real, dirent.name);
+        let own: fs.Stats | undefined;
+        try {
+          own = fs.lstatSync(child, { throwIfNoEntry: false });
+        } catch (error) {
+          // Named by the listing but not looked at: kept, with what the listing says it is.
+          const listed = dirent.isSymbolicLink() ? 'link' : kindOf(dirent);
+          const { problem } = unreadable(error);
+          entries.push({ name: dirent.name, kind: 'unreadable', listed, problem });
+          continue;
+        }
+        // An entry removed since the listing is no longer there to classify.
+        if (own === undefined) continue;
         entries.push(
-          dirent.isSymbolicLink()
-            ? classifyLink(dirent.name, path.join(at.real, dirent.name))
-            : { name: dirent.name, kind: kindOf(dirent), via: 'direct' },
+          own.isSymbolicLink()
+            ? classifyLink(dirent.name, child)
+            : { name: dirent.name, kind: kindOf(own), via: 'direct' },
         );
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

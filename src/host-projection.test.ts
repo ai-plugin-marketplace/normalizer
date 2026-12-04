@@ -807,6 +807,21 @@ describe('projectPluginForHosts: links (the Codex docs: symlinked skill folders 
   });
 });
 
+it('fails Codex, saying the file does not resolve within the plugin, when agents/openai.yaml is a link that loops', () => {
+  write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+  fs.mkdirSync(path.join(pluginDir, 'skills', 'deploy', 'agents'));
+  fs.symlinkSync('openai.yaml', path.join(pluginDir, 'skills', 'deploy', 'agents', 'openai.yaml'));
+  const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+  expect(findings).toEqual([]);
+  const codex = hostFor(hosts, 'codex');
+  expect(codex.findings).toHaveLength(1);
+  expect(codex.findings[0]).toMatchObject({ severity: 'hard', code: 'source-unreadable' });
+  expect(codex.findings[0]?.message).toContain(
+    'skills/deploy/agents/openai.yaml does not resolve within the plugin',
+  );
+  expect(codex.changes.some((change) => change.kind === 'write')).toBe(false);
+});
+
 describe('projectPluginForHosts: every change list can be applied (§5.1 directory renames)', () => {
   const WIDEN = 'audience: agent\naudience-fallback: widen\n';
 
@@ -914,14 +929,17 @@ describe('projectPluginForHosts: known names are looked up as the file system lo
   );
 
   it.skipIf(process.getuid?.() === 0)(
-    'reports a skill under a skills directory that can be listed but not searched',
+    'reports every entry under a skills directory that can be listed but not searched',
     () => {
       write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      write(pluginDir, 'skills/README.md', '# Skills\n');
       const dir = path.join(pluginDir, 'skills');
       fs.chmodSync(dir, 0o444);
       try {
         const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        // What the listing says an entry is cannot be checked, so each one is reported.
         expect(findings.map((f) => [f.severity, f.code, f.message.split(':')[0]])).toEqual([
+          ['hard', 'source-unreadable', 'skills/README.md/SKILL.md'],
           ['hard', 'source-unreadable', 'skills/deploy/SKILL.md'],
           ['soft', 'source-unreadable', 'skills/deploy'],
         ]);
@@ -1023,6 +1041,29 @@ describe('projectPluginForHosts: two entries under skills/ that are one director
     fs.symlinkSync('../shared/x', path.join(pluginDir, 'skills', 'p'));
     fs.symlinkSync('../shared/x', path.join(pluginDir, 'skills', 'q'));
     expectEntangled('skills/p', 'skills/q');
+  });
+
+  it('a link into a skill directory whose SKILL.md cannot be read', () => {
+    write(pluginDir, 'skills/parent/deploy/SKILL.md', skillMd('deploy', WIDEN));
+    fs.symlinkSync('SKILL.md', path.join(pluginDir, 'skills', 'parent', 'SKILL.md'));
+    fs.symlinkSync('parent/deploy', path.join(pluginDir, 'skills', 'deploy'));
+    const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ALL });
+    expect(findings.map((f) => [f.severity, f.code, f.message])).toEqual([
+      [
+        'hard',
+        'source-unreadable',
+        'skills/parent/SKILL.md: is not a regular file, so the skill is not read',
+      ],
+      [
+        'hard',
+        'source-unreadable',
+        'skills/deploy and skills/parent: skills/deploy resolves to a directory inside skills/parent, so the two cannot be built independently; neither is read',
+      ],
+    ]);
+    for (const host of hosts) {
+      expect(host.outcomes).toEqual([]);
+      expect(host.changes).toEqual([]);
+    }
   });
 
   it('a link that resolves inside another skill', () => {

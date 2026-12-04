@@ -85,28 +85,28 @@ function readCodexPolicyFile(source: PluginSource, skillDir: string): CodexPolic
   const [parentName = ''] = CODEX_POLICY_FILE.split('/');
   const policyPath = `${skillDir}/${CODEX_POLICY_FILE}`;
   const outside = { kind: 'unusable', problem: 'does not resolve within the plugin' } as const;
+  // A path that cannot be looked up, or that a link along it takes out of the plugin or nowhere,
+  // cannot be shown to be inside the plugin.
   const policy = source.entry(policyPath);
-  if (policy.kind === 'unusable' && policy.reason === 'outside') return outside;
+  if (policy.kind === 'unusable') return outside;
   if (policy.kind === 'entry' && 'via' in policy.entry && policy.entry.via === 'link-outside') {
     return outside;
   }
   const parent = source.entry(`${skillDir}/${parentName}`);
-  if (parent.kind !== 'entry') return parent;
-  if (parent.entry.kind === 'unreadable')
-    return { kind: 'unusable', problem: parent.entry.problem };
-  if (parent.entry.via === 'link-outside') return outside;
+  if (parent.kind === 'unusable') return outside;
+  if (parent.kind === 'absent') return parent;
+  if (parent.entry.kind === 'unreadable' || parent.entry.via === 'link-outside') return outside;
   if (parent.entry.kind !== 'directory' || parent.entry.via !== 'direct') {
     return {
       kind: 'unusable',
       problem: `cannot exist, because ${parentName} beside the skill is not a directory`,
     };
   }
-  if (policy.kind !== 'entry') return policy;
-  if (policy.entry.kind === 'unreadable')
-    return { kind: 'unusable', problem: policy.entry.problem };
-  if (policy.entry.kind !== 'file' || policy.entry.via !== 'direct') {
+  if (policy.kind === 'absent') return policy;
+  if (policy.entry.kind !== 'file' || !('via' in policy.entry) || policy.entry.via !== 'direct') {
     return { kind: 'unusable', problem: 'is not a regular file' };
   }
+  // Only a file shown to be inside the plugin is reported as one that could not be read.
   const read = source.read(policyPath);
   if (read.kind !== 'file') return read;
   return { kind: 'file', content: read.file.text };
@@ -128,11 +128,14 @@ function findSkillFiles(
     return found;
   }
   for (const entry of listed.entries) {
-    if (entry.kind === 'unreadable' || entry.via !== 'direct') continue;
+    // An entry that cannot be looked at is searched as the listing names it, so that a directory
+    // that cannot be searched is still reported.
+    const kind =
+      entry.kind === 'unreadable' ? entry.listed : entry.via === 'direct' ? entry.kind : 'link';
     const rel = relDir === '' ? entry.name : `${relDir}/${entry.name}`;
-    if (entry.kind === 'directory') {
+    if (kind === 'directory') {
       if (!NOT_PLUGIN_CONTENT.has(entry.name)) findSkillFiles(source, rel, found);
-    } else if (entry.kind === 'file' && entry.name === SKILL_FILE) {
+    } else if (kind === 'file' && entry.name === SKILL_FILE) {
       found.files.push(rel);
     }
   }
@@ -279,15 +282,8 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
       );
       continue;
     }
-    const skillEntry = source.entry(skillPath);
-    if (skillEntry.kind === 'unusable') {
-      report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
-      continue;
-    }
-    if (skillEntry.kind === 'entry' && skillEntry.entry.kind === 'unreadable') {
-      report('source-unreadable', skillPath, skillEntry.entry.problem, 'check its permissions');
-      continue;
-    }
+    // Every skill directory inside the plugin takes part in the overlap check below, whatever its
+    // SKILL.md turns out to be.
     const resolved = source.resolve(dir);
     if (resolved === undefined) {
       report(
@@ -300,10 +296,16 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
     }
     directories.push({ dir, resolved });
 
+    const skillEntry = source.entry(skillPath);
     if (skillEntry.kind === 'absent') continue;
-    if (skillEntry.entry.kind === 'directory' && skillEntry.entry.via === 'direct') continue;
+    if (skillEntry.kind === 'unusable') {
+      report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
+      continue;
+    }
+    const found = skillEntry.entry;
+    if (found.kind === 'directory' && found.via === 'direct') continue;
     account(skillPath);
-    if (skillEntry.entry.kind !== 'file' || skillEntry.entry.via !== 'direct') {
+    if (found.kind !== 'file' || found.via !== 'direct') {
       report(
         'source-unreadable',
         skillPath,
