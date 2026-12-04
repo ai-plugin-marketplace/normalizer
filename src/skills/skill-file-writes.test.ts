@@ -24,6 +24,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadCapabilityGrid } from '../capability-grid/lookup.js';
+import { openPlugin } from '../plugin-source.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import type { AudienceHost } from './model.js';
 import { writeFrontmatterYaml } from './frontmatter-yaml.js';
@@ -106,7 +107,7 @@ describe('how often frontmatter is written', () => {
     ],
   ])('on %s', (_label, host, transformWrites, renderWrites, written) => {
     writeFixture();
-    const source = readSourceSkills(pluginDir, PLUGIN);
+    const source = readSourceSkills(openPlugin(pluginDir, PLUGIN));
     expect(source.findings).toEqual([]);
     expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(READ_WRITES);
 
@@ -130,7 +131,7 @@ describe('how often frontmatter is written', () => {
 
   /** Reads the plugin and projects its skills onto one grid host. */
   function projectOnto(host: HostId) {
-    const source = readSourceSkills(pluginDir, PLUGIN);
+    const source = readSourceSkills(openPlugin(pluginDir, PLUGIN));
     expect(source.findings).toEqual([]);
     return projectSkillsForHost(source.skills, {
       grid: GRID,
@@ -168,7 +169,7 @@ describe('how often frontmatter is written', () => {
     }
 
     function projectOntoClaudeCode() {
-      const source = readSourceSkills(pluginDir, PLUGIN);
+      const source = readSourceSkills(openPlugin(pluginDir, PLUGIN));
       expect(source.findings).toEqual([]);
       return projectSkillsForHost(source.skills, {
         grid: gridOmittingUserOnly(),
@@ -254,7 +255,7 @@ describe('how often frontmatter is written', () => {
 
   it('writes a skill the reader cannot write only to find that out', () => {
     write('skills/deploy/SKILL.md', skillMd('deploy', 'audience: &who user\nowner: *who\n'));
-    const source = readSourceSkills(pluginDir, PLUGIN);
+    const source = readSourceSkills(openPlugin(pluginDir, PLUGIN));
     expect(source.findings.map((finding) => finding.code)).toEqual(['source-unreadable']);
     expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(1);
   });
