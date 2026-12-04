@@ -407,6 +407,32 @@ describe('a host that accepts only the floor (Claude.ai, §5.3)', () => {
   });
 });
 
+describe('the audience transform reads the keys as the frontmatter transform left them', () => {
+  it('does not report a conflict that a removed key resolved, through an alias, before removal', () => {
+    // A grid on which Claude Code does not accept `x-override`, so the key is removed there.
+    const grid = structuredClone(GRID);
+    grid.hosts['claude-code'].skills.frontmatter.keys['x-override'] = {
+      handling: 'remove',
+      evidence: [{ kind: 'documentation', ref: 'https://example.com', date: '2026-01-15' }],
+    };
+    // `*invoke` refers to the last `&invoke` before it: `true` as written, `false` once
+    // `x-override` is removed. Claude Code then reads disable-model-invocation: false, which
+    // agrees with the agent-only audience.
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd(
+        'deploy',
+        'audience: agent\nx-fallback: &invoke false\nx-override: &invoke true\ndisable-model-invocation: *invoke\n',
+      ),
+    );
+    const result = project('claude-code', { grid });
+    expect(codes(result)).toEqual([['soft', 'skill-frontmatter-removed']]);
+    expect(apply(result).read('skills/deploy/SKILL.md')).toContain(
+      'disable-model-invocation: *invoke',
+    );
+  });
+});
+
 describe('a key the grid records nothing about is kept, with one warning per key and host', () => {
   /** The shipped grid without Codex's rule for unlisted keys. */
   function gridWithoutCodexRule(): Grid {

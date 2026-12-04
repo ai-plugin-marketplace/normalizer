@@ -317,14 +317,16 @@ const AUTHORED_RESTRICTIONS = [
  * reader instead.
  */
 function authoredRestrictionFindings(
-  skill: SourceSkill,
+  draft: HostSkillDraft,
   audienceHost: AudienceHost,
   restrictingHostTargeted: boolean,
   plugin: string,
 ): Finding[] {
+  const { source: skill } = draft;
   const { declaration } = skill;
   if (declaration === undefined) return [];
-  const { frontmatter } = skill.file;
+  // The keys as they stand for the host: an earlier transform may have changed what one resolves to.
+  const frontmatter = draft.frontmatter ?? skill.file.frontmatter;
   /** The key's value node, following an alias, so that its spelling can be read. */
   const valueNode = (key: string): unknown => {
     if (frontmatter === undefined) return undefined;
@@ -525,7 +527,7 @@ export function projectAudience(draft: HostSkillDraft, context: ProjectionContex
   const { source: skill } = draft;
   const { host: audienceHost, plugin, grid } = context;
   draft.audience.conflicts = authoredRestrictionFindings(
-    skill,
+    draft,
     audienceHost,
     context.restrictingHostTargeted,
     plugin,
