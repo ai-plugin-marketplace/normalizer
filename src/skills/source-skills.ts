@@ -158,12 +158,19 @@ function statesAudience(file: PluginFile): boolean {
  * The directories a host manifest's `skills` field names, relative to the plugin's root. A host
  * loads a `SKILL.md` under one of these as a skill. Manifests that are missing, unreadable or
  * malformed name none; reporting those is the validators' concern. A manifest that resolves outside
- * the plugin is not read, so it names none either.
+ * the plugin is not read, and counts as naming every directory.
  */
 function manifestSkillDirs(source: PluginSource): string[] {
   const dirs: string[] = [];
   for (const manifest of SKILL_NAMING_MANIFESTS) {
     const read = source.read(manifest);
+    if (read.kind === 'unusable' && read.reason === 'outside') {
+      // A manifest that cannot be read safely might name any directory, and a host following its
+      // link would load skills from there. Counting it as naming every directory (`''`) keeps a
+      // skill a host might load from ever being under-reported.
+      dirs.push('');
+      continue;
+    }
     if (read.kind !== 'file') continue;
     const parsed = parseJsonFile(read.file, skillNamingManifestSchema);
     if (!parsed.ok) continue;

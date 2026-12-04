@@ -597,18 +597,49 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     },
   );
 
-  it('does not read a host manifest that links out of the plugin: it names no skills directory', () => {
-    fs.writeFileSync(path.join(workDir, 'plugin.json'), '{"name":"ops"}\n');
-    fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
-    fs.symlinkSync(
-      path.join(workDir, 'plugin.json'),
-      path.join(pluginDir, '.codex-plugin', 'plugin.json'),
-    );
-    write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
-    const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({ severity: 'soft', code: 'skill-location-unsupported' });
-    expect(findings[0]?.message).toContain('extra/deploy/SKILL.md');
+  describe('a host manifest that links out of the plugin', () => {
+    /** Links `.codex-plugin/plugin.json` to a manifest outside the plugin holding `manifest`. */
+    function linkManifestOutside(manifest: string): void {
+      fs.writeFileSync(path.join(workDir, 'plugin.json'), manifest);
+      fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+      fs.symlinkSync(
+        path.join(workDir, 'plugin.json'),
+        path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+      );
+    }
+
+    const MISPLACED = {
+      severity: 'hard',
+      code: 'skill-location-unsupported',
+      plugin: 'ops',
+      message:
+        "extra/deploy/SKILL.md states an audience, but only skills/<name>/SKILL.md is read: the audience would not be enforced, and its keys would stay in every host's output",
+      hint: 'move the skill to skills/<name>/SKILL.md, or remove its audience and audience-fallback keys',
+    };
+
+    it('keeps an audience in a directory it names a hard finding', () => {
+      linkManifestOutside('{"name":"ops","skills":["./extra/"]}\n');
+      write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([MISPLACED]);
+    });
+
+    it('is not read, and counts as naming every directory, whatever it states', () => {
+      // Read, this manifest would name no skills directory and the finding would be soft.
+      linkManifestOutside('{"name":"ops"}\n');
+      write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([MISPLACED]);
+    });
+
+    it('adds no finding to a plugin without misplaced skills', () => {
+      linkManifestOutside('{"name":"ops","skills":["./extra/"]}\n');
+      write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      write(pluginDir, 'extra/notes/SKILL.md', skillMd('notes'));
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([]);
+      expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['deploy', 'native', []]]);
+    });
   });
 
   it.skipIf(process.getuid?.() === 0)(

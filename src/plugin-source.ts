@@ -317,6 +317,20 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
   /**
    * Whether `real` still resolves to itself, with no link along it, and is still `object`. This is
    * how a read shows that what it opened is what it checked.
+   *
+   * What `read` and `list` establish about containment:
+   *
+   * - Links present before the operation are followed by `realpath` and must resolve inside the
+   *   root, or the path is refused as `outside`.
+   * - A leaf swapped between the check and the open is not followed: `read` opens with
+   *   `O_NOFOLLOW`, and the opened file's dev/ino must equal those of the object checked.
+   * - After reading or listing, the path must still resolve to itself and still be that object.
+   *
+   * What they do not establish: an ancestor directory replaced during a single read or listing,
+   * then put back before the re-check, goes unnoticed. Node has no `RESOLVE_BENEATH`-style lookup
+   * that confines path resolution to a directory, so this cannot be closed here.
+   *
+   * @see https://github.com/ai-plugin-marketplace/normalizer/issues/49
    */
   const stillAt = (real: string, object: fs.Stats): boolean => {
     try {
