@@ -31,6 +31,14 @@ export const cursorPluginManifestSchema = z
      */
     homepage: z.url().optional(),
 
+    /**
+     * Hooks configuration. Cursor differs from Claude and Codex here: a hooks path needs a
+     * non-empty file name before `.json`, so `./.json` is rejected.
+     */
+    hooks: z
+      .union([z.string().regex(/^\.\/.+\.json$/), z.record(z.string(), z.unknown())])
+      .optional(),
+
     outputStyles: z.record(z.string(), z.unknown()).optional(),
     lspServers: z.record(z.string(), z.unknown()).optional(),
     settings: z.record(z.string(), z.unknown()).optional(),

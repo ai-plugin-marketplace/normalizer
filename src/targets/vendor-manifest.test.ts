@@ -40,8 +40,6 @@ describe.each(hosts)('%s plugin manifest: shared fields', (_host, schema) => {
 
   it('accepts a hooks path that starts with ./ and ends with .json', () => {
     expect(schema.safeParse({ name: 'p', hooks: './hooks/hooks.json' }).success).toBe(true);
-    // The basename may be empty: `./.json` names a dotfile in the plugin root.
-    expect(schema.safeParse({ name: 'p', hooks: './.json' }).success).toBe(true);
   });
 
   it('rejects a hooks path that is not ./-relative or not a .json file', () => {
@@ -69,6 +67,20 @@ describe('homepage', () => {
     expect(
       cursorPluginManifestSchema.safeParse({ name: 'p', homepage: 'https://example.com' }).success,
     ).toBe(true);
+  });
+});
+
+describe('hooks path with an empty file name (./.json)', () => {
+  it('is accepted on Claude and Codex', () => {
+    for (const schema of [claudePluginManifestSchema, codexPluginManifestSchema]) {
+      expect(schema.safeParse({ name: 'p', hooks: './.json' }).success).toBe(true);
+    }
+  });
+
+  it('is rejected on Cursor', () => {
+    expect(cursorPluginManifestSchema.safeParse({ name: 'p', hooks: './.json' }).success).toBe(
+      false,
+    );
   });
 });
 

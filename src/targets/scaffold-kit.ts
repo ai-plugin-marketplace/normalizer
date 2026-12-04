@@ -115,8 +115,9 @@ export function resolveRequiredDescription(
  * `.claude-plugin`, Codex's `.codex-plugin`, Cursor's `.cursor-plugin`). These hosts share one
  * manifest format (`vendor-manifest.ts`), so their skeletons differ only in directory.
  *
- * The manifest is kept minimal and valid: `schemaVersion`, `name`, the initial `version` and,
- * outside placeholder mode, a `description`. No component paths (`hooks`, `mcpServers`, …) are
+ * The manifest is kept minimal and valid: `schemaVersion`, `name`, the initial `version` and a
+ * `description` only when the resolved description is non-empty. In placeholder mode it resolves
+ * to `''`, so the key is omitted (the schema requires a non-empty `description` when present). No component paths (`hooks`, `mcpServers`, …) are
  * declared, so no companion files are needed to keep it valid.
  *
  * @param manifestDir - The host's manifest directory, relative to the plugin directory.
