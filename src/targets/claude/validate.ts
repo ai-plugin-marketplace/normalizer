@@ -19,13 +19,10 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
+import { claudeHooksFileSchema } from '../../hooks/claude-hooks-source.js';
 import { nameGrammarConformanceFindings } from '../open-plugins-conformance.js';
 import { hasTraversalSegment } from '../path-safety.js';
-import {
-  claudeAgentFrontmatterSchema,
-  claudeHooksFileSchema,
-  claudePluginManifestSchema,
-} from './schemas.js';
+import { claudeAgentFrontmatterSchema, claudePluginManifestSchema } from './schemas.js';
 import { CLAUDE_HOOKS_FILENAME, CLAUDE_HOOKS_SOURCES } from './transform.js';
 
 // ---------------------------------------------------------------------------

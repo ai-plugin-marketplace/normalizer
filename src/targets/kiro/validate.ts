@@ -13,6 +13,7 @@ import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
 import { mcpServerProblem } from '../agent-plugins-mcp.js';
+import { agentToolsWithoutEquivalent } from '../agent-tool-gaps.js';
 import { openPluginsMcpSchema } from '../agent-plugins-schemas.js';
 import { CLAUDE_TO_KIRO_TOOLS } from './transform.js';
 import {
@@ -237,41 +238,21 @@ function extractAgentTools(content: string): string[] {
 }
 
 /**
- * For each `.md` file directly under `agents/` (one level deep), emit a soft
- * `schema-invalid` finding for each tool name not present in `CLAUDE_TO_KIRO_TOOLS`.
+ * Emit a soft `schema-invalid` finding for each tool an agent under `agents/` lists that is not
+ * present in `CLAUDE_TO_KIRO_TOOLS`.
  *
  * Severity is soft — unmapped tools are dropped from the Kiro bundle but do not
  * block the build.
  */
 function validateAgentToolNames(pluginDir: string, pluginName: string): Finding[] {
-  const agentsDir = path.join(pluginDir, 'agents');
-  if (!fs.existsSync(agentsDir)) return [];
-
-  const entries = fs.readdirSync(agentsDir, { withFileTypes: true });
-  const findings: Finding[] = [];
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-
-    const agentName = entry.name.replace(/\.md$/, '');
-    const agentPath = path.join(agentsDir, entry.name);
-    const content = fs.readFileSync(agentPath, 'utf-8');
-    const tools = extractAgentTools(content);
-
-    for (const tool of tools) {
-      if (!(tool in CLAUDE_TO_KIRO_TOOLS)) {
-        findings.push(
-          softSchemaFinding(
-            pluginName,
-            `agent '${agentName}' uses Claude tool '${tool}' which has no Kiro equivalent — it will be dropped from the Kiro bundle`,
-            `remove '${tool}' from the tools list in agents/${entry.name}, or check the CLAUDE_TO_KIRO_TOOLS table for the correct Claude tool name`,
-          ),
-        );
-      }
-    }
-  }
-
-  return findings;
+  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_KIRO_TOOLS, extractAgentTools).map(
+    ({ agentFile, agentName, tool }) =>
+      softSchemaFinding(
+        pluginName,
+        `agent '${agentName}' uses Claude tool '${tool}' which has no Kiro equivalent — it will be dropped from the Kiro bundle`,
+        `remove '${tool}' from the tools list in agents/${agentFile}, or check the CLAUDE_TO_KIRO_TOOLS table for the correct Claude tool name`,
+      ),
+  );
 }
 
 // ---------------------------------------------------------------------------

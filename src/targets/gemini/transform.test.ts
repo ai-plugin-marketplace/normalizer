@@ -11,6 +11,9 @@
 
 import { describe, expect, it } from 'vitest';
 
+import type { JsonValue } from '../../hooks/claude-hooks-source.js';
+import { readClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+
 import {
   CLAUDE_TO_GEMINI_TOOLS,
   convertClaudeHooksYamlToGeminiJson,
@@ -258,6 +261,23 @@ Body.
 // translateHooksForGemini — pure translation of matcher tool names
 // ---------------------------------------------------------------------------
 
+/**
+ * The blocks under `hooks[event]` of a converted document, each as a JSON object. Fails the test if
+ * the document does not have that shape.
+ */
+function blocksAt(result: JsonValue, event: string): Record<string, JsonValue>[] {
+  const hooks = isJsonRecord(result) ? result['hooks'] : undefined;
+  const blocks = isJsonRecord(hooks) ? hooks[event] : undefined;
+  if (!Array.isArray(blocks) || !blocks.every(isJsonRecord)) {
+    throw new Error(`expected a list of blocks at hooks.${event}`);
+  }
+  return blocks;
+}
+
+function isJsonRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 describe('translateHooksForGemini', () => {
   it('translates a known Claude tool matcher (Write → write_file)', () => {
     const source = {
@@ -265,8 +285,8 @@ describe('translateHooksForGemini', () => {
         PostToolUse: [{ matcher: 'Write', description: 'log writes', hooks: [] }],
       },
     };
-    const result = translateHooksForGemini(source);
-    expect(result.hooks?.['PostToolUse']?.[0]?.matcher).toBe('write_file');
+    const result = translateHooksForGemini(readClaudeHooksSource(source));
+    expect(blocksAt(result, 'PostToolUse')[0]?.['matcher']).toBe('write_file');
   });
 
   it('preserves an unmapped matcher string unchanged', () => {
@@ -275,8 +295,8 @@ describe('translateHooksForGemini', () => {
         PostToolUse: [{ matcher: '*.ts', description: 'glob pattern', hooks: [] }],
       },
     };
-    const result = translateHooksForGemini(source);
-    expect(result.hooks?.['PostToolUse']?.[0]?.matcher).toBe('*.ts');
+    const result = translateHooksForGemini(readClaudeHooksSource(source));
+    expect(blocksAt(result, 'PostToolUse')[0]?.['matcher']).toBe('*.ts');
   });
 
   it('translates all seven known Claude tool matchers', () => {
@@ -291,17 +311,17 @@ describe('translateHooksForGemini', () => {
     };
     const matchers = Object.keys(input).map((m) => ({ matcher: m, hooks: [] }));
     const source = { hooks: { PostToolUse: matchers } };
-    const result = translateHooksForGemini(source);
+    const result = translateHooksForGemini(readClaudeHooksSource(source));
 
     for (const [claude, gemini] of Object.entries(input)) {
-      const translated = result.hooks?.['PostToolUse']?.find((m) => m.matcher === gemini);
-      expect(translated?.matcher, `${claude} → ${gemini}`).toBe(gemini);
+      const translated = blocksAt(result, 'PostToolUse').find((m) => m['matcher'] === gemini);
+      expect(translated?.['matcher'], `${claude} → ${gemini}`).toBe(gemini);
     }
   });
 
   it('passes through an object with no hooks key unchanged', () => {
     const source = { schemaVersion: '1', other: 'value' };
-    const result = translateHooksForGemini(source);
+    const result = translateHooksForGemini(readClaudeHooksSource(source));
     expect(result).toStrictEqual(source);
   });
 
@@ -310,7 +330,7 @@ describe('translateHooksForGemini', () => {
       hooks: { PostToolUse: [{ matcher: 'Write', hooks: [] }] },
     };
     const originalMatcher = source.hooks.PostToolUse[0]?.matcher;
-    translateHooksForGemini(source);
+    translateHooksForGemini(readClaudeHooksSource(source));
     expect(source.hooks.PostToolUse[0]?.matcher).toBe(originalMatcher);
   });
 
@@ -326,10 +346,15 @@ describe('translateHooksForGemini', () => {
         ],
       },
     };
-    const result = translateHooksForGemini(source);
-    const block = result.hooks?.['PostToolUse']?.[0];
-    expect(block?.description).toBe('log writes');
-    expect(block?.hooks?.[0]?.command).toBe('echo hi');
+    const result = translateHooksForGemini(readClaudeHooksSource(source));
+    const block = blocksAt(result, 'PostToolUse')[0];
+    expect(block?.['description']).toBe('log writes');
+    expect(block?.['hooks']).toStrictEqual([{ type: 'command', command: 'echo hi' }]);
+  });
+
+  it('takes only a parsed source', () => {
+    // @ts-expect-error The raw YAML string must go through parseClaudeHooksSource first.
+    expect(() => translateHooksForGemini('hooks: {}')).toThrow();
   });
 });
 
@@ -400,6 +425,82 @@ describe('convertClaudeHooksYamlToGeminiJson', () => {
 
   it('throws on malformed YAML', () => {
     expect(() => convertClaudeHooksYamlToGeminiJson(':\n  invalid: [\n  yaml')).toThrow();
+  });
+
+  it('passes through events, entry types and keys Claude does not define, in authored order', () => {
+    const yaml = `description: d\nhooks:\n  BeforeAgent:\n    - hooks:\n        - command: ./x.sh\n          type: other\n          timeout: 5\n      matcher: Bash\n`;
+    expect(convertClaudeHooksYamlToGeminiJson(yaml)).toBe(
+      JSON.stringify(
+        {
+          description: 'd',
+          hooks: {
+            BeforeAgent: [
+              {
+                hooks: [{ command: './x.sh', type: 'other', timeout: 5 }],
+                matcher: 'run_shell_command',
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+  });
+
+  it('passes through YAML keys left empty', () => {
+    const yaml = `hooks:\n  Stop:\n  PostToolUse:\n    - matcher: Read\n      hooks:\n`;
+    expect(JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml))).toStrictEqual({
+      hooks: { Stop: null, PostToolUse: [{ matcher: 'read_file', hooks: null }] },
+    });
+  });
+
+  // Regression: off-shape content passes through unchanged and never rejects the whole file.
+  it('passes through values of the wrong type while translating the valid matchers', () => {
+    const yaml = [
+      'hooks:',
+      '  SessionStart: external',
+      '  PostToolUse:',
+      '    - matcher: Bash',
+      '      description: 5',
+      '      hooks: [{ type: command, command: 123 }, { type: command, command: ./ok.sh }]',
+      '',
+    ].join('\n');
+    expect(JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml))).toStrictEqual({
+      hooks: {
+        SessionStart: 'external',
+        PostToolUse: [
+          {
+            matcher: 'run_shell_command',
+            description: 5,
+            hooks: [
+              { type: 'command', command: 123 },
+              { type: 'command', command: './ok.sh' },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  // Regression: a YAML alias outside `hooks` is a separate copy in the output, so translating the
+  // matcher under `hooks` leaves the aliased value as authored.
+  it('translates an aliased block only where it sits under hooks', () => {
+    const yaml =
+      'hooks:\n  BeforeTool:\n    - &example { matcher: Read, hooks: [] }\nexample: *example\n';
+    expect(JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml))).toStrictEqual({
+      hooks: { BeforeTool: [{ matcher: 'read_file', hooks: [] }] },
+      example: { matcher: 'Read', hooks: [] },
+    });
+  });
+
+  // Regression: non-JSON YAML values keep their JSON form (`!!binary` reads as a Node Buffer).
+  it('passes a !!binary value through in its JSON form', () => {
+    const yaml = 'hooks:\n  Stop: []\ndata: !!binary SGVsbG8=\n';
+    expect(JSON.parse(convertClaudeHooksYamlToGeminiJson(yaml))).toStrictEqual({
+      hooks: { Stop: [] },
+      data: { type: 'Buffer', data: [72, 101, 108, 108, 111] },
+    });
   });
 
   it('passes through an object with no hooks key (empty/minimal YAML)', () => {

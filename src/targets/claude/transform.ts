@@ -8,9 +8,8 @@
  * @see docs/specs/architecture.md §7.2, §12.4, §12.5
  */
 
-import { parse as parseYaml } from 'yaml';
-import type { ClaudeHooksFile } from './schemas.js';
-import { claudeHooksFileSchema } from './schemas.js';
+import type { ClaudeHooksFile } from '../../hooks/claude-hooks-source.js';
+import { parseClaudeHooksYaml } from '../../hooks/claude-hooks-source.js';
 
 /**
  * Plugin-relative file name (under `hooks/`) of the Claude hooks artifact.
@@ -36,22 +35,6 @@ export const CLAUDE_HOOKS_SOURCES: readonly string[] = Object.freeze([
   'hooks/claude.yaml',
   'hooks/claude.yml',
 ]);
-
-/**
- * Parse YAML hook source and validate against the Claude hooks schema.
- * Pure — takes a string, returns validated data. Throws `ZodError` on bad shape.
- *
- * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml`).
- * @returns Validated {@link ClaudeHooksFile}.
- * @throws `ZodError` if the parsed value does not match the hooks schema.
- * @throws `Error` if the YAML itself is malformed.
- *
- * @public
- */
-export function parseClaudeHooksYaml(yamlContent: string): ClaudeHooksFile {
-  const parsed: unknown = parseYaml(yamlContent);
-  return claudeHooksFileSchema.parse(parsed);
-}
 
 /**
  * Serialize validated hooks data as pretty-printed JSON matching the current

@@ -22,6 +22,7 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
+import { agentToolsWithoutEquivalent } from '../agent-tool-gaps.js';
 import { geminiExtensionManifestSchema } from './schemas.js';
 import { CLAUDE_TO_GEMINI_TOOLS } from './transform.js';
 
@@ -41,55 +42,33 @@ function parseFrontmatter(content: string): Record<string, unknown> | undefined 
   return parsed as Record<string, unknown>;
 }
 
+/** The string entries of an agent's frontmatter `tools` list; throws if the frontmatter is not YAML. */
+function agentTools(content: string): string[] {
+  const tools = parseFrontmatter(content)?.['tools'];
+  if (!Array.isArray(tools)) return [];
+  return tools.filter((tool): tool is string => typeof tool === 'string');
+}
+
 // ---------------------------------------------------------------------------
 // Check: agent tool-name translation warnings
 // ---------------------------------------------------------------------------
 
 /**
- * For each `.md` file directly under `plugins/<name>/agents/`, parse the YAML
- * frontmatter `tools` array. Any Claude tool name that has no entry in
- * `CLAUDE_TO_GEMINI_TOOLS` produces a soft `schema-invalid` finding indicating
- * it will be dropped from the Gemini bundle.
+ * Any Claude tool an agent's frontmatter lists that has no entry in `CLAUDE_TO_GEMINI_TOOLS`
+ * produces a soft `schema-invalid` finding indicating it will be dropped from the Gemini bundle.
  *
  * Soft findings describe portability concerns while leaving native-target content usable.
  */
 function checkAgentToolTranslations(pluginDir: string, pluginName: string): Finding[] {
-  const findings: Finding[] = [];
-  const agentsDir = path.join(pluginDir, 'agents');
-
-  if (!fs.existsSync(agentsDir)) return findings;
-
-  const entries = fs.readdirSync(agentsDir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-
-    const agentPath = path.join(agentsDir, entry.name);
-    const content = fs.readFileSync(agentPath, 'utf-8');
-    const frontmatter = parseFrontmatter(content);
-
-    if (!frontmatter) continue;
-
-    const tools = frontmatter['tools'];
-    if (!Array.isArray(tools)) continue;
-
-    const agentLabel = path.basename(entry.name, '.md');
-
-    for (const tool of tools) {
-      if (typeof tool !== 'string') continue;
-      if (!(tool in CLAUDE_TO_GEMINI_TOOLS)) {
-        findings.push({
-          severity: 'soft',
-          code: 'schema-invalid',
-          plugin: pluginName,
-          message: `agent '${agentLabel}' uses Claude tool '${tool}' which has no Gemini equivalent — it will be dropped from the Gemini bundle`,
-          hint: `Remove '${tool}' from the agent's frontmatter tools list, or add a mapping in CLAUDE_TO_GEMINI_TOOLS if Gemini gains an equivalent tool.`,
-        });
-      }
-    }
-  }
-
-  return findings;
+  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_GEMINI_TOOLS, agentTools).map(
+    ({ agentName, tool }) => ({
+      severity: 'soft',
+      code: 'schema-invalid',
+      plugin: pluginName,
+      message: `agent '${agentName}' uses Claude tool '${tool}' which has no Gemini equivalent — it will be dropped from the Gemini bundle`,
+      hint: `Remove '${tool}' from the agent's frontmatter tools list, or add a mapping in CLAUDE_TO_GEMINI_TOOLS if Gemini gains an equivalent tool.`,
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------

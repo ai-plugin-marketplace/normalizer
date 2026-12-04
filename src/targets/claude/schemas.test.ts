@@ -9,12 +9,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  claudeAgentFrontmatterSchema,
   claudeHookEntrySchema,
   claudeHookMatcherSchema,
   claudeHooksFileSchema,
-  claudePluginManifestSchema,
-} from './schemas.js';
+} from '../../hooks/claude-hooks-source.js';
+import { claudeAgentFrontmatterSchema, claudePluginManifestSchema } from './schemas.js';
 
 // ---------------------------------------------------------------------------
 // Shared helpers

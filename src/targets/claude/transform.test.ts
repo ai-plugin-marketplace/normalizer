@@ -11,10 +11,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
+import { parseClaudeHooksYaml } from '../../hooks/claude-hooks-source.js';
 import {
   CLAUDE_HOOKS_SOURCES,
   convertClaudeHooksYamlToJson,
-  parseClaudeHooksYaml,
   serializeClaudeHooksJson,
 } from './transform.js';
 

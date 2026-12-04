@@ -14,6 +14,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+
 import {
   CLAUDE_TO_CURSOR_EVENTS,
   CLAUDE_TO_CURSOR_TOOLS,
@@ -21,6 +23,7 @@ import {
   adaptMatcherBlockToCursorEntries,
   convertClaudeHooksYamlToCursorJson,
   cursorDocHasGatingHook,
+  toCursorHooks,
 } from './transform.js';
 
 // ---------------------------------------------------------------------------
@@ -273,6 +276,59 @@ describe('convertClaudeHooksYamlToCursorJson — envelope + format', () => {
 describe('convertClaudeHooksYamlToCursorJson — negatives', () => {
   it('throws on malformed YAML', () => {
     expect(() => convertClaudeHooksYamlToCursorJson(':\n  invalid: [\n  yaml')).toThrow();
+  });
+
+  // Regression: off-shape content must be dropped as before, never reject the whole file.
+  it('drops an event whose value is not a list, still emitting the valid events', () => {
+    const doc = convertToDoc(
+      'hooks:\n  SessionStart: external\n  PostToolUse: oops\n  Stop:\n    - hooks: [{ type: command, command: ./ok.sh }]\n',
+    );
+    expect(doc).toStrictEqual({
+      version: 1,
+      hooks: { stop: [{ command: './ok.sh', type: 'command' }] },
+    });
+  });
+
+  it('drops an entry whose command is not a string, keeping its valid siblings', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - { type: command, command: 123 }\n        - { type: command, command: ./ok.sh }\n',
+    );
+    expect(doc.hooks).toStrictEqual({
+      postToolUse: [{ command: './ok.sh', type: 'command', matcher: 'Shell' }],
+    });
+  });
+
+  it('drops a hooks entry that is null, keeping its valid sibling', () => {
+    const doc = convertToDoc('hooks:\n  Stop:\n    - hooks: [null, { command: ./ok.sh }]\n');
+    expect(doc.hooks).toStrictEqual({ stop: [{ command: './ok.sh' }] });
+  });
+
+  it('ignores a block description that is not a string', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - matcher: Read\n      description: 5\n      hooks: [{ type: command, command: ./ok.sh }]\n',
+    );
+    expect(doc.hooks).toStrictEqual({
+      postToolUse: [{ command: './ok.sh', type: 'command', matcher: 'Read' }],
+    });
+  });
+
+  it('emits an empty document for an empty source or one with no hooks', () => {
+    expect(convertToDoc('')).toStrictEqual({ version: 1, hooks: {} });
+    expect(convertToDoc('hooks:\n')).toStrictEqual({ version: 1, hooks: {} });
+  });
+
+  it('emits no key for an event left empty, and nothing for a block with no hooks', () => {
+    const doc = convertToDoc(
+      'hooks:\n  Stop:\n  PostToolUse:\n    - matcher: Read\n      hooks:\n',
+    );
+    expect(doc).toStrictEqual({ version: 1, hooks: { postToolUse: [] } });
+  });
+
+  it('drops entries with no command or a blank one, and keys Cursor has no field for', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - hooks:\n        - { type: command }\n        - { type: command, command: "  " }\n        - { type: other, command: ./x.sh, timeout: 5 }\n',
+    );
+    expect(doc.hooks).toStrictEqual({ postToolUse: [{ command: './x.sh', type: 'other' }] });
   });
 
   it('drops a source event outside the four supported (SessionStart) rather than crashing', () => {
@@ -552,5 +608,21 @@ describe('cursorDocHasGatingHook — build gating-hook predicate over the conver
     expect(cursorDocHasGatingHook('not a doc')).toBe(false);
     expect(cursorDocHasGatingHook({})).toBe(false);
     expect(cursorDocHasGatingHook({ hooks: null })).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// toCursorHooks — mapper boundary
+// ---------------------------------------------------------------------------
+
+describe('toCursorHooks', () => {
+  it('maps the parsed source, and accepts nothing else', () => {
+    const source = parseClaudeHooksSource('hooks:\n  Stop:\n    - hooks: [{ command: ./x.sh }]\n');
+    expect(toCursorHooks(source)).toStrictEqual({
+      version: 1,
+      hooks: { stop: [{ command: './x.sh' }] },
+    });
+    // @ts-expect-error The raw YAML string must go through parseClaudeHooksSource first.
+    expect(() => toCursorHooks('hooks: {}')).toThrow();
   });
 });

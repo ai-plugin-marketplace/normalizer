@@ -44,68 +44,6 @@ export const claudePluginManifestSchema = z
   .strict();
 
 // ---------------------------------------------------------------------------
-// claudeHooksFileSchema
-// ---------------------------------------------------------------------------
-
-/**
- * Known Claude Code hook event types. Unknown events are rejected at the schema level.
- *
- * @public
- */
-export const claudeHookEventSchema = z.enum([
-  'PreToolUse',
-  'PostToolUse',
-  'Stop',
-  'UserPromptSubmit',
-]);
-
-/**
- * A single hook entry: a command to run.
- */
-export const claudeHookEntrySchema = z
-  .object({
-    type: z.literal('command'),
-    /** The shell command to run; Claude Code needs a non-blank one. */
-    command: z.string().refine((c) => c.trim() !== '', { message: 'command must not be blank' }),
-  })
-  .strict();
-
-/**
- * A hook matcher: optional regex filter + description + list of hook entries to run.
- */
-export const claudeHookMatcherSchema = z
-  .object({
-    matcher: z.string().optional(),
-    description: z.string().optional(),
-    hooks: z.array(claudeHookEntrySchema),
-  })
-  .strict();
-
-/**
- * Schema for Claude's `hooks/hooks.json`.
- *
- * Top level: `{ hooks: Record<ClaudeHookEvent, ClaudeHookMatcher[]> }`. Strict.
- * `schemaVersion` accepted but not validated per §9.4 / §12.2.
- *
- * @public
- */
-export const claudeHooksFileSchema = z
-  .object({
-    /** Reserved for future migrex adoption. Accepted but not validated in v0.1.0. */
-    schemaVersion: z.string().optional(),
-
-    hooks: z.partialRecord(claudeHookEventSchema, z.array(claudeHookMatcherSchema)),
-  })
-  .strict();
-
-/**
- * The validated contents of a hooks file in Claude's shape: hook events mapped to matcher blocks.
- *
- * @public
- */
-export type ClaudeHooksFile = z.infer<typeof claudeHooksFileSchema>;
-
-// ---------------------------------------------------------------------------
 // claudeAgentFrontmatterSchema
 // ---------------------------------------------------------------------------
 

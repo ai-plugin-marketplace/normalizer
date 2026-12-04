@@ -18,20 +18,23 @@
  *   §4.4 (fail-closed rules)
  */
 
+import { claudeToolTableFor } from '../claude-tool-equivalents.js';
+
 /**
- * Committed inverse tool table (Cursor tool type → Claude tool name), the mirror of the transform's
- * `CLAUDE_TO_CURSOR_TOOLS`: `Shell → Bash`, identity for `Read`/`Write`/`Edit`/`Grep`. Unknown tool
- * names pass through unchanged (spec §4.3). This is the **single source of truth**: the emitted
+ * Inverse tool table (Cursor tool type → Claude tool name): Cursor's column of the shared
+ * `CLAUDE_TOOL_EQUIVALENTS` table read backwards — `Shell → Bash`, identity for
+ * `Read`/`Write`/`Edit`/`Grep`. Unknown tool names pass through unchanged (spec §4.3). The emitted
  * runner's copy is generated from it (see {@link CURSOR_SHIM_RUNNER_SOURCE}). Exported for the
  * exact-inverse sync test (§5).
  */
-export const CURSOR_TO_CLAUDE_TOOLS: Readonly<Record<string, string>> = {
-  Shell: 'Bash',
-  Read: 'Read',
-  Write: 'Write',
-  Edit: 'Edit',
-  Grep: 'Grep',
-};
+export const CURSOR_TO_CLAUDE_TOOLS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(claudeToolTableFor('cursor')).map(([claudeTool, cursorTool]) => [
+      cursorTool,
+      claudeTool,
+    ]),
+  ),
+);
 
 /**
  * Filename of the emitted shim runner, relative to a plugin's `hooks/` directory.
