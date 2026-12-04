@@ -316,6 +316,21 @@ const AUTHORED_RESTRICTIONS = [
  * Findings are `soft`. A skill whose declaration cannot be used is reported by the declaration's
  * reader instead.
  */
+/**
+ * Whether {@link authoredRestrictionFindings} can report anything about a skill with this
+ * declaration on this host, and so whether it reads the skill's frontmatter as it stands there.
+ */
+export function readsAuthoredRestrictions(
+  audienceHost: AudienceHost,
+  declaration: SkillAudienceDeclaration | undefined,
+  restrictingHostTargeted: boolean,
+): boolean {
+  if (declaration === undefined) return false;
+  return audienceHost.kind === 'grid'
+    ? audienceHost.id === AUTHORED_RESTRICTIONS_HOST && declaration.audience !== 'both'
+    : restrictingHostTargeted && declaration.audience === 'both';
+}
+
 function authoredRestrictionFindings(
   draft: HostSkillDraft,
   audienceHost: AudienceHost,
@@ -324,7 +339,12 @@ function authoredRestrictionFindings(
 ): Finding[] {
   const { source: skill } = draft;
   const { declaration } = skill;
-  if (declaration === undefined) return [];
+  if (
+    declaration === undefined ||
+    !readsAuthoredRestrictions(audienceHost, declaration, restrictingHostTargeted)
+  ) {
+    return [];
+  }
   // The keys as they stand for the host: an earlier transform may have changed what one resolves to.
   const frontmatter = draft.frontmatter ?? skill.file.frontmatter;
   /** The key's value node, following an alias, so that its spelling can be read. */

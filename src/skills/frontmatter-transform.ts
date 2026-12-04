@@ -44,7 +44,7 @@ import { frontmatterHandling } from '../capability-grid/lookup.js';
 import type { HostId } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
-import { decideAudience } from './audience-transform.js';
+import { decideAudience, readsAuthoredRestrictions } from './audience-transform.js';
 import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import {
   CODEX_POLICY_FILE,
@@ -425,11 +425,16 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
     // the text is kept for rendering when the audience transform changes nothing more in it.
     //
     // A skill the host leaves out because of its declared audience has no frontmatter there: the
-    // audience transform reports why it is left out and drops this transform's report, so whether
-    // the edited frontmatter could be written cannot change the host's output or findings, and it
-    // is not written to find out.
+    // audience transform reports why it is left out and drops this transform's report. Whether the
+    // edited frontmatter could be written then matters only to the check of hand-written
+    // invocation keys, which reads the edited frontmatter where it is kept and the authored one
+    // where it is not. Where that check reports nothing, the frontmatter is not written to find out.
     const audience = decideAudience(grid, host, declaration).kind;
-    if (audience !== 'omit' && audience !== 'conditional-read') {
+    const leftOutForAudience = audience === 'omit' || audience === 'conditional-read';
+    if (
+      !leftOutForAudience ||
+      readsAuthoredRestrictions(context.host, declaration, context.restrictingHostTargeted)
+    ) {
       const written = writeFrontmatter(withoutSourceKeys(copy));
       if ('problem' in written) {
         leaveOut(

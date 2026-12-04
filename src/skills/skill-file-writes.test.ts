@@ -5,7 +5,8 @@
  * to check that it can be written at all: only the YAML writer itself tells exactly what it can
  * write, and a skill it cannot write is reported once, at read time. The frontmatter transform
  * writes a skill's frontmatter once per host where it edits it, to check the same after its edits,
- * unless the host leaves the skill out because of its audience. Rendering then writes a host's
+ * unless the host leaves the skill out because of its audience and does not check the skill's
+ * hand-written invocation keys there. Rendering then writes a host's
  * `SKILL.md` only when the audience transform changed the frontmatter after that (the prefixed name,
  * or a native control not already stated with its value); otherwise it reuses the text already
  * written.
@@ -151,6 +152,67 @@ describe('how often frontmatter is written', () => {
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
     expect(result.findings.map((finding) => finding.code)).toEqual(['skill-audience-omitted']);
     expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a skill Claude Code leaves out, whose hand-written invocation keys are checked', () => {
+    /** A grid on which Claude Code cannot honour a user-only skill and does not take x-override. */
+    function gridOmittingUserOnly(): Grid {
+      const grid = gridRemovingOverride();
+      const audience = grid.hosts['claude-code'].skills.audience;
+      audience.userOnly = {
+        ...audience.userOnly,
+        implementation: 'unavailable',
+        fidelity: ['omitted'],
+      };
+      return grid;
+    }
+
+    function projectOntoClaudeCode() {
+      const source = readSourceSkills(pluginDir, PLUGIN);
+      expect(source.findings).toEqual([]);
+      return projectSkillsForHost(source.skills, {
+        grid: gridOmittingUserOnly(),
+        host: { kind: 'grid', id: 'claude-code' },
+        plugin: PLUGIN,
+        skillsEntries: source.entries,
+        restrictingHostTargeted: true,
+      });
+    }
+
+    it('checks the keys as written when removing x-override leaves them unwritable', () => {
+      // Without x-override, *invoke has no anchor: the edit is abandoned, and user-invocable: false
+      // as written keeps the user out, against the declared audience.
+      write(
+        'skills/deploy/SKILL.md',
+        skillMd('deploy', 'audience: user\nx-override: &invoke false\nuser-invocable: *invoke\n'),
+      );
+      const result = projectOntoClaudeCode();
+      expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+      expect(result.findings.map((finding) => [finding.severity, finding.code])).toEqual([
+        ['soft', 'skill-audience-omitted'],
+        ['soft', 'skill-audience-conflict'],
+      ]);
+      expect(result.findings[1]?.message).toContain('user-invocable: false');
+      // The reader's check, then the frontmatter transform's, which decides the keys checked.
+      expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(2);
+    });
+
+    it('checks the keys as edited when the edit can be written', () => {
+      // Without x-override, *invoke refers to x-fallback: user-invocable: true restricts nothing.
+      write(
+        'skills/deploy/SKILL.md',
+        skillMd(
+          'deploy',
+          'audience: user\nx-fallback: &invoke true\nx-override: &invoke false\nuser-invocable: *invoke\n',
+        ),
+      );
+      const result = projectOntoClaudeCode();
+      expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+      expect(result.findings.map((finding) => [finding.severity, finding.code])).toEqual([
+        ['soft', 'skill-audience-omitted'],
+      ]);
+      expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('reuses the text when the native control is already stated with its value', () => {
