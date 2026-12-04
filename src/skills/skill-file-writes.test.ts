@@ -4,9 +4,11 @@
  * Two writes are intended. The reader writes each skill's frontmatter once, without the source keys,
  * to check that it can be written at all: only the YAML writer itself tells exactly what it can
  * write, and a skill it cannot write is reported once, at read time. The frontmatter transform
- * writes a skill's frontmatter once per host where it edits it, to check the same after its edits.
- * Rendering then writes a host's `SKILL.md` only when the audience transform changed the frontmatter
- * after that (a name or a native control); otherwise it reuses the text already written.
+ * writes a skill's frontmatter once per host where it edits it, to check the same after its edits,
+ * unless the host leaves the skill out because of its audience. Rendering then writes a host's
+ * `SKILL.md` only when the audience transform changed the frontmatter after that (the prefixed name,
+ * or a native control not already stated with its value); otherwise it reuses the text already
+ * written.
  *
  * `writeFrontmatterYaml` is the one place a skill's frontmatter is handed to the YAML writer, so it
  * is the seam counted here. It is wrapped, not replaced: every call still writes the YAML.
@@ -123,6 +125,69 @@ describe('how often frontmatter is written', () => {
     expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(
       READ_WRITES + transformWrites + renderWrites,
     );
+  });
+
+  /** Reads the plugin and projects its skills onto one grid host. */
+  function projectOnto(host: HostId) {
+    const source = readSourceSkills(pluginDir, PLUGIN);
+    expect(source.findings).toEqual([]);
+    return projectSkillsForHost(source.skills, {
+      grid: GRID,
+      host: { kind: 'grid', id: host },
+      plugin: PLUGIN,
+      skillsEntries: source.entries,
+      restrictingHostTargeted: true,
+    });
+  }
+
+  it('does not write the edited frontmatter of a skill the host leaves out for its audience', () => {
+    // Codex relocates the key, but cannot hide an agent-only skill, which is left out without a
+    // widening fallback: only the reader writes the frontmatter.
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: agent\ndisable-model-invocation: true\n'),
+    );
+    const result = projectOnto('codex');
+    expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
+    expect(result.findings.map((finding) => finding.code)).toEqual(['skill-audience-omitted']);
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses the text when the native control is already stated with its value', () => {
+    // Claude Code's user-only control is disable-model-invocation: true, which the skill states.
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\ndisable-model-invocation: true\n'),
+    );
+    const result = projectOnto('claude-code');
+    expect(result.changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content:
+          '---\nname: deploy\ndescription: Does deploy.\ndisable-model-invocation: true\n---\n# deploy\n',
+      },
+    ]);
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the file again when the control is stated in another spelling', () => {
+    // `yes` is read as true by Claude Code, but the YAML value is the string "yes": setting the
+    // control changes it to true.
+    write(
+      'skills/deploy/SKILL.md',
+      skillMd('deploy', 'audience: user\ndisable-model-invocation: yes\n'),
+    );
+    const result = projectOnto('claude-code');
+    expect(result.changes).toEqual([
+      {
+        kind: 'write',
+        path: 'skills/deploy/SKILL.md',
+        content:
+          '---\nname: deploy\ndescription: Does deploy.\ndisable-model-invocation: true\n---\n# deploy\n',
+      },
+    ]);
+    expect(vi.mocked(writeFrontmatterYaml)).toHaveBeenCalledTimes(2);
   });
 
   it('writes a skill the reader cannot write only to find that out', () => {

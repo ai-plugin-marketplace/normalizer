@@ -43,7 +43,7 @@
  * @see https://learn.chatgpt.com/docs/build-skills.md#optional-metadata
  */
 
-import { isAlias } from 'yaml';
+import { isAlias, isScalar } from 'yaml';
 
 import { skillSupport } from '../capability-grid/lookup.js';
 import type { SkillFeature } from '../capability-grid/lookup.js';
@@ -373,8 +373,9 @@ function authoredRestrictionFindings(
  * Writes the host's `SKILL.md` frontmatter for an emitted skill: the frontmatter as it stands for
  * the host, without the source keys, with the given name and native control set. Nothing is
  * written when the file would be as authored: no earlier edit, no source key, no name or control.
- * Without a name or control, the frontmatter is the one the reader or the frontmatter transform
- * already wrote as text while checking it, and that text is kept for rendering.
+ * Without a name, and without a control the frontmatter does not already state, the frontmatter is
+ * the one the reader or the frontmatter transform already wrote as text while checking it, and that
+ * text is kept for rendering.
  */
 function writeHostFrontmatter(
   draft: HostSkillDraft,
@@ -393,11 +394,19 @@ function writeHostFrontmatter(
   const writtenText =
     draft.frontmatter === undefined ? draft.source.hostFrontmatterText : draft.frontmatterText;
   const copy = withoutSourceKeys(base);
+  // Setting a key that holds a scalar keeps that node and assigns its value in place, so a control
+  // the frontmatter already states with that value leaves the document as it was.
+  const keyStated =
+    edits.key === undefined || statesValue(copy.get(edits.key.key, true), edits.key.value);
   if (edits.name !== undefined) copy.set('name', edits.name);
   if (edits.key !== undefined) copy.set(edits.key.key, edits.key.value);
   draft.frontmatter = copy;
-  draft.frontmatterText =
-    edits.name === undefined && edits.key === undefined ? writtenText : undefined;
+  draft.frontmatterText = edits.name === undefined && keyStated ? writtenText : undefined;
+}
+
+/** Whether a frontmatter value node is a scalar that holds exactly `value`. */
+function statesValue(node: unknown, value: boolean): boolean {
+  return isScalar(node) && node.value === value;
 }
 
 /**

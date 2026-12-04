@@ -44,6 +44,7 @@ import { frontmatterHandling } from '../capability-grid/lookup.js';
 import type { HostId } from '../capability-grid/schema.js';
 import type { Finding } from '../findings.js';
 import type { FeatureOutcome } from '../outcome-report.js';
+import { decideAudience } from './audience-transform.js';
 import { readClaudeCodeBoolean } from './claude-code-boolean.js';
 import {
   CODEX_POLICY_FILE,
@@ -422,23 +423,31 @@ export function projectFrontmatter(draft: HostSkillDraft, context: ProjectionCon
     // The audience transform takes its own keys out of the same frontmatter before it is written,
     // so what must be writable is the frontmatter without those as well. It is written here, and
     // the text is kept for rendering when the audience transform changes nothing more in it.
-    const written = writeFrontmatter(withoutSourceKeys(copy));
-    if ('problem' in written) {
-      leaveOut(
-        [
-          finding(
-            'hard',
-            'source-unreadable',
-            `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${written.problem}), so the skill is left out`,
-            'do not refer to the value of one frontmatter key from another',
-          ),
-        ],
-        [],
-      );
-      return;
+    //
+    // A skill the host leaves out because of its declared audience has no frontmatter there: the
+    // audience transform reports why it is left out and drops this transform's report, so whether
+    // the edited frontmatter could be written cannot change the host's output or findings, and it
+    // is not written to find out.
+    const audience = decideAudience(grid, host, declaration).kind;
+    if (audience !== 'omit' && audience !== 'conditional-read') {
+      const written = writeFrontmatter(withoutSourceKeys(copy));
+      if ('problem' in written) {
+        leaveOut(
+          [
+            finding(
+              'hard',
+              'source-unreadable',
+              `${skill.dir}/SKILL.md cannot be written without the frontmatter keys ${label} does not take in it (${written.problem}), so the skill is left out`,
+              'do not refer to the value of one frontmatter key from another',
+            ),
+          ],
+          [],
+        );
+        return;
+      }
+      draft.frontmatterText = written.text;
     }
     draft.frontmatter = copy;
-    draft.frontmatterText = written.text;
     if (policyFileContent !== undefined) draft.policyFileContent = policyFileContent;
   }
   draft.keys = { outcomes, findings, unrecordedKeys };
