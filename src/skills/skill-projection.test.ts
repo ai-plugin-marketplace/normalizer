@@ -37,6 +37,7 @@ import type { AudienceHost } from './model.js';
 import { projectSkillsForHost } from './skill-projection.js';
 import type { HostSkillsResult } from './skill-projection.js';
 import { readSourceSkills } from './source-skills.js';
+import { openPlugin } from '../plugin-source.js';
 
 const GRID = loadCapabilityGrid();
 const PLUGIN = 'ops';
@@ -70,7 +71,7 @@ function project(
   host: HostId | AudienceHost,
   { grid = GRID, claudeCodeTargeted = true } = {},
 ): HostSkillsResult {
-  const source = readSourceSkills(pluginDir, PLUGIN);
+  const source = readSourceSkills(openPlugin(pluginDir, PLUGIN));
   expect(source.findings).toEqual([]);
   return projectSkillsForHost(source.skills, {
     grid,

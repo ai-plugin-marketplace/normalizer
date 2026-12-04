@@ -597,6 +597,21 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     },
   );
 
+  it('does not read a host manifest that links out of the plugin, and counts it as naming every directory', () => {
+    // The manifest outside names no skills directory, so reading it would make this soft.
+    fs.writeFileSync(path.join(workDir, 'plugin.json'), '{"name":"ops"}\n');
+    fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
+    fs.symlinkSync(
+      path.join(workDir, 'plugin.json'),
+      path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+    );
+    write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+    const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'skill-location-unsupported' });
+    expect(findings[0]?.message).toContain('extra/deploy/SKILL.md');
+  });
+
   it.skipIf(process.getuid?.() === 0)(
     'warns about a directory it cannot search for misplaced skills',
     () => {

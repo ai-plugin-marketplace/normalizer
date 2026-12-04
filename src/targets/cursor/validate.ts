@@ -27,7 +27,7 @@ import { parse as parseYaml } from 'yaml';
 
 import type { Finding } from '../../findings.js';
 import { nameGrammarConformanceFindings } from '../open-plugins-conformance.js';
-import { hasTraversalSegment } from '../path-safety.js';
+import { hasTraversalSegment } from '../../plugin-source.js';
 import {
   cursorHooksFileSchema,
   cursorPluginManifestSchema,

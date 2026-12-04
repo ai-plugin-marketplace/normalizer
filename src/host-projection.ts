@@ -29,6 +29,7 @@ import type { FeatureOutcome } from './outcome-report.js';
 import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
 import type { AudienceHost } from './skills/model.js';
 import { projectSkillsForHost } from './skills/skill-projection.js';
+import { openPlugin } from './plugin-source.js';
 import { readSourceSkills } from './skills/source-skills.js';
 
 /**
@@ -292,7 +293,7 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
   }
 
   const grid = loadCapabilityGrid();
-  const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
+  const { skills, entries, findings } = readSourceSkills(openPlugin(input.pluginDir, plugin));
 
   const restrictingHostTargeted = targets.some((target) => {
     const audienceHost = AUDIENCE_HOSTS[target];
