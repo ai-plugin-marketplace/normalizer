@@ -33,13 +33,16 @@ import { describe, expect, it } from 'vitest';
 import { frontmatterHandling, loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import {
+  applyPrefixedNameChecks,
   decideAudience,
-  projectAudienceForHost,
+  projectAudience,
   resolveAgentOnlyFallback,
 } from './audience-transform.js';
-import type { AudienceHost, SourceSkill } from './audience-transform.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
+import { createDraft } from './model.js';
+import type { AudienceHost, SourceSkill } from './model.js';
 import { frontmatterValues, parseSkillFile } from './skill-file.js';
+import { renderDrafts } from './skill-renames.js';
 
 const yaml = String.raw;
 
@@ -75,10 +78,12 @@ const VERCEL: AudienceHost = {
 };
 
 /**
- * Projects onto a grid host, onto the given host outside the grid, or onto Cursor when `host` is
- * `undefined`. The entries under `skills/` are the given skills' directories plus `otherEntries`.
+ * Projects every skill's audience onto a grid host, onto the given host outside the grid, or onto
+ * Cursor when `host` is `undefined`, checks the prefixed names and renders the drafts: the audience
+ * transform alone, as a host's projection runs it. The entries under `skills/` are the given
+ * skills' directories plus `otherEntries`.
  */
-function projectAudience(
+function projectAudienceForSkills(
   grid: Grid,
   host: HostId | AudienceHost | undefined,
   skills: readonly SourceSkill[],
@@ -86,14 +91,34 @@ function projectAudience(
   otherEntries: readonly string[] = [],
   claudeCodeTargeted = true,
 ) {
-  return projectAudienceForHost(
+  const context = {
     grid,
-    host === undefined ? CURSOR : typeof host === 'string' ? { kind: 'grid', id: host } : host,
-    skills,
-    [...skills.map((item) => item.dir.slice('skills/'.length)), ...otherEntries],
+    host:
+      host === undefined
+        ? CURSOR
+        : typeof host === 'string'
+          ? ({ kind: 'grid', id: host } as const)
+          : host,
     plugin,
-    claudeCodeTargeted,
+    skillsEntries: [...skills.map((item) => item.dir.slice('skills/'.length)), ...otherEntries],
+    restrictingHostTargeted: claudeCodeTargeted,
+  };
+  const drafts = skills.map(createDraft);
+  for (const draft of drafts) projectAudience(draft, context);
+  applyPrefixedNameChecks(drafts, context);
+  const outcomes = drafts.flatMap((draft) =>
+    draft.audience.outcome === undefined ? [] : [draft.audience.outcome],
   );
+  return {
+    changes: renderDrafts(drafts),
+    outcomes,
+    findings: [
+      ...drafts.flatMap((draft) => draft.audience.findings),
+      ...drafts.flatMap((draft) => draft.audience.conflicts),
+    ],
+    /** The directories of the skills that are not part of the host's output. */
+    leftOut: drafts.filter((draft) => draft.status !== 'emitted').map((draft) => draft.source.dir),
+  };
 }
 
 /** The frontmatter keys of an emitted `SKILL.md`. */
@@ -216,7 +241,12 @@ describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1)', ()
     ['widen', 'audience: agent\naudience-fallback: widen\n'],
   ])('fails the build on Codex for %s when the projection is enabled there', (_label, extra) => {
     const grid = gridWithConditionalReadVerified('codex');
-    const result = projectAudience(grid, 'codex', [named('review', extra), named('plain')], PLUGIN);
+    const result = projectAudienceForSkills(
+      grid,
+      'codex',
+      [named('review', extra), named('plain')],
+      PLUGIN,
+    );
     expect(result.findings.map((f) => [f.severity, f.code])).toEqual([
       ['hard', 'projection-not-implemented'],
     ]);
@@ -234,12 +264,12 @@ describe('resolveAgentOnlyFallback: the conditional-read projection (§5.1)', ()
   it('is not consulted where the host hides the skill natively (Claude Code, verified projection)', () => {
     // The shipped grid records a passing evaluation of the projection on Claude Code.
     const widen = named('review', 'audience: agent\naudience-fallback: widen\n');
-    const result = projectAudience(GRID, 'claude-code', [widen], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'claude-code', [widen], PLUGIN);
     expect(result.outcomes[0]).toMatchObject({ implementation: 'native', fidelity: [] });
   });
 });
 
-describe('projectAudienceForHost: Claude Code', () => {
+describe('projectAudience: Claude Code', () => {
   const BODY = '# Deploy\n\nRun the deploy.\n';
   const HEAD = '---\nname: deploy\ndescription: Deploys the app.\n';
   const source = (audienceLines: string) => skill('deploy', `${HEAD}${audienceLines}---\n${BODY}`);
@@ -253,7 +283,12 @@ describe('projectAudienceForHost: Claude Code', () => {
   };
 
   it('user only: emits disable-model-invocation: true and removes the source key', () => {
-    const result = projectAudience(GRID, 'claude-code', [source('audience: user\n')], PLUGIN);
+    const result = projectAudienceForSkills(
+      GRID,
+      'claude-code',
+      [source('audience: user\n')],
+      PLUGIN,
+    );
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -266,7 +301,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('agent only: emits user-invocable: false and removes both source keys', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       GRID,
       'claude-code',
       [source('audience: agent\naudience-fallback: widen\n')],
@@ -284,7 +319,12 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('both, stated: only the source key is removed', () => {
-    const result = projectAudience(GRID, 'claude-code', [source('audience: both\n')], PLUGIN);
+    const result = projectAudienceForSkills(
+      GRID,
+      'claude-code',
+      [source('audience: both\n')],
+      PLUGIN,
+    );
     expect(result.changes).toEqual([
       { kind: 'write', path: 'skills/deploy/SKILL.md', content: `${HEAD}---\n${BODY}` },
     ]);
@@ -292,7 +332,7 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 
   it('both, by default: the file is unchanged and the outcome is still reported', () => {
-    const result = projectAudience(GRID, 'claude-code', [source('')], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'claude-code', [source('')], PLUGIN);
     expect(result.changes).toEqual([]);
     expect(result.outcomes).toEqual([nativeOutcome]);
   });
@@ -315,7 +355,7 @@ describe('projectAudienceForHost: Claude Code', () => {
         '',
       ].join('\n'),
     );
-    const [change] = projectAudience(GRID, 'claude-code', [authored], PLUGIN).changes;
+    const [change] = projectAudienceForSkills(GRID, 'claude-code', [authored], PLUGIN).changes;
     expect(change).toEqual({
       kind: 'write',
       path: 'skills/deploy/SKILL.md',
@@ -332,9 +372,14 @@ describe('projectAudienceForHost: Claude Code', () => {
   });
 });
 
-describe('projectAudienceForHost: Codex', () => {
+describe('projectAudience: Codex', () => {
   it('user only: generates agents/openai.yaml with implicit invocation off', () => {
-    const result = projectAudience(GRID, 'codex', [named('deploy', 'audience: user\n')], PLUGIN);
+    const result = projectAudienceForSkills(
+      GRID,
+      'codex',
+      [named('deploy', 'audience: user\n')],
+      PLUGIN,
+    );
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -373,7 +418,7 @@ policy:
       '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
       existing,
     );
-    const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [authored], PLUGIN);
     expect(result.changes[1]).toEqual({
       kind: 'write',
       path: 'skills/deploy/agents/openai.yaml',
@@ -391,7 +436,7 @@ policy:
       '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
       'policy:\n  allow_implicit_invocation: false\n',
     );
-    const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [authored], PLUGIN);
     expect(result.changes.map((change) => change.kind === 'write' && change.path)).toEqual([
       'skills/deploy/SKILL.md',
     ]);
@@ -405,7 +450,7 @@ policy:
         '---\nname: deploy\ndescription: Does a thing.\naudience: user\n---\nBody.\n',
         broken,
       );
-      const result = projectAudience(GRID, 'codex', [authored], PLUGIN);
+      const result = projectAudienceForSkills(GRID, 'codex', [authored], PLUGIN);
       // The restriction cannot be written, so the skill must not be emitted unrestricted.
       expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
       expect(result.outcomes[0]).toMatchObject({
@@ -419,7 +464,12 @@ policy:
   });
 
   it('agent only, default fallback: omits the skill and warns, naming skill and host', () => {
-    const result = projectAudience(GRID, 'codex', [named('review', 'audience: agent\n')], PLUGIN);
+    const result = projectAudienceForSkills(
+      GRID,
+      'codex',
+      [named('review', 'audience: agent\n')],
+      PLUGIN,
+    );
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/review' }]);
     expect(result.outcomes).toHaveLength(1);
     expect(result.outcomes[0]).toMatchObject({
@@ -442,7 +492,7 @@ policy:
   });
 
   it('agent only, explicit omit: behaves as the default', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       GRID,
       'codex',
       [named('review', 'audience: agent\naudience-fallback: omit\n')],
@@ -456,7 +506,7 @@ policy:
   });
 
   it('agent only, widen: renames the skill and its directory, reported as widened', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       GRID,
       'codex',
       [named('review', 'audience: agent\naudience-fallback: widen\n')],
@@ -487,7 +537,12 @@ policy:
   });
 
   it('both: only the source key is removed, and no policy file is generated', () => {
-    const result = projectAudience(GRID, 'codex', [named('deploy', 'audience: both\n')], PLUGIN);
+    const result = projectAudienceForSkills(
+      GRID,
+      'codex',
+      [named('deploy', 'audience: both\n')],
+      PLUGIN,
+    );
     expect(result.changes).toEqual([
       {
         kind: 'write',
@@ -500,11 +555,11 @@ policy:
   });
 });
 
-describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
+describe('projectAudience: the prefix build failures (§5.1)', () => {
   const WIDEN = 'audience: agent\naudience-fallback: widen\n';
 
   function failures(skills: SourceSkill[]) {
-    const result = projectAudience(GRID, 'codex', skills, PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', skills, PLUGIN);
     return { result, hard: result.findings.filter((finding) => finding.severity === 'hard') };
   }
 
@@ -584,7 +639,7 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
 
   it('the failures apply only where the prefix is used: Claude Code builds the same skills', () => {
     const skills = [named('agent-only-foo'), named('foo', WIDEN), named('a'.repeat(54), WIDEN)];
-    const result = projectAudience(GRID, 'claude-code', skills, PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'claude-code', skills, PLUGIN);
     expect(result.findings).toEqual([]);
     expect(result.outcomes.map((outcome) => outcome.implementation)).toEqual([
       'native',
@@ -594,7 +649,7 @@ describe('projectAudienceForHost: the prefix build failures (§5.1)', () => {
   });
 });
 
-describe('projectAudienceForHost: a host the grid does not describe (§4.2)', () => {
+describe('projectAudience: a host the grid does not describe (§4.2)', () => {
   const skills = () => [
     named('deploy', 'audience: user\n'),
     named('review', 'audience: agent\naudience-fallback: widen\n'),
@@ -607,7 +662,7 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
   // agent-only skill, or one with an unusable declaration, is left out; `widen` does not apply,
   // since it is a fallback for the grid's agent-only statement.
   it('leaves out every restricted or unreadable skill, and only strips the keys of the rest', () => {
-    const result = projectAudience(GRID, undefined, skills(), PLUGIN);
+    const result = projectAudienceForSkills(GRID, undefined, skills(), PLUGIN);
     expect(result.changes).toEqual([
       { kind: 'remove', path: 'skills/deploy' },
       { kind: 'remove', path: 'skills/review' },
@@ -623,7 +678,7 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
   });
 
   it('warns once per skill left out, naming the skill and the host', () => {
-    const { findings } = projectAudience(GRID, undefined, skills(), PLUGIN);
+    const { findings } = projectAudienceForSkills(GRID, undefined, skills(), PLUGIN);
     expect(findings.map((f) => [f.severity, f.code, f.plugin])).toEqual([
       ['soft', 'skill-audience-omitted', 'ops'],
       ['soft', 'skill-audience-omitted', 'ops'],
@@ -640,7 +695,7 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
   });
 
   it('puts removals before writes, so the list applies one change at a time', () => {
-    const { changes } = projectAudience(
+    const { changes } = projectAudienceForSkills(
       GRID,
       undefined,
       [named('alpha', 'audience: both\n'), named('beta', 'audience: user\n')],
@@ -650,7 +705,7 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
   });
 
   it('changes nothing for a plugin with no declarations', () => {
-    expect(projectAudience(GRID, undefined, [named('plain')], PLUGIN)).toEqual({
+    expect(projectAudienceForSkills(GRID, undefined, [named('plain')], PLUGIN)).toEqual({
       changes: [],
       outcomes: [],
       findings: [],
@@ -660,7 +715,7 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
 
   // §3: a restricted skill is left out there; the result names the skills that are not emitted.
   it('names the directories of the skills it leaves out', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       GRID,
       undefined,
       [named('plain'), named('deploy', 'audience: user\n'), named('triage', 'audience: agent\n')],
@@ -670,11 +725,11 @@ describe('projectAudienceForHost: a host the grid does not describe (§4.2)', ()
   });
 });
 
-describe('projectAudienceForHost: a host that installs from the authored source (Vercel)', () => {
+describe('projectAudience: a host that installs from the authored source (Vercel)', () => {
   // Vercel scans the authored source, so a skill cannot be left out there: it is kept, with a
   // warning that its restriction cannot be honoured.
   it('keeps every skill, stripping the source keys from the build output', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       GRID,
       VERCEL,
       [
@@ -700,7 +755,7 @@ describe('projectAudienceForHost: a host that installs from the authored source 
   });
 
   it('warns that the restriction cannot be honoured on Vercel, once per restricted skill', () => {
-    const { findings } = projectAudience(
+    const { findings } = projectAudienceForSkills(
       GRID,
       VERCEL,
       [
@@ -727,12 +782,12 @@ describe('projectAudienceForHost: a host that installs from the authored source 
   });
 });
 
-describe('projectAudienceForHost: an unusable declaration', () => {
+describe('projectAudience: an unusable declaration', () => {
   it('leaves the skill out of a host the grid describes, without guessing an audience', () => {
     const broken = named('deploy', 'audience: everyone\n');
     expect(broken.declaration).toBeUndefined();
     for (const host of ['claude-code', 'codex'] as const) {
-      const result = projectAudience(GRID, host, [broken, named('plain')], PLUGIN);
+      const result = projectAudienceForSkills(GRID, host, [broken, named('plain')], PLUGIN);
       expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
       expect(result.outcomes.map((outcome) => outcome.subject)).toEqual(['plain']);
     }
@@ -755,7 +810,7 @@ describe('removal of the source keys (§5.3)', () => {
         named('four', 'audience: both\naudience-fallback: widen\n'),
       ];
       for (const host of ['claude-code', 'codex', undefined, VERCEL] as const) {
-        const { changes } = projectAudience(GRID, host, skills, PLUGIN);
+        const { changes } = projectAudienceForSkills(GRID, host, skills, PLUGIN);
         const skillFiles = changes.flatMap((change) =>
           change.kind === 'write' && change.path.endsWith('/SKILL.md') ? [change] : [],
         );
@@ -775,7 +830,7 @@ describe('removal of the source keys (§5.3)', () => {
       'deploy',
       '---\r\nname: deploy\r\ndescription: Does a thing.\r\naudience: user\r\n---\r\nBody.\r\n',
     );
-    expect(projectAudience(GRID, 'claude-code', [crlf], PLUGIN).changes).toEqual([
+    expect(projectAudienceForSkills(GRID, 'claude-code', [crlf], PLUGIN).changes).toEqual([
       {
         kind: 'write',
         path: 'skills/deploy/SKILL.md',
@@ -783,7 +838,7 @@ describe('removal of the source keys (§5.3)', () => {
           '---\r\nname: deploy\r\ndescription: Does a thing.\r\ndisable-model-invocation: true\r\n---\r\nBody.\r\n',
       },
     ]);
-    expect(projectAudience(GRID, VERCEL, [crlf], PLUGIN).changes).toEqual([
+    expect(projectAudienceForSkills(GRID, VERCEL, [crlf], PLUGIN).changes).toEqual([
       {
         kind: 'write',
         path: 'skills/deploy/SKILL.md',
@@ -797,7 +852,7 @@ describe('removal of the source keys (§5.3)', () => {
       'deploy',
       '\uFEFF---\n# Who may run this.\naudience: both\n---\nBody.\n',
     );
-    expect(projectAudience(GRID, 'codex', [authored], PLUGIN).changes).toEqual([
+    expect(projectAudienceForSkills(GRID, 'codex', [authored], PLUGIN).changes).toEqual([
       {
         kind: 'write',
         path: 'skills/deploy/SKILL.md',
@@ -848,7 +903,7 @@ function gridWithFailedNative(
 // the statement, the host and the evaluation. The host is then treated as lacking the feature, so
 // the skill's fallback applies, or, for an agent-only skill, the conditional-read projection where
 // it is enabled (§5.1: widen replaces omission only).
-describe('projectAudienceForHost: a native form with a failed evaluation (§3, §8)', () => {
+describe('projectAudience: a native form with a failed evaluation (§3, §8)', () => {
   const claudeUserOnly = gridWithFailedNative(
     (grid) => grid.hosts['claude-code'].skills.audience.userOnly,
   );
@@ -861,7 +916,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
 
   it('reaches for the enabled conditional-read projection, which this package cannot build', () => {
     const grid = gridWithFailedNative((g) => g.hosts['claude-code'].skills.audience.agentOnly);
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       grid,
       'claude-code',
       [named('review', 'audience: agent\naudience-fallback: widen\n')],
@@ -894,7 +949,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
   });
 
   it('leaves a user-only skill out, with the refutation and the omission reported', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       claudeUserOnly,
       'claude-code',
       [named('deploy', 'audience: user\n')],
@@ -924,7 +979,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
   });
 
   it('keeps an agent-only skill that declares widen under the prefix, reported as widened', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       claudeAgentOnly,
       'claude-code',
       [named('review', 'audience: agent\naudience-fallback: widen\n')],
@@ -947,7 +1002,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
   });
 
   it('leaves an agent-only skill without widen out', () => {
-    const result = projectAudience(
+    const result = projectAudienceForSkills(
       claudeAgentOnly,
       'claude-code',
       [named('review', 'audience: agent\n')],
@@ -966,7 +1021,7 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
     const failedPlugin = gridWithFailedNative(
       (grid) => grid.hosts.codex.skills.audience.userOnly.scopes?.plugin,
     );
-    const failed = projectAudience(
+    const failed = projectAudienceForSkills(
       failedPlugin,
       'codex',
       [named('deploy', 'audience: user\n')],
@@ -975,7 +1030,12 @@ describe('projectAudienceForHost: a native form with a failed evaluation (§3, �
     expect(failed.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
     expect(failed.findings[0]?.message).toContain('plugin scope');
 
-    const shipped = projectAudience(GRID, 'codex', [named('deploy', 'audience: user\n')], PLUGIN);
+    const shipped = projectAudienceForSkills(
+      GRID,
+      'codex',
+      [named('deploy', 'audience: user\n')],
+      PLUGIN,
+    );
     expect(shipped.changes.map((change) => change.kind)).toEqual(['write', 'write']);
     expect(shipped.findings.map((f) => f.code)).not.toContain('native-form-refuted');
   });
@@ -1010,7 +1070,7 @@ describe("the native controls agree with the grid's record of each key (§5.3, �
     expect(handling).toMatchObject({ handling: 'relocate', basis: 'listed' });
     expect(handling?.target).toContain('agents/openai.yaml');
     expect(handling?.target).toContain('policy.allow_implicit_invocation: false');
-    const [, policyFile] = projectAudience(
+    const [, policyFile] = projectAudienceForSkills(
       GRID,
       'codex',
       [named('deploy', 'audience: user\n')],
@@ -1024,7 +1084,7 @@ describe("the native controls agree with the grid's record of each key (§5.3, �
   });
 });
 
-describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () => {
+describe('projectAudience: an existing agents/openai.yaml (Codex)', () => {
   const userOnly = (existing: string) =>
     skill(
       'deploy',
@@ -1032,7 +1092,7 @@ describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () =>
       existing,
     );
   const policyWrite = (existing: string) =>
-    projectAudience(GRID, 'codex', [userOnly(existing)], PLUGIN).changes.find(
+    projectAudienceForSkills(GRID, 'codex', [userOnly(existing)], PLUGIN).changes.find(
       (change) => change.kind === 'write' && change.path.endsWith('openai.yaml'),
     );
 
@@ -1054,7 +1114,7 @@ describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () =>
     ['just text\n', 'top level'],
     ['policy: [a]\n', 'at `policy`'],
   ])('says which part of %j is not a mapping', (existing, where) => {
-    const result = projectAudience(GRID, 'codex', [userOnly(existing)], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [userOnly(existing)], PLUGIN);
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'schema-invalid' });
     expect(result.findings[0]?.message).toContain(where);
@@ -1066,7 +1126,7 @@ describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () =>
       ...userOnly(''),
       codexPolicyFile: { kind: 'unusable', problem: 'is not a regular file' },
     };
-    const result = projectAudience(GRID, 'codex', [blocked], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [blocked], PLUGIN);
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/deploy' }]);
     expect(result.findings[0]).toMatchObject({ severity: 'hard', code: 'source-unreadable' });
     expect(result.findings[0]?.message).toContain(
@@ -1074,15 +1134,15 @@ describe('projectAudienceForHost: an existing agents/openai.yaml (Codex)', () =>
     );
     // The file is not needed for an audience Codex honours by default, so it is not an error then.
     const both: SourceSkill = { ...named('deploy'), codexPolicyFile: blocked.codexPolicyFile };
-    expect(projectAudience(GRID, 'codex', [both], PLUGIN).findings).toEqual([]);
+    expect(projectAudienceForSkills(GRID, 'codex', [both], PLUGIN).findings).toEqual([]);
   });
 });
 
-describe('projectAudienceForHost: the order of changes and what a rename may land on', () => {
+describe('projectAudience: the order of changes and what a rename may land on', () => {
   const WIDEN = 'audience: agent\naudience-fallback: widen\n';
 
   it('moves a directory away before another skill is moved onto its path', () => {
-    const { changes, findings } = projectAudience(
+    const { changes, findings } = projectAudienceForSkills(
       GRID,
       'codex',
       [named('a', WIDEN), named('agent-only-a', WIDEN)],
@@ -1096,7 +1156,7 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
   });
 
   it('puts removals first, then moves, then writes', () => {
-    const { changes } = projectAudience(
+    const { changes } = projectAudienceForSkills(
       GRID,
       'codex',
       [named('a', WIDEN), named('b', 'audience: user\n'), named('z', 'audience: agent\n')],
@@ -1113,7 +1173,7 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
 
   it('a rename may land on the path of a skill the host leaves out', () => {
     const unusable = named('agent-only-a', 'audience: everyone\n');
-    const { changes, findings } = projectAudience(
+    const { changes, findings } = projectAudienceForSkills(
       GRID,
       'codex',
       [named('a', WIDEN), unusable],
@@ -1127,7 +1187,9 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
   });
 
   it('a rename may not land on an entry under skills/ that is not a readable skill', () => {
-    const result = projectAudience(GRID, 'codex', [named('a', WIDEN)], PLUGIN, ['agent-only-a']);
+    const result = projectAudienceForSkills(GRID, 'codex', [named('a', WIDEN)], PLUGIN, [
+      'agent-only-a',
+    ]);
     const hard = result.findings.filter((f) => f.severity === 'hard');
     expect(hard).toHaveLength(1);
     expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
@@ -1146,7 +1208,7 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
       'agent-only-a',
       `---\nname: b\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
     );
-    const result = projectAudience(GRID, 'codex', [first, second], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [first, second], PLUGIN);
     const hard = result.findings.filter((f) => f.severity === 'hard');
     expect(hard.map((f) => f.code)).toEqual([
       'skill-audience-prefix-invalid',
@@ -1162,7 +1224,7 @@ describe('projectAudienceForHost: the order of changes and what a rename may lan
       'agent-only-a',
       `---\nname: a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
     );
-    const { changes, findings } = projectAudience(GRID, 'codex', [inPlace], PLUGIN);
+    const { changes, findings } = projectAudienceForSkills(GRID, 'codex', [inPlace], PLUGIN);
     expect(findings.filter((f) => f.severity === 'hard')).toEqual([]);
     expect(changes).toEqual([
       {
@@ -1180,7 +1242,7 @@ describe('hand-written Claude Code keys beside a declaration (§3, §4.1)', () =
   /** The conflict findings per host, as [host label in the message, finding] pairs. */
   function conflicts(extra: string, claudeCodeTargeted = true) {
     return HOSTS.map((host) =>
-      projectAudience(
+      projectAudienceForSkills(
         GRID,
         host,
         [named('deploy', extra)],
@@ -1264,7 +1326,7 @@ describe('a rename is checked as a case-insensitive file system sees names', () 
   it.each(['Agent-Only-A', 'AGENT-ONLY-A', 'agent-only-A'])(
     'may not land on skills/%s, which differs from the prefixed name only in case',
     (entry) => {
-      const result = projectAudience(GRID, 'codex', [named('a', WIDEN)], PLUGIN, [entry]);
+      const result = projectAudienceForSkills(GRID, 'codex', [named('a', WIDEN)], PLUGIN, [entry]);
       const hard = result.findings.filter((f) => f.severity === 'hard');
       expect(hard).toHaveLength(1);
       expect(hard[0]?.code).toBe('skill-audience-prefix-invalid');
@@ -1275,7 +1337,9 @@ describe('a rename is checked as a case-insensitive file system sees names', () 
 
   it('may not land on an entry that differs only in Unicode normalisation', () => {
     const composed = named('caf\u00e9', WIDEN);
-    const result = projectAudience(GRID, 'codex', [composed], PLUGIN, ['agent-only-cafe\u0301']);
+    const result = projectAudienceForSkills(GRID, 'codex', [composed], PLUGIN, [
+      'agent-only-cafe\u0301',
+    ]);
     expect(result.findings.filter((f) => f.severity === 'hard').length).toBeGreaterThan(0);
     expect(result.changes).toEqual([{ kind: 'remove', path: 'skills/caf\u00e9' }]);
   });
@@ -1285,7 +1349,7 @@ describe('a rename is checked as a case-insensitive file system sees names', () 
       'Agent-Only-A',
       `---\nname: agent-only-a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
     );
-    const { changes, findings } = projectAudience(
+    const { changes, findings } = projectAudienceForSkills(
       GRID,
       'codex',
       [upper, named('a', WIDEN)],
@@ -1303,7 +1367,7 @@ describe('a rename is checked as a case-insensitive file system sees names', () 
       'Agent-Only-A',
       `---\nname: a\ndescription: Does a thing.\n${WIDEN}---\nBody.\n`,
     );
-    const result = projectAudience(GRID, 'codex', [upper], PLUGIN);
+    const result = projectAudienceForSkills(GRID, 'codex', [upper], PLUGIN);
     const hard = result.findings.filter((f) => f.severity === 'hard');
     expect(hard).toHaveLength(1);
     expect(hard[0]?.message).toContain('only in letter case');

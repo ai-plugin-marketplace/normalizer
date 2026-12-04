@@ -24,10 +24,11 @@ import * as path from 'node:path';
 
 import type { Finding } from '../findings.js';
 import { isContainedPackagePath } from '../targets/agent-plugins-mcp.js';
-import { CODEX_POLICY_FILE, renderHostSkillFile } from './audience-transform.js';
-import type { CodexPolicyFileSource, SourceSkill } from './audience-transform.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
-import { frontmatterValues, parseSkillFile } from './skill-file.js';
+import { CODEX_POLICY_FILE } from './codex-policy-file.js';
+import { withoutSourceKeys } from './model.js';
+import type { CodexPolicyFileSource, SourceSkill } from './model.js';
+import { frontmatterValues, parseSkillFile, unresolvedAlias } from './skill-file.js';
 
 /** Where a plugin keeps its skills, relative to its root: one directory per skill. */
 const SKILLS_DIR = 'skills';
@@ -334,13 +335,15 @@ export function readSourceSkills(pluginDir: string, plugin: string): SourceSkill
       );
       continue;
     }
-    try {
-      renderHostSkillFile({ file: parsed.file });
-    } catch (error) {
+    const unwritable =
+      parsed.file.frontmatter === undefined
+        ? undefined
+        : unresolvedAlias(withoutSourceKeys(parsed.file.frontmatter));
+    if (unwritable !== undefined) {
       report(
         'source-unreadable',
         skillPath,
-        `the frontmatter cannot be written without its audience keys (${describeError(error)})`,
+        `the frontmatter cannot be written without its audience keys (${unwritable})`,
         'do not refer to the audience or audience-fallback value from another key',
       );
       continue;

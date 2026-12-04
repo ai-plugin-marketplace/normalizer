@@ -15,6 +15,7 @@ import {
   parseSkillFile,
   removeFrontmatterKey,
   renderSkillFile,
+  unresolvedAlias,
 } from './skill-file.js';
 import type { SkillFile } from './skill-file.js';
 
@@ -146,5 +147,45 @@ describe('renderSkillFile', () => {
     const file = parsed(`---\n${long}\naudience: user\n---\nBody.\n`);
     file.frontmatter?.delete('audience');
     expect(renderSkillFile(file)).toBe(`---\n${long}\n---\nBody.\n`);
+  });
+});
+
+describe('unresolvedAlias', () => {
+  /** The frontmatter of `content` after removing `key`. */
+  function withoutKey(content: string, key: string): SkillFile {
+    const file = parsed(content);
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    removeFrontmatterKey(file.frontmatter, key);
+    return file;
+  }
+
+  it('names an alias whose anchor an edit removed, as rendering would fail on it', () => {
+    const file = withoutKey('---\naudience: &who user\nowner: *who\n---\n', 'audience');
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    const problem = unresolvedAlias(file.frontmatter);
+    expect(problem).toBe('Unresolved alias (the anchor must be set before the alias): who');
+    expect(() => renderSkillFile(file)).toThrow(problem);
+  });
+
+  it('accepts frontmatter whose aliases all resolve, which renders', () => {
+    const file = withoutKey(
+      '---\nmodel: &m inherit\naudience: user\nowner: *m\nnested:\n  value: *m\n---\n',
+      'audience',
+    );
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    expect(unresolvedAlias(file.frontmatter)).toBeUndefined();
+    expect(() => renderSkillFile(file)).not.toThrow();
+  });
+
+  it('accepts an anchor that a removed key alone referred to', () => {
+    const file = withoutKey('---\nmodel: &m inherit\naudience: *m\n---\n', 'audience');
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    expect(unresolvedAlias(file.frontmatter)).toBeUndefined();
+  });
+
+  it('names an alias nested in a collection', () => {
+    const file = withoutKey('---\naudience: &who user\nmeta:\n  - *who\n---\n', 'audience');
+    if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+    expect(unresolvedAlias(file.frontmatter)).toContain(': who');
   });
 });

@@ -17,11 +17,11 @@
  * @see https://agentskills.io/specification (the `SKILL.md` format)
  */
 
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument, visit } from 'yaml';
 import type { Document, Pair } from 'yaml';
 
 /** The UTF-8 byte-order mark, as it appears at the start of decoded text. */
-const BOM = '﻿';
+export const BOM = '﻿';
 
 /**
  * The frontmatter fence: an opening `---` line, the YAML text (possibly empty), and a closing
@@ -186,4 +186,22 @@ export function renderSkillFile(file: SkillFile): string {
   const yamlText = isEmpty ? commentLines(frontmatter) : frontmatter.toString({ lineWidth: 0 });
   const head = `---\n${yamlText}---\n`;
   return `${file.bom ? BOM : ''}${file.eol === '\n' ? head : head.replaceAll('\n', file.eol)}${body}`;
+}
+
+/**
+ * Why the frontmatter cannot be written as YAML, or `undefined` when it can. The one way an edit
+ * can make it unwritable is by removing the anchor an alias elsewhere in it refers to (or every
+ * occurrence of it before the alias); this is checked on the document's structure, and the problem
+ * is worded as the YAML library words the error {@link renderSkillFile} would throw.
+ */
+export function unresolvedAlias(frontmatter: Document): string | undefined {
+  let problem: string | undefined;
+  visit(frontmatter, {
+    Alias(_key, node) {
+      if (node.resolve(frontmatter) !== undefined) return undefined;
+      problem = `Unresolved alias (the anchor must be set before the alias): ${node.source}`;
+      return visit.BREAK;
+    },
+  });
+  return problem;
 }

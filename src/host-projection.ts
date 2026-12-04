@@ -27,7 +27,7 @@ import type { Finding } from './findings.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
 import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
-import type { AudienceHost } from './skills/audience-transform.js';
+import type { AudienceHost } from './skills/model.js';
 import { projectSkillsForHost } from './skills/skill-projection.js';
 import { readSourceSkills } from './skills/source-skills.js';
 
@@ -301,14 +301,13 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
 
   const hosts = targets.map((target): HostProjection => {
     const audienceHost = audienceHostFor(grid, target);
-    const projected = projectSkillsForHost(
+    const projected = projectSkillsForHost(skills, {
       grid,
-      audienceHost,
-      skills,
-      entries,
+      host: audienceHost,
       plugin,
+      skillsEntries: entries,
       restrictingHostTargeted,
-    );
+    });
     const host = hostForTarget(target);
     return { target, ...(host === undefined ? {} : { host }), ...projected };
   });

@@ -33,7 +33,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid, HostId } from '../capability-grid/schema.js';
 import { applyHostChanges } from '../test-support/apply-host-changes.js';
-import type { AudienceHost } from './audience-transform.js';
+import type { AudienceHost } from './model.js';
 import { projectSkillsForHost } from './skill-projection.js';
 import type { HostSkillsResult } from './skill-projection.js';
 import { readSourceSkills } from './source-skills.js';
@@ -72,14 +72,13 @@ function project(
 ): HostSkillsResult {
   const source = readSourceSkills(pluginDir, PLUGIN);
   expect(source.findings).toEqual([]);
-  return projectSkillsForHost(
+  return projectSkillsForHost(source.skills, {
     grid,
-    typeof host === 'string' ? { kind: 'grid', id: host } : host,
-    source.skills,
-    source.entries,
-    PLUGIN,
-    claudeCodeTargeted,
-  );
+    host: typeof host === 'string' ? { kind: 'grid', id: host } : host,
+    plugin: PLUGIN,
+    skillsEntries: source.entries,
+    restrictingHostTargeted: claudeCodeTargeted,
+  });
 }
 
 /** Applies the changes strictly to a fresh copy of the plugin and returns a reader of the copy. */
