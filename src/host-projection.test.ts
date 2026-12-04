@@ -597,8 +597,7 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     },
   );
 
-  it('does not read a host manifest that links out of the plugin, and counts it as naming every directory', () => {
-    // The manifest outside names no skills directory, so reading it would make this soft.
+  it('does not read a host manifest that links out of the plugin: it names no skills directory', () => {
     fs.writeFileSync(path.join(workDir, 'plugin.json'), '{"name":"ops"}\n');
     fs.mkdirSync(path.join(pluginDir, '.codex-plugin'), { recursive: true });
     fs.symlinkSync(
@@ -608,7 +607,7 @@ describe('projectPluginForHosts: a declaration that could go unread is reported 
     write(pluginDir, 'extra/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
     const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
     expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({ severity: 'hard', code: 'skill-location-unsupported' });
+    expect(findings[0]).toMatchObject({ severity: 'soft', code: 'skill-location-unsupported' });
     expect(findings[0]?.message).toContain('extra/deploy/SKILL.md');
   });
 
@@ -872,6 +871,65 @@ describe('projectPluginForHosts: every change list can be applied (§5.1 directo
     expect(tree(out)).toEqual(['skills/agent-only-a/SKILL.md']);
     expect(read(out, 'skills/agent-only-a/SKILL.md')).toBe('---\nname: [unclosed\n---\nBody.\n');
   });
+});
+
+/** Whether file names in the temporary directory are looked up regardless of case. */
+function caseInsensitiveTemp(): boolean {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'case-probe-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'probe'), '');
+    return fs.existsSync(path.join(dir, 'PROBE'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('projectPluginForHosts: known names are looked up as the file system looks them up', () => {
+  it.runIf(caseInsensitiveTemp())(
+    'reads a lower-case skill.md as the skill on a case-insensitive file system',
+    () => {
+      write(pluginDir, 'skills/deploy/skill.md', skillMd('deploy', 'audience: user\n'));
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+      expect(findings).toEqual([]);
+      expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['deploy', 'native', []]]);
+    },
+  );
+
+  it.runIf(caseInsensitiveTemp())(
+    'keeps what an upper-case AGENTS/OPENAI.YAML states on a case-insensitive file system',
+    () => {
+      write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      write(pluginDir, 'skills/deploy/AGENTS/OPENAI.YAML', 'interface:\n  display_name: Deploy\n');
+      const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['codex'] });
+      expect(findings).toEqual([]);
+      const policy = hostFor(hosts, 'codex').changes.find(
+        (change) => change.kind === 'write' && change.path.endsWith('openai.yaml'),
+      );
+      expect(policy).toBeDefined();
+      expect(policy?.kind === 'write' && policy.content).toContain('display_name: Deploy');
+      expect(policy?.kind === 'write' && policy.content).toContain(
+        'allow_implicit_invocation: false',
+      );
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'reads a skill whose directory can be searched but not listed, and warns that it was not searched',
+    () => {
+      write(pluginDir, 'skills/deploy/SKILL.md', skillMd('deploy', 'audience: user\n'));
+      const dir = path.join(pluginDir, 'skills', 'deploy');
+      fs.chmodSync(dir, 0o111);
+      try {
+        const { hosts, findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({ severity: 'soft', code: 'source-unreadable' });
+        expect(findings[0]?.message).toContain('skills/deploy');
+        expect(summary(hostFor(hosts, 'claude').outcomes)).toEqual([['deploy', 'native', []]]);
+      } finally {
+        fs.chmodSync(dir, 0o755);
+      }
+    },
+  );
 });
 
 describe('projectPluginForHosts: entries under skills/ that are not skills', () => {

@@ -7,15 +7,16 @@
  *   is refused;
  * - a path whose target resolves outside the plugin, through a link anywhere along it, is refused,
  *   and so is a link whose target does not exist, since its containment cannot be established;
- * - only a regular file is read as text, and what is opened is the resolved file itself, so a link
- *   swapped in between the check and the read is not followed.
+ * - only a regular file is read as text. What is opened is the resolved file itself, and a read
+ *   that cannot show the opened file is the one it checked, because the plugin changed meanwhile,
+ *   is refused rather than trusted.
  *
  * Text read this way travels as a {@link PluginFile}. The parsers below take only that type, so text
  * that did not come through these rules cannot reach them.
  *
  * Whether a link inside the plugin is acceptable at a given place is the caller's decision, not this
- * module's: {@link PluginSource.list} reports how each entry is reached, so a caller that must not
- * rewrite a file through a link can tell.
+ * module's: {@link PluginSource.list} and {@link PluginSource.entry} report how each entry is
+ * reached, so a caller that must not rewrite a file through a link can tell.
  *
  * This module also owns path containment for the package: {@link isContainedPackagePath},
  * {@link isSameOrWithin} and {@link hasTraversalSegment}.
@@ -31,27 +32,47 @@ import type { z } from 'zod';
 import { parseSkillFile } from './skills/skill-file.js';
 import type { SkillFileParseResult } from './skills/skill-file.js';
 
-declare const pluginFile: unique symbol;
+/**
+ * Text that was read from inside a plugin through {@link PluginSource.read}.
+ *
+ * Only this module creates one, and the private field makes the type nominal: a structural copy,
+ * such as `{ ...file, text: 'other' }`, is not a `PluginFile`.
+ */
+class PluginFileValue {
+  readonly #path: string;
+  readonly #text: string;
+
+  constructor(relPath: string, text: string) {
+    this.#path = relPath;
+    this.#text = text;
+  }
+
+  /** Where the file is, relative to the plugin's root, with `/` separators, as it was requested. */
+  get path(): string {
+    return this.#path;
+  }
+
+  /** The file's content, decoded as UTF-8. */
+  get text(): string {
+    return this.#text;
+  }
+}
 
 /** Text that was read from inside a plugin through {@link PluginSource.read}. */
-export interface PluginFile {
-  readonly [pluginFile]: true;
-  /** Where the file is, relative to the plugin's root, with `/` separators, as it was requested. */
-  readonly path: string;
-  /** The file's content, decoded as UTF-8. */
-  readonly text: string;
-}
+export type PluginFile = PluginFileValue;
 
 /**
  * Why something at a path cannot be used. `problem` completes the sentence "`<path>` ...".
  *
- * - `outside`: the path, or a link along it, resolves outside the plugin, or is a dangling link.
+ * - `outside`: the path, or a link along it, resolves outside the plugin, or a link along it does
+ *   not resolve at all.
  * - `not-a-file` / `not-a-directory`: something is there, but not what was asked for.
  * - `unreadable`: the file system refused the read.
+ * - `changed`: what was opened is not what was checked, because the plugin changed meanwhile.
  */
 interface Unusable {
   readonly kind: 'unusable';
-  readonly reason: 'outside' | 'not-a-file' | 'not-a-directory' | 'unreadable';
+  readonly reason: 'outside' | 'not-a-file' | 'not-a-directory' | 'unreadable' | 'changed';
   readonly problem: string;
 }
 
@@ -74,10 +95,14 @@ export interface PluginEntry {
 }
 
 /** What {@link PluginSource.list} found at a path: the directory's entries in name order. */
-export type ListResult =
+type ListResult =
   | { readonly kind: 'absent' }
   | Unusable
   | { readonly kind: 'directory'; readonly entries: readonly PluginEntry[] };
+
+/** What {@link PluginSource.entry} found at a path. */
+type EntryResult =
+  { readonly kind: 'absent' } | Unusable | { readonly kind: 'entry'; readonly entry: PluginEntry };
 
 /** A plugin's directory, read only through the rules this module describes. */
 export interface PluginSource {
@@ -87,9 +112,16 @@ export interface PluginSource {
   read(relPath: string): ReadResult;
   /**
    * Lists the directory at `relPath` (`''` for the plugin's root), following links only while they
-   * stay inside the plugin.
+   * stay inside the plugin. For discovery; to look at one known name, use {@link PluginSource.entry}.
    */
   list(relDir: string): ListResult;
+  /**
+   * The entry at `relPath`, classified as {@link PluginSource.list} classifies entries, without
+   * following a link at `relPath` itself. Links along the way are followed while they stay inside
+   * the plugin. The name is looked up as the file system looks it up, so on a case-insensitive file
+   * system `skill.md` is found as `SKILL.md`.
+   */
+  entry(relPath: string): EntryResult;
   /**
    * Where `relPath` resolves once every link is followed, relative to the plugin's root with `/`
    * separators (`''` for the root). Two paths that resolve alike are one file or directory on disk.
@@ -168,69 +200,126 @@ function unusable(reason: Unusable['reason'], problem: string): Unusable {
 
 const OUTSIDE = unusable('outside', 'does not resolve within the plugin');
 
+const CHANGED = unusable(
+  'changed',
+  'changed while it was being read, so what was read cannot be shown to be inside the plugin',
+);
+
+function unreadable(error: unknown): Unusable {
+  return unusable('unreadable', `could not be read (${describeError(error)})`);
+}
+
 /** Whether a file-system error means nothing is at the path. */
 function isMissing(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-/** Whether `full` is a link whose target does not exist. */
-function isDanglingLink(full: string): boolean {
-  try {
-    return fs.lstatSync(full, { throwIfNoEntry: false })?.isSymbolicLink() === true;
-  } catch {
-    return false;
-  }
+/** Whether two stats describe the same file-system object. */
+function sameObject(a: fs.Stats, b: fs.Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+/** What a stat says is there, in the terms of {@link PluginEntry}. */
+function kindOf(stat: fs.Stats): PluginEntry['kind'] {
+  return stat.isFile() ? 'file' : stat.isDirectory() ? 'directory' : 'other';
 }
 
 /**
  * Opens a plugin's directory for reading.
  *
+ * The directory is resolved once, here, to one absolute real path, the pinned root. Every lookup
+ * is made under it, and every result is checked against it: a relative `pluginDir` and its
+ * absolute form read alike.
+ *
+ * Node offers no lookup that confines itself to a directory, so each read checks what it opened
+ * against what it resolved: the opened file must be the object at the resolved path, and that path
+ * must still resolve to itself, with no link along it. A plugin that changes under a read so that
+ * this cannot be shown is reported as `changed`, never read.
+ *
  * @param name - The plugin's name for findings; the directory's base name when omitted.
  * @throws If `pluginDir` is not an existing directory. That is a caller error, not a property of
  *   the plugin's content.
  */
-export function openPlugin(pluginDir: string, name = path.basename(pluginDir)): PluginSource {
+export function openPlugin(
+  pluginDir: string,
+  name = path.basename(path.resolve(pluginDir)),
+): PluginSource {
   if (fs.statSync(pluginDir, { throwIfNoEntry: false })?.isDirectory() !== true) {
     throw new Error(`Plugin directory does not exist or is not a directory: ${pluginDir}`);
   }
-  const root = fs.realpathSync.native(pluginDir);
+  const root = fs.realpathSync.native(path.resolve(pluginDir));
 
-  /** The absolute path of a plugin-relative one, or `undefined` when it is not plugin-relative. */
+  /** The absolute path under the root of a plugin-relative one; `undefined` if it is not one. */
   const locate = (relPath: string): string | undefined => {
     if (relPath.includes('\0') || path.isAbsolute(relPath) || hasTraversalSegment(relPath)) {
       return undefined;
     }
-    return path.join(pluginDir, ...relPath.split('/').filter((segment) => segment !== ''));
+    return path.join(root, ...relPath.split('/').filter((segment) => segment !== ''));
   };
 
-  /** Where an absolute path resolves, when that is inside the plugin. */
-  const realWithin = (full: string): string | undefined => {
-    try {
-      const real = fs.realpathSync.native(full);
-      return isWithin(root, real) ? real : undefined;
-    } catch {
-      return undefined;
+  /**
+   * Why nothing resolves at `full`: absent when the nearest thing that exists on the way to it
+   * resolves inside the plugin, `outside` when that is a dangling link or resolves outside.
+   */
+  const whyMissing = (full: string): { readonly kind: 'absent' } | Unusable => {
+    for (let at = full; ; at = path.dirname(at)) {
+      let stat: fs.Stats | undefined;
+      try {
+        stat = fs.lstatSync(at, { throwIfNoEntry: false });
+      } catch (error) {
+        if (!isMissing(error)) return unreadable(error);
+      }
+      if (stat !== undefined) {
+        try {
+          return isWithin(root, fs.realpathSync.native(at)) ? { kind: 'absent' } : OUTSIDE;
+        } catch {
+          // A link that exists but does not resolve: where it leads cannot be established.
+          return OUTSIDE;
+        }
+      }
+      if (at === root || path.dirname(at) === at) return { kind: 'absent' };
     }
   };
 
-  /** Classifies one directory entry, following a link to see what it reaches. */
-  const classify = (full: string, dirent: fs.Dirent): PluginEntry => {
-    const { name: entryName } = dirent;
-    if (!dirent.isSymbolicLink()) {
-      const kind = dirent.isFile() ? 'file' : dirent.isDirectory() ? 'directory' : 'other';
-      return { name: entryName, kind, via: 'direct' };
-    }
-    let target: fs.Stats | undefined;
+  /** The real path of an existing `full` inside the plugin, or why there is none. */
+  const resolveExisting = (
+    full: string,
+  ): { readonly kind: 'found'; readonly real: string } | { readonly kind: 'absent' } | Unusable => {
+    let real: string;
     try {
-      target = fs.statSync(full, { throwIfNoEntry: false });
-    } catch {
-      target = undefined;
+      real = fs.realpathSync.native(full);
+    } catch (error) {
+      return isMissing(error) ? whyMissing(full) : unreadable(error);
     }
-    if (target === undefined) return { name: entryName, kind: 'missing', via: 'link-outside' };
-    const kind = target.isFile() ? 'file' : target.isDirectory() ? 'directory' : 'other';
-    const via = isContainedPackagePath(pluginDir, full) ? 'link-within' : 'link-outside';
-    return { name: entryName, kind, via };
+    return isWithin(root, real) ? { kind: 'found', real } : OUTSIDE;
+  };
+
+  /**
+   * Whether `real` still resolves to itself, with no link along it, and is still `object`. This is
+   * how a read shows that what it opened is what it checked.
+   */
+  const stillAt = (real: string, object: fs.Stats): boolean => {
+    try {
+      return fs.realpathSync.native(real) === real && sameObject(fs.lstatSync(real), object);
+    } catch {
+      return false;
+    }
+  };
+
+  /** Classifies the entry at `full`, whose own stat (not following a link) is `own`. */
+  const classify = (entryName: string, full: string, own: fs.Stats): PluginEntry => {
+    if (!own.isSymbolicLink()) return { name: entryName, kind: kindOf(own), via: 'direct' };
+    let real: string;
+    let target: fs.Stats;
+    try {
+      real = fs.realpathSync.native(full);
+      target = fs.statSync(real);
+    } catch {
+      return { name: entryName, kind: 'missing', via: 'link-outside' };
+    }
+    const via = isWithin(root, real) ? 'link-within' : 'link-outside';
+    return { name: entryName, kind: kindOf(target), via };
   };
 
   return {
@@ -239,40 +328,36 @@ export function openPlugin(pluginDir: string, name = path.basename(pluginDir)): 
     read(relPath) {
       const full = locate(relPath);
       if (full === undefined) return OUTSIDE;
-      let stat: fs.Stats | undefined;
+      const at = resolveExisting(full);
+      if (at.kind !== 'found') return at;
+      let checked: fs.Stats;
       try {
-        stat = fs.statSync(full, { throwIfNoEntry: false });
+        checked = fs.lstatSync(at.real);
       } catch (error) {
-        if (!isMissing(error)) {
-          return unusable('unreadable', `could not be read (${describeError(error)})`);
-        }
+        return isMissing(error) ? CHANGED : unreadable(error);
       }
-      if (stat === undefined) {
-        // A dangling link is there, but where it leads cannot be established.
-        return isDanglingLink(full) ? OUTSIDE : { kind: 'absent' };
-      }
-      if (!isContainedPackagePath(pluginDir, full)) return OUTSIDE;
-      if (!stat.isFile()) return unusable('not-a-file', 'is not a regular file');
-      const real = realWithin(full);
-      if (real === undefined) return OUTSIDE;
+      if (!checked.isFile()) return unusable('not-a-file', 'is not a regular file');
       let fd: number;
       try {
-        // Open the resolved file without following a link there, so what is read is what was
-        // checked. O_NONBLOCK keeps a FIFO swapped in meanwhile from blocking; fstat rejects it.
-        // (Windows has no O_NOFOLLOW; there the undefined flag ORs to 0.)
+        // The resolved path has no link along it; O_NOFOLLOW refuses one swapped in at its end,
+        // and O_NONBLOCK keeps a FIFO swapped in from blocking. (Windows has no O_NOFOLLOW; there
+        // the undefined flag ORs to 0, and the identity check below stands alone.)
         fd = fs.openSync(
-          real,
+          at.real,
           fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
         );
       } catch (error) {
-        return unusable('unreadable', `could not be read (${describeError(error)})`);
+        return unreadable(error);
       }
       try {
-        if (!fs.fstatSync(fd).isFile()) return unusable('not-a-file', 'is not a regular file');
+        const opened = fs.fstatSync(fd);
+        if (!opened.isFile()) return unusable('not-a-file', 'is not a regular file');
+        if (!sameObject(opened, checked)) return CHANGED;
         const text = fs.readFileSync(fd, 'utf-8');
-        return { kind: 'file', file: { path: relPath, text } as PluginFile };
+        if (!stillAt(at.real, opened)) return CHANGED;
+        return { kind: 'file', file: new PluginFileValue(relPath, text) };
       } catch (error) {
-        return unusable('unreadable', `could not be read (${describeError(error)})`);
+        return unreadable(error);
       } finally {
         fs.closeSync(fd);
       }
@@ -281,34 +366,59 @@ export function openPlugin(pluginDir: string, name = path.basename(pluginDir)): 
     list(relDir) {
       const full = locate(relDir);
       if (full === undefined) return OUTSIDE;
-      let entry: fs.Stats | undefined;
-      try {
-        entry = fs.lstatSync(full, { throwIfNoEntry: false });
-      } catch (error) {
-        if (isMissing(error)) return { kind: 'absent' };
-        return unusable('unreadable', `could not be read (${describeError(error)})`);
-      }
-      if (entry === undefined) return { kind: 'absent' };
-      if (!isContainedPackagePath(pluginDir, full)) return OUTSIDE;
+      const at = resolveExisting(full);
+      if (at.kind !== 'found') return at;
+      let before: fs.Stats;
       let dirents: fs.Dirent[];
       try {
-        if (fs.statSync(full, { throwIfNoEntry: false })?.isDirectory() !== true) {
-          return unusable('not-a-directory', 'is not a directory');
-        }
-        dirents = fs.readdirSync(full, { withFileTypes: true });
+        before = fs.lstatSync(at.real);
+        if (!before.isDirectory()) return unusable('not-a-directory', 'is not a directory');
+        dirents = fs.readdirSync(at.real, { withFileTypes: true });
       } catch (error) {
-        return unusable('unreadable', `could not be read (${describeError(error)})`);
+        return unreadable(error);
       }
-      const entries = dirents
-        .map((dirent) => classify(path.join(full, dirent.name), dirent))
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      if (!stillAt(at.real, before)) return CHANGED;
+      const entries: PluginEntry[] = [];
+      for (const dirent of dirents) {
+        const child = path.join(at.real, dirent.name);
+        let own: fs.Stats | undefined;
+        try {
+          own = fs.lstatSync(child, { throwIfNoEntry: false });
+        } catch {
+          own = undefined;
+        }
+        // An entry removed since the listing is no longer there to classify.
+        if (own !== undefined) entries.push(classify(dirent.name, child, own));
+      }
+      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       return { kind: 'directory', entries };
+    },
+
+    entry(relPath) {
+      const full = locate(relPath);
+      if (full === undefined || full === root) return OUTSIDE;
+      const parent = resolveExisting(path.dirname(full));
+      if (parent.kind !== 'found') return parent;
+      const entryName = path.basename(full);
+      const at = path.join(parent.real, entryName);
+      let own: fs.Stats | undefined;
+      try {
+        own = fs.lstatSync(at, { throwIfNoEntry: false });
+      } catch (error) {
+        if (isMissing(error)) return { kind: 'absent' };
+        return unreadable(error);
+      }
+      if (own === undefined) return { kind: 'absent' };
+      return { kind: 'entry', entry: classify(entryName, at, own) };
     },
 
     resolve(relPath) {
       const full = locate(relPath);
-      const real = full === undefined ? undefined : realWithin(full);
-      return real === undefined ? undefined : path.relative(root, real).split(path.sep).join('/');
+      if (full === undefined) return undefined;
+      const at = resolveExisting(full);
+      return at.kind === 'found'
+        ? path.relative(root, at.real).split(path.sep).join('/')
+        : undefined;
     },
   };
 }

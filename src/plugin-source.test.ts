@@ -139,6 +139,32 @@ describe('PluginSource.read', () => {
     expect(openPlugin(pluginDir).read('agents/x.md')).toMatchObject({ reason: 'outside' });
   });
 
+  it('refuses a path below a dangling link, rather than calling it absent', () => {
+    link('../nowhere', '.codex-plugin');
+    const source = openPlugin(pluginDir);
+    expect(source.read('.codex-plugin/plugin.json')).toMatchObject({ reason: 'outside' });
+    expect(source.list('.codex-plugin/nested')).toMatchObject({ reason: 'outside' });
+    expect(source.entry('.codex-plugin/plugin.json')).toMatchObject({ reason: 'outside' });
+  });
+
+  it('reads a file below an ancestor that is a link inside the plugin', () => {
+    write('shared/meta/plugin.json', '{}');
+    link('shared/meta', '.codex-plugin');
+    expect(fileAt(openPlugin(pluginDir), '.codex-plugin/plugin.json').text).toBe('{}');
+  });
+
+  it('refuses a file below an ancestor relinked out of the plugin after opening', () => {
+    write('meta/plugin.json', '{}');
+    const source = openPlugin(pluginDir);
+    expect(fileAt(source, 'meta/plugin.json').text).toBe('{}');
+    fs.mkdirSync(path.join(workDir, 'elsewhere'));
+    fs.writeFileSync(path.join(workDir, 'elsewhere', 'plugin.json'), '{"swapped":true}');
+    fs.rmSync(path.join(pluginDir, 'meta'), { recursive: true });
+    link(path.join(workDir, 'elsewhere'), 'meta');
+    expect(source.read('meta/plugin.json')).toMatchObject({ reason: 'outside' });
+    expect(source.list('meta')).toMatchObject({ reason: 'outside' });
+  });
+
   it.each(['../ops-sibling/x.md', 'agents/../../x.md', '/etc/hosts', 'a\0b'])(
     'refuses %s, which is not a path inside the plugin',
     (relPath) => {
@@ -156,6 +182,84 @@ describe('PluginSource.read', () => {
       expect(result.kind === 'unusable' && result.problem).toMatch(/^could not be read \(EACCES/);
     } finally {
       fs.chmodSync(file, 0o644);
+    }
+  });
+});
+
+describe('a plugin opened by a relative path', () => {
+  it('reads, lists, classifies and resolves exactly as when opened by its absolute path', () => {
+    write('skills/a/SKILL.md', 'a\n');
+    write('shared/c/SKILL.md', 'c\n');
+    link('../shared/c', 'skills/c');
+    fs.mkdirSync(path.join(workDir, 'outside'));
+    link(path.join(workDir, 'outside'), 'skills/d');
+    link('../nowhere', 'skills/e');
+    const absolute = openPlugin(pluginDir);
+    const relative = openPlugin(path.relative(process.cwd(), pluginDir));
+    expect(relative.name).toBe(absolute.name);
+    for (const rel of ['skills', '', 'skills/c']) {
+      expect(relative.list(rel)).toEqual(absolute.list(rel));
+    }
+    for (const rel of ['skills/a/SKILL.md', 'skills/c/SKILL.md', 'skills/d', 'skills/e']) {
+      expect(relative.entry(rel)).toEqual(absolute.entry(rel));
+      expect(relative.resolve(rel)).toEqual(absolute.resolve(rel));
+      const [r, a] = [relative.read(rel), absolute.read(rel)];
+      expect(r.kind === 'file' ? r.file.text : r).toEqual(a.kind === 'file' ? a.file.text : a);
+    }
+  });
+});
+
+describe('PluginSource.entry', () => {
+  it('classifies one entry without following a link at it', () => {
+    write('skills/a/SKILL.md', '');
+    write('shared/x.md', '');
+    link('../../shared/x.md', 'skills/a/linked.md');
+    fs.writeFileSync(path.join(workDir, 'secret.md'), '');
+    link(path.join(workDir, 'secret.md'), 'skills/a/out.md');
+    link('nowhere', 'skills/a/gone');
+    const source = openPlugin(pluginDir);
+    expect(source.entry('skills/a/SKILL.md')).toEqual({
+      kind: 'entry',
+      entry: { name: 'SKILL.md', kind: 'file', via: 'direct' },
+    });
+    expect(source.entry('skills/a')).toEqual({
+      kind: 'entry',
+      entry: { name: 'a', kind: 'directory', via: 'direct' },
+    });
+    expect(source.entry('skills/a/linked.md')).toMatchObject({
+      entry: { kind: 'file', via: 'link-within' },
+    });
+    expect(source.entry('skills/a/out.md')).toMatchObject({
+      entry: { kind: 'file', via: 'link-outside' },
+    });
+    expect(source.entry('skills/a/gone')).toMatchObject({
+      entry: { kind: 'missing', via: 'link-outside' },
+    });
+  });
+
+  it('reports a missing name, or one under a file, as absent', () => {
+    write('agents', '');
+    const source = openPlugin(pluginDir);
+    expect(source.entry('skills/a/SKILL.md')).toEqual({ kind: 'absent' });
+    expect(source.entry('agents/openai.yaml')).toEqual({ kind: 'absent' });
+  });
+
+  it('refuses the root itself, and a path out of the plugin', () => {
+    const source = openPlugin(pluginDir);
+    expect(source.entry('')).toMatchObject({ reason: 'outside' });
+    expect(source.entry('../ops')).toMatchObject({ reason: 'outside' });
+  });
+
+  it.skipIf(process.getuid?.() === 0)('looks up a name in a directory it cannot list', () => {
+    write('skills/a/SKILL.md', '');
+    const dir = path.join(pluginDir, 'skills', 'a');
+    fs.chmodSync(dir, 0o111);
+    try {
+      const source = openPlugin(pluginDir);
+      expect(source.list('skills/a')).toMatchObject({ reason: 'unreadable' });
+      expect(source.entry('skills/a/SKILL.md')).toMatchObject({ entry: { kind: 'file' } });
+    } finally {
+      fs.chmodSync(dir, 0o755);
     }
   });
 });
@@ -232,6 +336,19 @@ describe('PluginSource.resolve', () => {
     expect(source.resolve('skills/missing')).toBeUndefined();
     expect(source.resolve('skills/d')).toBeUndefined();
     expect(source.resolve('../ops')).toBeUndefined();
+  });
+});
+
+describe('PluginFile', () => {
+  it('is nominal: a copy with replaced text is not a file the read path produced', () => {
+    write('agents/x.md', '---\nname: x\n---\n');
+    const file = fileAt(openPlugin(pluginDir), 'agents/x.md');
+    // @ts-expect-error A structural copy does not carry the read path's private brand.
+    const copy: PluginFile = { ...file, text: 'Replacement body.' }; // eslint-disable-line @typescript-eslint/no-misused-spread -- the copy is the point of this test
+    // @ts-expect-error Neither does an object literal with the same fields.
+    parseFrontmatterFile({ path: 'agents/x.md', text: 'Replacement body.' });
+    expect(copy).not.toBeInstanceOf(file.constructor);
+    expect(file.path).toBe('agents/x.md');
   });
 });
 

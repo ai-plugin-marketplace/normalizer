@@ -28,7 +28,7 @@ import { z } from 'zod';
 
 import type { Finding } from '../findings.js';
 import { isSameOrWithin, parseFrontmatterFile, parseJsonFile } from '../plugin-source.js';
-import type { ListResult, PluginEntry, PluginFile, PluginSource } from '../plugin-source.js';
+import type { PluginEntry, PluginFile, PluginSource } from '../plugin-source.js';
 import { parseSkillAudienceDeclaration } from './audience.js';
 import { CODEX_POLICY_FILE } from './codex-policy-file.js';
 import { withoutSourceKeys } from './model.js';
@@ -77,50 +77,31 @@ export interface SourceSkills {
 }
 
 /**
- * The entry named `name` in the directory `relDir`: absent, unusable when the directory cannot be
- * listed, or the entry with its link classified.
- */
-function entryAt(
-  source: PluginSource,
-  relDir: string,
-  name: string,
-):
-  | { readonly kind: 'absent' }
-  | Extract<ListResult, { kind: 'unusable' }>
-  | { readonly kind: 'entry'; readonly entry: PluginEntry } {
-  const listed = source.list(relDir);
-  if (listed.kind !== 'directory') return listed;
-  const entry = listed.entries.find((candidate) => candidate.name === name);
-  return entry === undefined ? { kind: 'absent' } : { kind: 'entry', entry };
-}
-
-/**
  * The skill's existing `agents/openai.yaml`. Anything other than a regular file inside the plugin,
  * reached without following a link at that path, is unusable: the file would have to be rewritten
  * or created there, and that must not land outside the plugin or on a directory.
  */
 function readCodexPolicyFile(source: PluginSource, skillDir: string): CodexPolicyFileSource {
-  const [parentName = '', fileName = ''] = CODEX_POLICY_FILE.split('/');
-  const parent = entryAt(source, skillDir, parentName);
+  const [parentName = ''] = CODEX_POLICY_FILE.split('/');
+  const policyPath = `${skillDir}/${CODEX_POLICY_FILE}`;
+  const outside = { kind: 'unusable', problem: 'does not resolve within the plugin' } as const;
+  const policy = source.entry(policyPath);
+  if (policy.kind === 'unusable' && policy.reason === 'outside') return outside;
+  if (policy.kind === 'entry' && policy.entry.via === 'link-outside') return outside;
+  const parent = source.entry(`${skillDir}/${parentName}`);
   if (parent.kind !== 'entry') return parent;
-  if (parent.entry.via === 'link-outside') {
-    return { kind: 'unusable', problem: 'does not resolve within the plugin' };
-  }
+  if (parent.entry.via === 'link-outside') return outside;
   if (parent.entry.kind !== 'directory' || parent.entry.via !== 'direct') {
     return {
       kind: 'unusable',
       problem: `cannot exist, because ${parentName} beside the skill is not a directory`,
     };
   }
-  const policy = entryAt(source, `${skillDir}/${parentName}`, fileName);
   if (policy.kind !== 'entry') return policy;
-  if (policy.entry.via === 'link-outside') {
-    return { kind: 'unusable', problem: 'does not resolve within the plugin' };
-  }
   if (policy.entry.kind !== 'file' || policy.entry.via !== 'direct') {
     return { kind: 'unusable', problem: 'is not a regular file' };
   }
-  const read = source.read(`${skillDir}/${CODEX_POLICY_FILE}`);
+  const read = source.read(policyPath);
   if (read.kind !== 'file') return read;
   return { kind: 'file', content: read.file.text };
 }
@@ -168,17 +149,12 @@ function statesAudience(file: PluginFile): boolean {
  * The directories a host manifest's `skills` field names, relative to the plugin's root. A host
  * loads a `SKILL.md` under one of these as a skill. Manifests that are missing, unreadable or
  * malformed name none; reporting those is the validators' concern. A manifest that resolves outside
- * the plugin is not read, and counts as naming every directory: a host that follows the link could
- * name any of them.
+ * the plugin is not read, so it names none either.
  */
 function manifestSkillDirs(source: PluginSource): string[] {
   const dirs: string[] = [];
   for (const manifest of SKILL_NAMING_MANIFESTS) {
     const read = source.read(manifest);
-    if (read.kind === 'unusable' && read.reason === 'outside') {
-      dirs.push('');
-      continue;
-    }
     if (read.kind !== 'file') continue;
     const parsed = parseJsonFile(read.file, skillNamingManifestSchema);
     if (!parsed.ok) continue;
@@ -305,7 +281,7 @@ export function readSourceSkills(source: PluginSource): SourceSkills {
     }
     directories.push({ dir, resolved });
 
-    const skillEntry = entryAt(source, dir, SKILL_FILE);
+    const skillEntry = source.entry(skillPath);
     if (skillEntry.kind === 'absent') continue;
     if (skillEntry.kind === 'unusable') {
       report('source-unreadable', skillPath, skillEntry.problem, 'check its permissions');
