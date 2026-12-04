@@ -1,5 +1,21 @@
 # @ai-plugin-marketplace/normalizer
 
+## 0.3.1
+
+### Patch Changes
+
+- [#45](https://github.com/ai-plugin-marketplace/normalizer/pull/45) [`10ad119`](https://github.com/ai-plugin-marketplace/normalizer/commit/10ad119443c5d40969345e24d4d119c932dca783) Thanks [@mike-north](https://github.com/mike-north)! - The Cursor and Gemini hook converters now read `hooks/claude.yaml` through the same shared parse as the Claude target, and the Claude hooks schema has moved to a shared module. Converter output is unchanged for every input that converted before. The Cursor converter no longer throws on a `null` matcher block, a `null` entry in a block's `hooks` list, or a non-list `hooks` value inside a block; it drops them, as it already did other content it cannot map.
+
+  The Cursor, Gemini and Kiro tool-name tables are now read from one shared table, with unchanged contents.
+
+- [#43](https://github.com/ai-plugin-marketplace/normalizer/pull/43) [`886353a`](https://github.com/ai-plugin-marketplace/normalizer/commit/886353af414838f7ad2844d689708886cc3454d9) Thanks [@mike-north](https://github.com/mike-north)! - Restructure the skill transforms internally: each skill is carried to a host through one per-host draft that the frontmatter and audience transforms edit in turn, and the drafts are rendered once. Projection results are unchanged.
+
+  Scope: a skill's frontmatter is still written as YAML to check that it can be written, because only the YAML writer itself is an exact check and findings must match the previous release. It is written once per skill when the plugin is read (without the source keys), and once on a host where the frontmatter transform edits the skill's keys, unless that host leaves the skill out because of its audience and does not check the skill's hand-written invocation keys there. The text each check writes is reused for the host's `SKILL.md`. Rendering writes a `SKILL.md` again only when the audience transform gives the skill its prefixed name, or a native control the frontmatter does not already state with that value. These checks are the only writes whose text can go unused: when no host writes that frontmatter unchanged, or when the skill is left out of the host afterwards for another reason.
+
+- [#50](https://github.com/ai-plugin-marketplace/normalizer/pull/50) [`416e1cb`](https://github.com/ai-plugin-marketplace/normalizer/commit/416e1cbf44256571b106f925a0ccc7aef6f5473c) Thanks [@mike-north](https://github.com/mike-north)! - Describe each build target in one internal table, from which `hostForTarget` and the skill transforms' view of a target are derived. No change to `HostTarget`, `HostProjection` or `hostForTarget`.
+
+- [#46](https://github.com/ai-plugin-marketplace/normalizer/pull/46) [`215cd20`](https://github.com/ai-plugin-marketplace/normalizer/commit/215cd204d18582c738dd423c694d27a77dfa5793) Thanks [@mike-north](https://github.com/mike-north)! - The Claude Code, Codex and Cursor plugin manifest schemas now share one definition of their common fields, so they cannot drift apart by accident. Cursor manifests now get the same error messages as the other hosts for a malformed `name` or `version`. Unused internal MCP config, Gemini agent frontmatter and legacy marketplace schemas were removed.
+
 ## 0.3.0
 
 ### Minor Changes
