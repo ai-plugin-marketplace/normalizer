@@ -11,13 +11,9 @@
  *
  * - **Strict** ({@link parseClaudeHooksYaml}) — the documented Claude hooks shape. Claude's own
  *   hooks file is built from this reading.
- * - **Lenient** ({@link parseClaudeHooksSource}) — the same structure with the Claude-specific
- *   limits relaxed: any event name, any entry `type`, a missing or blank `command`, keys the Claude
- *   shape does not define, a missing `hooks` key, YAML keys left empty (null) where a list is
- *   expected, and an empty document. The Cursor and Gemini
- *   converters read the source this way because each decides for itself what to do with content
- *   Claude would reject (Cursor drops it; Gemini passes it through). Every document the strict
- *   reading accepts, the lenient one accepts with the same content.
+ * - **Lenient** ({@link parseClaudeHooksSource}) — the document as written, unvalidated. The
+ *   Cursor and Gemini converters read the source this way because each decides for itself what to
+ *   do with content Claude would reject (Cursor drops it; Gemini passes it through).
  *
  * @see https://code.claude.com/docs/en/hooks — Claude Code hook configuration
  */
@@ -104,60 +100,30 @@ export function parseClaudeHooksYaml(yamlContent: string): ClaudeHooksFile {
 }
 
 // ---------------------------------------------------------------------------
-// Lenient: the same structure, without Claude's limits
+// Lenient: the document as written
 // ---------------------------------------------------------------------------
 
-/** A hook entry as the lenient reading accepts it: `type` and `command` may be any string or absent. */
-const sourceHookEntrySchema = z.looseObject({
-  type: z.string().optional(),
-  command: z.string().optional(),
-});
-
 /**
- * A matcher block as the lenient reading accepts it: its `hooks` list may be absent, or null (a
- * YAML key left empty).
- */
-const sourceHookMatcherSchema = z.looseObject({
-  matcher: z.string().optional(),
-  description: z.string().optional(),
-  hooks: z.array(sourceHookEntrySchema).nullish(),
-});
-
-/**
- * The lenient top level: any event name maps to a list of matcher blocks. `hooks` and each event's
- * list may be null (a YAML key left empty); `hooks` may also be absent.
- */
-const claudeHooksSourceSchema = z.looseObject({
-  hooks: z.record(z.string(), z.array(sourceHookMatcherSchema).nullable()).nullish(),
-});
-
-/**
- * The hooks source as the lenient reading returns it. Keys outside the Claude shape are kept, so a
- * converter that passes the source through still sees them. A {@link ClaudeHooksFile} is a
- * `ClaudeHooksSource`.
- */
-export type ClaudeHooksSource = z.infer<typeof claudeHooksSourceSchema>;
-
-/** One matcher block of a {@link ClaudeHooksSource}. */
-export type ClaudeHookMatcherSource = z.infer<typeof sourceHookMatcherSchema>;
-
-/**
- * Parse YAML hook source with the lenient reading described in the module comment. An empty
- * document reads as a source with no hooks.
+ * Parse YAML hook source without validating its shape: the document exactly as the YAML parser
+ * produced it, including content the Claude shape does not allow.
  *
- * The document is returned as the YAML parser produced it, not as the schema rebuilds it: the
- * schema has no defaults or transforms and keeps unknown keys, so the two hold the same content,
- * but only the parser's object keeps the author's key order, which a pass-through converter
- * reproduces in its output.
+ * Converters for other hosts read the source this way because each has its own, established
+ * handling of content outside the Claude shape: Cursor drops what it cannot map, Gemini passes it
+ * through. A converter narrows the parts it reads with {@link isObjectValue}; it never assumes
+ * the shape.
  *
  * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml` or `.yml`).
- * @returns The source, with any keys outside the Claude shape kept, in authored order.
- * @throws `ZodError` if the document is not an object, or a known field has the wrong type (for
- *   example an event whose value is not a list of matcher blocks).
+ * @returns The parsed document (`null` for an empty one).
  * @throws `Error` if the YAML itself is malformed.
  */
-export function parseClaudeHooksSource(yamlContent: string): ClaudeHooksSource {
-  const document: unknown = parseYaml(yamlContent) ?? {};
-  claudeHooksSourceSchema.parse(document);
-  return document as ClaudeHooksSource;
+export function parseClaudeHooksSource(yamlContent: string): unknown {
+  return parseYaml(yamlContent);
+}
+
+/**
+ * Whether a value from a leniently-read source can have named fields read from it: any non-null
+ * object, arrays included. Reading a field of anything else yields nothing a converter uses.
+ */
+export function isObjectValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }

@@ -19,10 +19,35 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { parse as parseYaml } from 'yaml';
+
 import type { Finding } from '../../findings.js';
 import { agentToolsWithoutEquivalent } from '../agent-tool-gaps.js';
 import { geminiExtensionManifestSchema } from './schemas.js';
 import { CLAUDE_TO_GEMINI_TOOLS } from './transform.js';
+
+// ---------------------------------------------------------------------------
+// YAML frontmatter parsing
+// ---------------------------------------------------------------------------
+
+/**
+ * Extract the YAML frontmatter block from a Markdown file's content.
+ * Returns the parsed object or `undefined` if no frontmatter is present.
+ */
+function parseFrontmatter(content: string): Record<string, unknown> | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/m.exec(content);
+  if (!match?.[1]) return undefined;
+  const parsed: unknown = parseYaml(match[1]);
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  return parsed as Record<string, unknown>;
+}
+
+/** The string entries of an agent's frontmatter `tools` list; throws if the frontmatter is not YAML. */
+function agentTools(content: string): string[] {
+  const tools = parseFrontmatter(content)?.['tools'];
+  if (!Array.isArray(tools)) return [];
+  return tools.filter((tool): tool is string => typeof tool === 'string');
+}
 
 // ---------------------------------------------------------------------------
 // Check: agent tool-name translation warnings
@@ -35,7 +60,7 @@ import { CLAUDE_TO_GEMINI_TOOLS } from './transform.js';
  * Soft findings describe portability concerns while leaving native-target content usable.
  */
 function checkAgentToolTranslations(pluginDir: string, pluginName: string): Finding[] {
-  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_GEMINI_TOOLS).map(
+  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_GEMINI_TOOLS, agentTools).map(
     ({ agentName, tool }) => ({
       severity: 'soft',
       code: 'schema-invalid',

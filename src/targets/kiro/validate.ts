@@ -208,6 +208,36 @@ function validateMcpJson(pluginDir: string, pluginName: string, portable: boolea
 // ---------------------------------------------------------------------------
 
 /**
+ * Extract the `tools` array from YAML frontmatter of a `.md` file.
+ * Returns an empty array if the file has no frontmatter or no `tools` field.
+ * Parse errors are silently ignored (the Claude validator owns frontmatter shape).
+ */
+function extractAgentTools(content: string): string[] {
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/m.exec(content);
+  if (fmMatch === null) return [];
+
+  const frontmatterYaml = fmMatch[1] ?? '';
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(frontmatterYaml);
+  } catch {
+    return [];
+  }
+
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('tools' in parsed) ||
+    !Array.isArray((parsed as Record<string, unknown>)['tools'])
+  ) {
+    return [];
+  }
+
+  const tools = (parsed as Record<string, unknown>)['tools'] as unknown[];
+  return tools.filter((t): t is string => typeof t === 'string');
+}
+
+/**
  * Emit a soft `schema-invalid` finding for each tool an agent under `agents/` lists that is not
  * present in `CLAUDE_TO_KIRO_TOOLS`.
  *
@@ -215,7 +245,7 @@ function validateMcpJson(pluginDir: string, pluginName: string, portable: boolea
  * block the build.
  */
 function validateAgentToolNames(pluginDir: string, pluginName: string): Finding[] {
-  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_KIRO_TOOLS).map(
+  return agentToolsWithoutEquivalent(pluginDir, CLAUDE_TO_KIRO_TOOLS, extractAgentTools).map(
     ({ agentFile, agentName, tool }) =>
       softSchemaFinding(
         pluginName,

@@ -2,17 +2,13 @@
  * Finds the Claude tools a plugin's agents list that a host has no equivalent for.
  *
  * Agents name their tools in the Claude dialect. A host that renames tools drops the ones its
- * column of `CLAUDE_TOOL_EQUIVALENTS` lacks, and its validator warns about each. This module does
- * the finding; each host's validator words its own finding.
- *
- * The frontmatter shape itself belongs to the Claude validator: an agent file with no frontmatter,
- * frontmatter that is not valid YAML, or no `tools` list yields no gaps here.
+ * column of `CLAUDE_TOOL_EQUIVALENTS` lacks, and its validator warns about each. This module walks
+ * the agents and finds the gaps; each host's validator reads an agent's `tools` list its own way
+ * and words its own finding.
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-
-import { parse as parseYaml } from 'yaml';
 
 /** One tool an agent lists that the host has no equivalent for. */
 export interface AgentToolGap {
@@ -25,36 +21,18 @@ export interface AgentToolGap {
 }
 
 /**
- * Read the string entries of the `tools` list in a Markdown file's YAML frontmatter. Returns an
- * empty list when there is no frontmatter, it is not valid YAML, or it has no `tools` list.
- */
-function frontmatterTools(content: string): string[] {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/m.exec(content);
-  if (match === null) return [];
-
-  let parsed: unknown;
-  try {
-    parsed = parseYaml(match[1] ?? '');
-  } catch {
-    return [];
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return [];
-
-  const tools: unknown = (parsed as Record<string, unknown>)['tools'];
-  if (!Array.isArray(tools)) return [];
-  return tools.filter((tool): tool is string => typeof tool === 'string');
-}
-
-/**
- * For each `.md` file directly under `<pluginDir>/agents/`, list the tools its frontmatter names
- * that are not keys of `hostTools`, in file-listing order and then tools-list order.
+ * For each `.md` file directly under `<pluginDir>/agents/`, list the tools it names that are not
+ * keys of `hostTools`, in file-listing order and then tools-list order.
  *
  * @param pluginDir - Absolute path to the plugin directory.
  * @param hostTools - The host's Claude tool → host tool lookup table.
+ * @param readTools - Reads the Claude tool names an agent file's content lists. Whatever it throws
+ *   propagates.
  */
 export function agentToolsWithoutEquivalent(
   pluginDir: string,
   hostTools: Readonly<Record<string, string>>,
+  readTools: (content: string) => readonly string[],
 ): AgentToolGap[] {
   const agentsDir = path.join(pluginDir, 'agents');
   if (!fs.existsSync(agentsDir)) return [];
@@ -65,7 +43,7 @@ export function agentToolsWithoutEquivalent(
 
     const content = fs.readFileSync(path.join(agentsDir, entry.name), 'utf-8');
     const agentName = path.basename(entry.name, '.md');
-    for (const tool of frontmatterTools(content)) {
+    for (const tool of readTools(content)) {
       if (!(tool in hostTools)) gaps.push({ agentFile: entry.name, agentName, tool });
     }
   }

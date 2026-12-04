@@ -9,8 +9,7 @@
  * @see docs/specs/architecture.md §12.5 (internal module shape)
  */
 
-import type { ClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
-import { parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
+import { isObjectValue, parseClaudeHooksSource } from '../../hooks/claude-hooks-source.js';
 import { claudeToolTableFor } from '../claude-tool-equivalents.js';
 import type { GeminiToolName } from './schemas.js';
 
@@ -102,22 +101,33 @@ export function rewriteAgentFrontmatterTools(mdContent: string): {
  *
  * Pure: no I/O, no side-effects. The input object is never mutated.
  *
- * @param source - The hooks source, as `parseClaudeHooksSource` reads it.
- * @returns A new hooks object with matcher strings translated for Gemini CLI.
+ * @typeParam T - The source's shape; the result has the same shape, as JSON.
+ * @param source - The hooks source as written, from `parseClaudeHooksSource`.
+ * @returns A JSON copy of the source with matcher strings translated for Gemini CLI.
+ * @throws `TypeError` if the source is empty (`null`).
  *
  * @see https://geminicli.com/docs/extensions/reference/ — Gemini CLI hooks format
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts
  *      `translateHooksForGemini` (reference implementation)
  */
-export function translateHooksForGemini(source: ClaudeHooksSource): ClaudeHooksSource {
-  const cloned = structuredClone(source);
-  for (const blocks of Object.values(cloned.hooks ?? {})) {
-    for (const block of blocks ?? []) {
-      if (block.matcher === undefined) continue;
-      const translated = CLAUDE_TO_GEMINI_TOOLS[block.matcher];
-      if (translated !== undefined) block.matcher = translated;
+export function translateHooksForGemini<T>(source: T): T {
+  // A JSON round trip, not a structural clone: the copy is what JSON serialization will emit, so
+  // values reached through a YAML alias are copied separately and translated only where they sit
+  // under `hooks`, and non-JSON values take their JSON form.
+  const cloned = JSON.parse(JSON.stringify(source)) as T;
+  if (cloned === null) throw new TypeError('The hooks source is empty.');
+  const hooks = isObjectValue(cloned) ? cloned['hooks'] : undefined;
+  if (!isObjectValue(hooks)) return cloned;
+
+  for (const blocks of Object.values(hooks)) {
+    if (!Array.isArray(blocks)) continue;
+    for (const block of blocks as unknown[]) {
+      if (!isObjectValue(block) || typeof block['matcher'] !== 'string') continue;
+      const translated = CLAUDE_TO_GEMINI_TOOLS[block['matcher']];
+      if (translated !== undefined) block['matcher'] = translated;
     }
   }
+
   return cloned;
 }
 
@@ -125,8 +135,8 @@ export function translateHooksForGemini(source: ClaudeHooksSource): ClaudeHooksS
  * One-shot conversion: parse a `hooks/claude.yaml` string, translate all tool-name
  * matchers for Gemini CLI, and serialize as pretty-printed JSON.
  *
- * The source is read leniently (see `parseClaudeHooksSource`) and passed through: events and keys
- * Claude does not define reach the Gemini file unchanged.
+ * The source is read as written (see `parseClaudeHooksSource`) and passed through: events, keys
+ * and values Claude does not allow reach the Gemini file unchanged.
  *
  * Output format: 2-space indent, trailing newline — byte-identical to the output of
  * `convertHookFile(hooksDir, yamlFile, "gemini")` in the template's `build-hooks.ts`.
@@ -136,8 +146,7 @@ export function translateHooksForGemini(source: ClaudeHooksSource): ClaudeHooksS
  * @param yamlContent - Raw YAML string (contents of `hooks/claude.yaml` or `.yml`).
  * @returns Pretty-printed JSON string with trailing newline.
  * @throws `Error` if the YAML is malformed.
- * @throws `ZodError` if the document is not an object or a field has the wrong type (for example
- *   an event whose value is not a list of matcher blocks).
+ * @throws `TypeError` if the YAML document is empty.
  *
  * @see https://geminicli.com/docs/extensions/reference/ — Gemini CLI hooks format
  * @see /Users/mnorth/Development/ai-plugin-marketplace-template/src/build-hooks.ts

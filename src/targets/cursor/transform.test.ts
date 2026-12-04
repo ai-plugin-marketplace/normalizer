@@ -13,7 +13,6 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { ZodError } from 'zod';
 
 import {
   CLAUDE_TO_CURSOR_EVENTS,
@@ -276,8 +275,33 @@ describe('convertClaudeHooksYamlToCursorJson — negatives', () => {
     expect(() => convertClaudeHooksYamlToCursorJson(':\n  invalid: [\n  yaml')).toThrow();
   });
 
-  it('throws a ZodError when an event is not a list of matcher blocks', () => {
-    expect(() => convertClaudeHooksYamlToCursorJson('hooks:\n  Stop: oops\n')).toThrow(ZodError);
+  // Regression: off-shape content must be dropped as before, never reject the whole file.
+  it('drops an event whose value is not a list, still emitting the valid events', () => {
+    const doc = convertToDoc(
+      'hooks:\n  SessionStart: external\n  PostToolUse: oops\n  Stop:\n    - hooks: [{ type: command, command: ./ok.sh }]\n',
+    );
+    expect(doc).toStrictEqual({
+      version: 1,
+      hooks: { stop: [{ command: './ok.sh', type: 'command' }] },
+    });
+  });
+
+  it('drops an entry whose command is not a string, keeping its valid siblings', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - { type: command, command: 123 }\n        - { type: command, command: ./ok.sh }\n',
+    );
+    expect(doc.hooks).toStrictEqual({
+      postToolUse: [{ command: './ok.sh', type: 'command', matcher: 'Shell' }],
+    });
+  });
+
+  it('ignores a block description that is not a string', () => {
+    const doc = convertToDoc(
+      'hooks:\n  PostToolUse:\n    - matcher: Read\n      description: 5\n      hooks: [{ type: command, command: ./ok.sh }]\n',
+    );
+    expect(doc.hooks).toStrictEqual({
+      postToolUse: [{ command: './ok.sh', type: 'command', matcher: 'Read' }],
+    });
   });
 
   it('emits an empty document for an empty source or one with no hooks', () => {
