@@ -8,7 +8,8 @@
  * apply the changes and a freshness check can compare against them from the same result.
  *
  * The features it projects today are the skill audience declarations (unified model, section 5.1)
- * and the other frontmatter keys of a skill (section 5.3). Further features of the model (other skill features, hooks) are added behind this same call: they
+ * and the other frontmatter keys of a skill (section 5.3), and portable hooks (section 6.7).
+ * Further features of the model are added behind this same call: they
  * contribute more changes, outcomes and findings to the same result, which is why the input and the
  * result are objects that can gain fields.
  *
@@ -24,6 +25,8 @@ import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
 import { NON_HOST_TARGET_IDS } from './capability-grid/schema.js';
 import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
 import type { Finding } from './findings.js';
+import { readHookSource } from './hooks/declaration.js';
+import { projectHooksForHost } from './hooks/projection.js';
 import type { HostFileChange } from './host-file-change.js';
 import type { FeatureOutcome } from './outcome-report.js';
 import { AUTHORED_RESTRICTIONS_HOST } from './skills/audience-transform.js';
@@ -176,6 +179,7 @@ export interface HostProjection {
    * key that is removed or relocated on this host, with the feature `skills.frontmatter`. An
    * audience outcome's subject is the skill's name; a frontmatter outcome's is `<skill>#<key>`,
    * the key as the author wrote it. A frontmatter key that stays in `SKILL.md` has no outcome.
+   * Hook outcomes use `hooks.<moment>` with the authored hook id as subject.
    * Empty for a target the model does not cover yet; for those, `changes` leaves out restricted
    * skills and removes source-only keys, and `findings` reports each skill left out.
    */
@@ -293,6 +297,10 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
 
   const grid = loadCapabilityGrid();
   const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
+  const hookSource = readHookSource(input.pluginDir, plugin);
+  const targetedHookHosts = targets
+    .map(hostForTarget)
+    .filter((host): host is string => host !== undefined);
 
   const restrictingHostTargeted = targets.some((target) => {
     const audienceHost = AUDIENCE_HOSTS[target];
@@ -310,8 +318,25 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
       restrictingHostTargeted,
     );
     const host = hostForTarget(target);
+    if ((host === 'claude-code' || host === 'codex') && hookSource.kind === 'portable') {
+      const hookProjection = projectHooksForHost(
+        input.pluginDir,
+        plugin,
+        grid,
+        host,
+        hookSource.hooks,
+        targetedHookHosts,
+      );
+      return {
+        target,
+        host,
+        changes: [...projected.changes, ...hookProjection.changes],
+        outcomes: [...projected.outcomes, ...hookProjection.outcomes],
+        findings: [...projected.findings, ...hookProjection.findings],
+      };
+    }
     return { target, ...(host === undefined ? {} : { host }), ...projected };
   });
 
-  return { hosts, findings };
+  return { hosts, findings: [...findings, ...hookSource.findings] };
 }

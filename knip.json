@@ -10,5 +10,5 @@
     "test/**/*.test.ts"
   ],
   "project": ["src/**/*.ts", "evals/*.ts", "test/*.ts"],
-  "ignoreBinaries": ["cursor-agent"]
+  "ignoreBinaries": ["cursor-agent", "jq"]
 }
