@@ -13,7 +13,6 @@ import {
   claudeHookEntrySchema,
   claudeHookMatcherSchema,
   claudeHooksFileSchema,
-  claudeMcpConfigSchema,
   claudePluginManifestSchema,
 } from './schemas.js';
 
@@ -149,70 +148,6 @@ describe('claudePluginManifestSchema', () => {
     expectInvalid(claudePluginManifestSchema, {
       name: 'my-plugin',
       author: { name: 'Jane', github: 'janedoe' },
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// claudeMcpConfigSchema
-// ---------------------------------------------------------------------------
-
-describe('claudeMcpConfigSchema', () => {
-  const minimalValid = { mcpServers: {} };
-
-  const realisticValid = {
-    mcpServers: {
-      'my-server': {
-        command: 'node',
-        args: ['./server.js'],
-        env: { API_KEY: 'abc123' },
-      },
-    },
-  };
-
-  it('accepts an empty mcpServers record (as in skill-evaluator)', () => {
-    const result = claudeMcpConfigSchema.safeParse(minimalValid);
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts a realistic server config with command, args, env', () => {
-    const result = claudeMcpConfigSchema.safeParse(realisticValid);
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts a server with only a command (args and env optional)', () => {
-    const result = claudeMcpConfigSchema.safeParse({
-      mcpServers: { minimal: { command: 'npx my-mcp-server' } },
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts schemaVersion: "0.1.0"', () => {
-    const result = claudeMcpConfigSchema.safeParse({ ...minimalValid, schemaVersion: '0.1.0' });
-    expect(result.success).toBe(true);
-  });
-
-  // --- negative tests ---
-
-  it('rejects a missing mcpServers field', () => {
-    expectInvalid(claudeMcpConfigSchema, {});
-  });
-
-  it('rejects a server entry missing command', () => {
-    expectInvalid(claudeMcpConfigSchema, {
-      mcpServers: { bad: { args: ['--help'] } },
-    });
-  });
-
-  it('rejects an unknown top-level field (confirms strictness)', () => {
-    expectInvalid(claudeMcpConfigSchema, { mcpServers: {}, extraField: true });
-  });
-
-  it('rejects a server entry with an unknown field (confirms server strictness)', () => {
-    expectInvalid(claudeMcpConfigSchema, {
-      mcpServers: {
-        bad: { command: 'node', unknownOption: true },
-      },
     });
   });
 });

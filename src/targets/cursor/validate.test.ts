@@ -124,6 +124,18 @@ describe('validateCursorPlugin — positive cases', () => {
 // ---------------------------------------------------------------------------
 
 describe('validateCursorPlugin — manifest file-ref failures', () => {
+  it('emits schema-invalid for a hooks path with an empty file name (./.json)', () => {
+    // Cursor's manifest schema needs a non-empty file name before `.json` in a hooks path.
+    writeManifest({ hooks: './.json' });
+    const findings = validateCursorPlugin(tmpDir);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      severity: 'hard',
+      code: 'schema-invalid',
+      plugin: path.basename(tmpDir),
+    });
+  });
+
   it('emits schema-invalid when a skills ref does not exist on disk', () => {
     writeManifest({ skills: ['./skills/missing'] });
     const findings = validateCursorPlugin(tmpDir);

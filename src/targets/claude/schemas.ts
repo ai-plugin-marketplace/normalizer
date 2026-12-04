@@ -16,21 +16,7 @@
 
 import { z } from 'zod';
 
-// ---------------------------------------------------------------------------
-// Shared sub-schemas
-// ---------------------------------------------------------------------------
-
-/**
- * Author object in the plugin manifest. Strict per JSON Schema
- * (`additionalProperties: false`).
- */
-const claudePluginAuthorSchema = z
-  .object({
-    name: z.string(),
-    email: z.string().optional(),
-    url: z.string().optional(),
-  })
-  .strict();
+import { vendorManifestShape } from '../vendor-manifest.js';
 
 // ---------------------------------------------------------------------------
 // claudePluginManifestSchema
@@ -39,130 +25,21 @@ const claudePluginAuthorSchema = z
 /**
  * Schema for `.claude-plugin/plugin.json`.
  *
- * Mirrors the canonical JSON Schema at
- * `schemas/plugin.json` in the template repo. Strict (`additionalProperties: false`).
- * `schemaVersion` is accepted but not validated (§9.4 / §12.2).
+ * The shared vendor manifest fields plus Claude's `outputStyles`, `lspServers` and `settings`.
+ * Strict (`additionalProperties: false`).
  */
 export const claudePluginManifestSchema = z
   .object({
-    /** Reserved for future migrex adoption. Accepted but not validated in v0.1.0. */
-    schemaVersion: z.string().optional(),
-
-    /** Plugin name: lowercase, hyphens, no spaces; must start with a letter. Max 64 chars. */
-    name: z
-      .string()
-      .regex(
-        /^[a-z][a-z0-9-]*$/,
-        'name must be lowercase alphanumeric with hyphens, starting with a letter',
-      )
-      .max(64),
-
-    /** Semantic version string (optional). */
-    version: z
-      .string()
-      .regex(/^\d+\.\d+\.\d+/, 'version must be a valid semver string')
-      .optional(),
-
-    /** What this plugin does. */
-    description: z.string().min(1).max(1024).optional(),
-
-    /** Plugin author information. */
-    author: claudePluginAuthorSchema.optional(),
-
-    /** Plugin homepage URL. */
-    homepage: z.string().optional(),
-
-    /** Source repository URL or shorthand. */
-    repository: z.string().optional(),
-
-    /** SPDX license identifier. */
-    license: z.string().optional(),
-
-    /** Discovery keywords. */
-    keywords: z.array(z.string()).optional(),
-
-    /**
-     * Hooks configuration — relative path to a `.json` file (must start with `./` and end
-     * with `.json`), or an inline hooks configuration object.
-     */
-    hooks: z
-      .union([z.string().regex(/^\.\/.*\.json$/), z.record(z.string(), z.unknown())])
-      .optional(),
-
-    /**
-     * Commands — relative path starting with `./`, an array of such paths, or a record of
-     * command name → command object.
-     */
-    commands: z
-      .union([
-        z.string().regex(/^\.\//),
-        z.array(z.string().regex(/^\.\//)),
-        z.record(z.string(), z.unknown()),
-      ])
-      .optional(),
-
-    /**
-     * Agent definitions — relative `.md` path or array of such paths.
-     * Must start with `./` and end with `.md`.
-     */
-    agents: z
-      .union([z.string().regex(/^\.\/.+\.md$/), z.array(z.string().regex(/^\.\/.+\.md$/))])
-      .optional(),
-
-    /**
-     * Skill definitions — relative path to a skill directory or array of such paths.
-     * Must start with `./`.
-     */
-    skills: z.union([z.string().regex(/^\.\//), z.array(z.string().regex(/^\.\//))]).optional(),
+    ...vendorManifestShape,
 
     /** Output style configuration. */
     outputStyles: z.record(z.string(), z.unknown()).optional(),
-
-    /**
-     * MCP server configuration — a relative path string to a `.mcp.json` (the form Claude
-     * Code installs from) or an inline record of server configs. Mirrors the `hooks` field
-     * and the codex/cursor manifests, which already accept a path.
-     */
-    mcpServers: z
-      .union([z.string().regex(/^\.\/.+\.json$/), z.record(z.string(), z.unknown())])
-      .optional(),
 
     /** LSP server configuration. */
     lspServers: z.record(z.string(), z.unknown()).optional(),
 
     /** Plugin settings configuration. */
     settings: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
-
-// ---------------------------------------------------------------------------
-// claudeMcpConfigSchema
-// ---------------------------------------------------------------------------
-
-/**
- * Schema for a single MCP server entry. Strict: only `command`, `args`, and `env` are
- * accepted — matching the Claude `.mcp.json` format.
- */
-const claudeMcpServerSchema = z
-  .object({
-    command: z.string(),
-    args: z.array(z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional(),
-  })
-  .strict();
-
-/**
- * Schema for `.mcp.json` (Claude MCP configuration).
- *
- * `mcpServers` maps server name → server config. Strict at the top level.
- * `schemaVersion` accepted but not validated per §9.4 / §12.2.
- */
-export const claudeMcpConfigSchema = z
-  .object({
-    /** Reserved for future migrex adoption. Accepted but not validated in v0.1.0. */
-    schemaVersion: z.string().optional(),
-
-    mcpServers: z.record(z.string(), claudeMcpServerSchema),
   })
   .strict();
 

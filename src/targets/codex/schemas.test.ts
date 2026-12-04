@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { codexMcpConfigSchema, codexPluginManifestSchema } from './schemas.js';
+import { codexPluginManifestSchema } from './schemas.js';
 
 // ---------------------------------------------------------------------------
 // codexPluginManifestSchema
@@ -140,68 +140,6 @@ describe('codexPluginManifestSchema', () => {
     const result = codexPluginManifestSchema.safeParse({
       name: 'my-plugin',
       interface: 'not an object',
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// codexMcpConfigSchema
-// ---------------------------------------------------------------------------
-
-describe('codexMcpConfigSchema', () => {
-  it('accepts a minimal .mcp.json with empty mcpServers', () => {
-    expect(() => codexMcpConfigSchema.parse({ mcpServers: {} })).not.toThrow();
-  });
-
-  it('accepts a realistic .mcp.json fixture with a server entry', () => {
-    const fixture = {
-      mcpServers: {
-        'my-server': {
-          command: 'node',
-          args: ['./server.js'],
-          env: { DEBUG: 'true' },
-        },
-      },
-    };
-    expect(() => codexMcpConfigSchema.parse(fixture)).not.toThrow();
-  });
-
-  it('accepts schemaVersion: "0.1.0"', () => {
-    const result = codexMcpConfigSchema.parse({
-      mcpServers: {},
-      schemaVersion: '0.1.0',
-    });
-    expect(result.schemaVersion).toBe('0.1.0');
-  });
-
-  it('accepts a server entry without optional args and env', () => {
-    const fixture = {
-      mcpServers: {
-        minimal: { command: 'npx' },
-      },
-    };
-    expect(() => codexMcpConfigSchema.parse(fixture)).not.toThrow();
-  });
-
-  // Negative tests
-
-  it('rejects a missing mcpServers field', () => {
-    const result = codexMcpConfigSchema.safeParse({});
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects a server entry with a missing command field', () => {
-    const result = codexMcpConfigSchema.safeParse({
-      mcpServers: { 'bad-server': { args: [] } },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects an unknown top-level field (confirms .strict())', () => {
-    const result = codexMcpConfigSchema.safeParse({
-      mcpServers: {},
-      extraField: 'not allowed',
     });
     expect(result.success).toBe(false);
   });
