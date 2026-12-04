@@ -292,15 +292,29 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
   };
 
   /**
-   * Why `full` does not resolve to something inside the plugin, found by resolving it the way the
-   * file system does, one component at a time, following each link where it leads and reading
-   * nothing but names and link targets.
+   * A read failure at `real`, the checked path the I/O was done on, named by the path as the caller
+   * wrote it: `full` (a path under the root that `locate` gave) within `pluginDir` as given, so a
+   * diagnostic shows the plugin's own path, not where a link along it leads.
+   */
+  const unreadableAt = (error: unknown, real: string, full: string): Unusable => {
+    const authored = path.join(pluginDir, path.relative(root, full));
+    const { problem } = unreadable(error);
+    return unusable('unreadable', problem.split(real).join(authored));
+  };
+
+  /**
+   * Why `full` does not resolve to something inside the plugin, found by resolving it one component
+   * at a time on the real file system, reading nothing but names and link targets.
    *
-   * Where resolution stops decides the answer: when a component is missing, cannot be looked at,
-   * or a link loops, the real directory that holds it is inside the plugin (`unresolved`, or
-   * `absent` when no link led there) or outside it (`outside`). A path that resolves completely
-   * is `found`, or `outside` when it ends outside the plugin. `blocked` is a component inside the
-   * plugin, reached without a link, that cannot be looked at.
+   * The walk keeps `current`, a real directory with no link along it, and looks each component up
+   * from there as the file system would: a name, or `..`, is looked up in `current` itself, so a
+   * regular file or an unsearchable directory stops the walk where it stops resolution; a link is
+   * replaced by its target, which is resolved from the real directory that holds the link.
+   *
+   * Where the walk stops decides the answer: a lookup that fails (missing, not a directory, not
+   * searchable, or a link loop) fails inside the plugin (`unresolved` when a link led there,
+   * `absent` when a name the caller wrote is missing, `blocked` otherwise) or outside it
+   * (`outside`). A walk that completes is `found`, or `outside` when it ends outside the plugin.
    */
   const trace = (full: string): 'outside' | 'unresolved' | 'absent' | 'blocked' | 'found' => {
     const split = (p: string): string[] =>
@@ -310,38 +324,43 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
     let hops = 0;
     // `pending` segments beyond this many come from a link target: a gap there is a broken link.
     let restLength = pending.length;
-    const stopAt = (directory: string, inTarget: boolean) =>
-      !isWithin(root, directory) ? 'outside' : inTarget ? 'unresolved' : 'absent';
+    const stopAt = (inTarget: boolean, missing: boolean) =>
+      !isWithin(root, current)
+        ? 'outside'
+        : inTarget
+          ? 'unresolved'
+          : missing
+            ? 'absent'
+            : 'blocked';
     while (pending.length > 0) {
       const inTarget = pending.length > restLength;
       const segment = pending.shift() ?? '';
       restLength = Math.min(restLength, pending.length);
-      if (segment === '..') {
-        current = path.dirname(current);
-        continue;
-      }
-      const next = path.join(current, segment);
+      // Joined as text, so the file system, not path.join, interprets the lookup in `current`.
+      const next = `${current}${current.endsWith(path.sep) ? '' : path.sep}${segment}`;
       let stat: fs.Stats | undefined;
       try {
         stat = fs.lstatSync(next, { throwIfNoEntry: false });
       } catch (error) {
-        // A component the plugin holds that cannot be looked at, reached without a link, is an
-        // ordinary read failure, not a statement about where the path leads.
-        if (!isMissing(error) && !inTarget && isWithin(root, current)) return 'blocked';
-        stat = undefined;
+        return stopAt(inTarget, isMissing(error));
       }
-      if (stat === undefined) return stopAt(current, inTarget);
+      if (stat === undefined) return stopAt(inTarget, true);
+      if (segment === '..') {
+        // `current` is real, so its parent is the directory `..` names.
+        current = path.dirname(current);
+        continue;
+      }
       if (!stat.isSymbolicLink()) {
-        current = next;
+        current = path.join(current, segment);
         continue;
       }
       hops += 1;
-      if (hops > MAX_LINK_HOPS) return stopAt(current, true);
+      if (hops > MAX_LINK_HOPS) return stopAt(true, false);
       let target: string;
       try {
         target = fs.readlinkSync(next);
       } catch {
-        return stopAt(current, true);
+        return stopAt(true, false);
       }
       if (path.isAbsolute(target)) current = path.parse(target).root;
       pending.unshift(...split(target));
@@ -361,7 +380,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       if (traced === 'outside') return OUTSIDE;
       if (traced === 'unresolved') return UNRESOLVED;
       if (traced === 'absent') return { kind: 'absent' };
-      return unreadable(error);
+      return unreadableAt(error, full, full);
     }
     return isWithin(root, real) ? { kind: 'found', real } : OUTSIDE;
   };
@@ -421,7 +440,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       try {
         checked = fs.lstatSync(at.real);
       } catch (error) {
-        return isMissing(error) ? CHANGED : unreadable(error);
+        return isMissing(error) ? CHANGED : unreadableAt(error, at.real, full);
       }
       if (!checked.isFile()) return unusable('not-a-file', 'is not a regular file');
       let fd: number;
@@ -434,7 +453,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
           fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
         );
       } catch (error) {
-        return unreadable(error);
+        return unreadableAt(error, at.real, full);
       }
       try {
         const opened = fs.fstatSync(fd);
@@ -444,7 +463,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
         if (!stillAt(at.real, opened)) return CHANGED;
         return { kind: 'file', file: new PluginFileValue(relPath, text) };
       } catch (error) {
-        return unreadable(error);
+        return unreadableAt(error, at.real, full);
       } finally {
         fs.closeSync(fd);
       }
@@ -462,7 +481,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
         if (!before.isDirectory()) return unusable('not-a-directory', 'is not a directory');
         dirents = fs.readdirSync(at.real, { withFileTypes: true });
       } catch (error) {
-        return unreadable(error);
+        return unreadableAt(error, at.real, full);
       }
       if (!stillAt(at.real, before)) return CHANGED;
       const entries: PluginEntry[] = [];
@@ -474,7 +493,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
         } catch (error) {
           // Named by the listing but not looked at: kept, with what the listing says it is.
           const listed = dirent.isSymbolicLink() ? 'link' : kindOf(dirent);
-          const { problem } = unreadable(error);
+          const { problem } = unreadableAt(error, child, path.join(full, dirent.name));
           entries.push({ name: dirent.name, kind: 'unreadable', listed, problem });
           continue;
         }
@@ -503,8 +522,7 @@ export function openPlugin(pluginDir: string, name?: string): PluginSource {
       } catch (error) {
         if (isMissing(error)) return { kind: 'absent' };
         // Name the path as the caller wrote it, through any link, not where the link leads.
-        const { problem } = unreadable(error);
-        return unusable('unreadable', problem.split(at).join(full));
+        return unreadableAt(error, at, full);
       }
       if (own === undefined) return { kind: 'absent' };
       const entry: PluginEntry = own.isSymbolicLink()

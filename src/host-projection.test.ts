@@ -1121,6 +1121,52 @@ describe('projectPluginForHosts: names and paths as the file system reads them',
       }
     },
   );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'names a SKILL.md it cannot open in a linked skill directory by its path through skills/',
+    () => {
+      write(pluginDir, 'shared/deploy/SKILL.md', skillMd('deploy'));
+      fs.mkdirSync(path.join(pluginDir, 'skills'));
+      fs.symlinkSync('../shared/deploy', path.join(pluginDir, 'skills', 'deploy'));
+      const file = path.join(pluginDir, 'shared', 'deploy', 'SKILL.md');
+      fs.chmodSync(file, 0o000);
+      try {
+        const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        expect(findings.map((f) => [f.severity, f.code, f.message])).toEqual([
+          [
+            'hard',
+            'source-unreadable',
+            expect.stringMatching(
+              /^skills\/deploy\/SKILL\.md: could not be read \(EACCES: .*'.*\/ops\/skills\/deploy\/SKILL\.md'\)$/,
+            ),
+          ],
+        ]);
+      } finally {
+        fs.chmodSync(file, 0o644);
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'names a linked skills directory it cannot list by its own path',
+    () => {
+      write(pluginDir, 'shared/skills/deploy/SKILL.md', skillMd('deploy'));
+      fs.symlinkSync('shared/skills', path.join(pluginDir, 'skills'));
+      const target = path.join(pluginDir, 'shared', 'skills');
+      // Searchable, so the link resolves, but not readable, so it cannot be listed.
+      fs.chmodSync(target, 0o111);
+      try {
+        const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude'] });
+        expect(findings.map((f) => [f.severity, f.code, f.message])).toContainEqual([
+          'hard',
+          'source-unreadable',
+          expect.stringMatching(/^skills: could not be read \(EACCES: .*'.*\/ops\/skills'\)$/),
+        ]);
+      } finally {
+        fs.chmodSync(target, 0o755);
+      }
+    },
+  );
 });
 
 describe('projectPluginForHosts: entries under skills/ that are not skills', () => {

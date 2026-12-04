@@ -376,3 +376,50 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     });
   },
 );
+
+/**
+ * A manifest link whose target steps back out with `..` after a name that is not a searchable
+ * directory. The file system stops resolving at that name, inside the plugin, so the link leads
+ * nowhere and names no directory, as a missing manifest; read as text, the target would leave the
+ * plugin.
+ */
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'projectPluginForHosts: a manifest link through `..` stops where the file system stops',
+  () => {
+    it.each([
+      [
+        'a regular file',
+        'regular',
+        [],
+        (at: string) => {
+          put(at, 'not a directory\n');
+        },
+      ],
+      [
+        'an unsearchable directory',
+        'locked',
+        // The misplaced-skill search reports the directory it cannot search, as it would anywhere.
+        [soft(unsearched('locked'))],
+        (at: string) => {
+          fs.mkdirSync(at);
+          fs.chmodSync(at, 0o000);
+          locked = at;
+        },
+      ],
+    ])('through %s', (_label, name, alsoFound, create) => {
+      put(path.join(pluginDir, 'skills/deploy/SKILL.md'), SKILL);
+      put(path.join(pluginDir, 'extra/deploy/SKILL.md'), SKILL);
+      fs.mkdirSync(path.join(pluginDir, '.codex-plugin'));
+      fs.symlinkSync(
+        `../${name}/../../missing/plugin.json`,
+        path.join(pluginDir, '.codex-plugin', 'plugin.json'),
+      );
+      create(path.join(pluginDir, name));
+      const { findings } = projectPluginForHosts({ pluginDir, targets: ['claude', 'codex'] });
+      expect(findings.map((f) => [f.severity, f.code, f.message])).toEqual([
+        ...alsoFound,
+        misplaced('soft'),
+      ]);
+    });
+  },
+);
