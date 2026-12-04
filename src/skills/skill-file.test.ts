@@ -215,4 +215,43 @@ describe('frontmatterWriteProblem', () => {
     expect(frontmatterWriteProblem(file.frontmatter)).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(1000);
   });
+
+  // The YAML writer is the authority on what can be written: for each document, as read and once
+  // the audience key is removed, the check must give the error rendering throws, or none.
+  it.each([
+    ['an alias to a removed anchor', 'audience: &who user\nowner: *who\n'],
+    ['an anchor name with a no-break space', 'x-label: &two\u00A0words test\n'],
+    ['an alias name with a no-break space', 'x-label: *two\u00A0words\n'],
+    [
+      'an alias to an anchor on a set value',
+      'x-set: !!set { k: &skipped null }\nx-ref: *skipped\n',
+    ],
+    ['an unwritable anchor name on a set value', 'x-set: !!set { k: &two\u00A0words null }\n'],
+    ['an anchor on a set member', 'x-set: !!set { ? &a k }\nx-ref: *a\n'],
+    ['a block set', 'x-set: !!set\n  ? a\n  ? &q b\nx-ref: *q\n'],
+    ['an empty set', 'x-set: !!set {}\n'],
+    ['an anchor on a plain null value', 'x: { a: &n null }\ny: *n\n'],
+    ['an ordered map', 'x: !!omap [ { a: &o 1 } ]\ny: *o\n'],
+    ['an anchored collection key', '? &k [a]\n: v\ny: *k\n'],
+    ['a merge key', '<<: &m { a: 1 }\nb: *m\n'],
+    ['a custom tag', 'x: !foo &t bar\ny: *t\n'],
+    ['an alias inside the collection it refers to', 'loop: &self\n  - *self\n'],
+    ['an anchor redefined before an alias', 'a: &x 1\naudience: &x 2\nb: *x\n'],
+    ['only an anchored root mapping', '&two\u00A0words { audience: user }\n'],
+    ['an anchored root mapping with another key', '&two\u00A0words { audience: user, x: 1 }\n'],
+    ['nothing', ''],
+  ])('agrees with the YAML writer on %s', (_label, yamlText) => {
+    for (const removeAudience of [false, true]) {
+      const file = parsed(`---\n${yamlText}---\nBody.\n`);
+      if (file.frontmatter === undefined) throw new Error('expected frontmatter');
+      if (removeAudience) removeFrontmatterKey(file.frontmatter, 'audience');
+      let thrown: string | undefined;
+      try {
+        renderSkillFile(file);
+      } catch (error) {
+        thrown = error instanceof Error ? error.message : String(error);
+      }
+      expect(frontmatterWriteProblem(file.frontmatter)).toBe(thrown);
+    }
+  });
 });
