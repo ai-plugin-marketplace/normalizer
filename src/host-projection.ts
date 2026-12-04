@@ -20,6 +20,8 @@
 
 import * as path from 'node:path';
 
+import { assertHostTarget, hostForTarget, TARGETS } from './build-targets.js';
+import type { HostTarget } from './build-targets.js';
 import { loadCapabilityGrid, targetGap } from './capability-grid/lookup.js';
 import { NON_HOST_TARGET_IDS } from './capability-grid/schema.js';
 import type { Grid, NonHostTargetId } from './capability-grid/schema.js';
@@ -31,109 +33,28 @@ import type { AudienceHost } from './skills/model.js';
 import { projectSkillsForHost } from './skills/skill-projection.js';
 import { readSourceSkills } from './skills/source-skills.js';
 
-/**
- * A target a plugin can be built for, named as this package names its per-target modules. Most are
- * agent hosts; `open-plugins` and `vercel` are distribution formats.
- *
- * The unified model names hosts in its own terms, and outcomes use those names. The targets that
- * correspond to a host of the model are:
- *
- * | Target   | Host in the model |
- * | -------- | ----------------- |
- * | `claude` | `claude-code`     |
- * | `codex`  | `codex`           |
- *
- * The other targets (`cursor`, `gemini`, `kiro`, `open-plugins`, `vercel`) are not covered by the
- * model yet. {@link hostForTarget} answers this mapping in code.
- *
- * @beta
- */
-export type HostTarget =
-  'claude' | 'codex' | 'cursor' | 'gemini' | 'kiro' | 'open-plugins' | 'vercel';
-
-/**
- * How each target stands in the unified model: the capability grid's host for it, or, for a target
- * the model does not cover yet, the name it has in diagnostics.
- *
- * The model's initial hosts are Claude Code, Codex, Claude.ai Chat and Claude.ai Cowork (section
- * 4.2). This package has no Claude.ai target, so the grid's two Claude.ai hosts are not reachable
- * from here. Cursor, Gemini CLI, Kiro, Open Plugins and Vercel Skills are re-expressed against the
- * model later: until then their output is the authored source without the source-only keys, no
- * outcome is reported for them, and a skill whose restriction they cannot enforce is left out with a
- * warning.
- *
- * Vercel Skills is the named exception: it installs a plugin's skills by scanning the authored
- * source, so a skill the build leaves out would still be installed. It is the one
- * `source-installed` target, where a restricted skill is kept with a warning that the restriction
- * cannot be honoured there. The capability grid records that gap, with its evidence, in its section
- * for targets that are not hosts; the warning quotes it from there.
- *
- * The other frontmatter keys of a skill are left as written on all of these targets.
- */
-const AUDIENCE_HOSTS: Readonly<Record<HostTarget, TargetModel>> = {
-  claude: { kind: 'grid', id: 'claude-code' },
-  codex: { kind: 'grid', id: 'codex' },
-  cursor: { kind: 'uncovered', label: 'Cursor' },
-  gemini: { kind: 'uncovered', label: 'Gemini CLI' },
-  kiro: { kind: 'uncovered', label: 'Kiro' },
-  'open-plugins': { kind: 'uncovered', label: 'Open Plugins' },
-  vercel: { kind: 'source-installed', label: 'Vercel Skills' },
-};
-
-/** Every target outside the grid's hosts is a target of this package. */
-NON_HOST_TARGET_IDS satisfies readonly HostTarget[];
-
-/**
- * How a target stands in the model before the grid is read: a source-installed target's gap comes
- * from the grid, not from this table.
- */
-type TargetModel =
-  | Exclude<AudienceHost, { readonly kind: 'source-installed' }>
-  | { readonly kind: 'source-installed'; readonly label: string };
-
 function isNonHostTarget(target: HostTarget): target is NonHostTargetId {
   return (NON_HOST_TARGET_IDS as readonly string[]).includes(target);
 }
 
 /**
- * The audience host for a target, with a source-installed target's gap read from the grid.
+ * The audience host for a target: its entry in {@link TARGETS}, with a source-installed target's gap
+ * read from the grid.
  *
- * @throws If the grid records no audience gap for a target this table marks as source-installed;
- *   the table and the grid would then disagree about why its restrictions cannot be honoured.
+ * @throws If the grid records no audience gap for a target {@link TARGETS} marks as
+ *   source-installed; the table and the grid would then disagree about why its restrictions cannot
+ *   be honoured.
  */
 function audienceHostFor(grid: Grid, target: HostTarget): AudienceHost {
-  const model = AUDIENCE_HOSTS[target];
-  if (model.kind !== 'source-installed') return model;
+  const entry = TARGETS[target];
+  if (entry.kind !== 'source-installed') return entry;
   const recorded = isNonHostTarget(target) ? targetGap(grid, target, 'skills.audience') : undefined;
   if (recorded === undefined) {
     throw new Error(
-      `The capability grid records no skills.audience gap for ${model.label}, which installs from the authored source.`,
+      `The capability grid records no skills.audience gap for ${entry.label}, which installs from the authored source.`,
     );
   }
-  return { ...model, gap: recorded.gap };
-}
-
-/** Throws unless `target` is one of {@link HostTarget}; callers may pass untyped input. */
-function assertHostTarget(target: string): asserts target is HostTarget {
-  if (!Object.hasOwn(AUDIENCE_HOSTS, target)) {
-    throw new Error(`Unknown host target: ${target}`);
-  }
-}
-
-/**
- * The unified model's host for a target: the capability grid's id for it (`claude-code`, `codex`),
- * which is {@link HostProjection.host} and the `host` of every {@link FeatureOutcome} reported for
- * that target. `undefined` for a target the model does not cover yet. The mapping is the table on
- * {@link HostTarget}.
- *
- * @throws If `target` is not one of {@link HostTarget}.
- *
- * @beta
- */
-export function hostForTarget(target: HostTarget): string | undefined {
-  assertHostTarget(target);
-  const audienceHost = AUDIENCE_HOSTS[target];
-  return audienceHost.kind === 'grid' ? audienceHost.id : undefined;
+  return { ...entry, gap: recorded.gap };
 }
 
 /**
@@ -294,10 +215,9 @@ export function projectPluginForHosts(input: PluginProjectionInput): PluginProje
   const grid = loadCapabilityGrid();
   const { skills, entries, findings } = readSourceSkills(input.pluginDir, plugin);
 
-  const restrictingHostTargeted = targets.some((target) => {
-    const audienceHost = AUDIENCE_HOSTS[target];
-    return audienceHost.kind === 'grid' && audienceHost.id === AUTHORED_RESTRICTIONS_HOST;
-  });
+  const restrictingHostTargeted = targets.some(
+    (target) => hostForTarget(target) === AUTHORED_RESTRICTIONS_HOST,
+  );
 
   const hosts = targets.map((target): HostProjection => {
     const audienceHost = audienceHostFor(grid, target);
