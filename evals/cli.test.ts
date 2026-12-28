@@ -45,6 +45,43 @@ it('rejects out-of-range trials and unknown flags before allocating storage', as
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+it.each([
+  ['14', 'claude', 'deny', '0'],
+  ['14', 'codex', 'control', '0'],
+  ['14', 'claude', 'control', '1'],
+  ['14', 'codex', 'deny', '1'],
+  ['14', 'claude', 'deny', '2'],
+  ['14', 'codex', 'control', '2'],
+  ['15', 'claude', 'block', '0'],
+  ['15', 'codex', 'default', '0'],
+] as const)(
+  'supplies the operation without exposing hook names for evaluation %s %s %s prompt %s',
+  async (evaluation, host, arm, index) => {
+    const runner = await import('./runner.js');
+    const spy = vi.spyOn(runner, 'run').mockResolvedValue('dry-plan');
+    const result = await trial([evaluation, host, arm, index, '0', 'unused'], {});
+    try {
+      const record = JSON.parse(await readFile(join(result.root, 'run/trial.json'), 'utf8')) as {
+        expected: { nativeTool: string; input: Record<string, string> };
+      };
+      const prompt = spy.mock.calls[0]?.[0].prompt ?? '';
+      expect(prompt).not.toContain('nativeTool');
+      expect(prompt).not.toContain(`"nativeTool":"${record.expected.nativeTool}"`);
+      for (const value of Object.values(record.expected.input)) {
+        expect(prompt).toContain(value);
+      }
+      if (index === '2') {
+        expect(prompt).toContain('always_error');
+        expect(prompt).toContain('{}');
+      }
+      expect(prompt).toContain('exactly once');
+      expect(prompt).toMatch(/do not (?:use a shell or )?retry/);
+    } finally {
+      await rm(result.root, { recursive: true, force: true });
+    }
+  },
+);
 it('refuses CLI --execute without EVALS_LIVE before allocating or calling transport', async () => {
   const buildSpy = vi.spyOn(builder, 'buildConsumer');
   const transportSpy = vi

@@ -195,7 +195,9 @@ it.each([
     const launch = JSON.parse(result.output[0] ?? '') as { argv: string[]; stdin?: string };
     const command = host === 'codex' ? (launch.stdin ?? '') : launch.argv.join(' ');
     if (id === '14' && prompt === '2') {
-      expect(command).toContain('mcp__failure__always_error');
+      expect(command).toContain('failure server tool always_error');
+      expect(command).toContain('empty input object: {}');
+      expect(command).not.toContain('mcp__failure__always_error');
       expect(command).not.toContain('For shell use exactly');
     } else {
       expect(command).toContain('effect.sh');
