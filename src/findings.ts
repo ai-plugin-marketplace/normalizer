@@ -92,12 +92,38 @@
  *   what that host does with a key it is not known to read is not established. Reported once per
  *   key and host. Always `soft`.
  *
+ * - `hook-declaration-invalid` and `hook-source-conflict` are hard source or host errors;
+ *   `hook-legacy-source` warns when the older source is used.
+ * - `hook-power-unavailable` is a hard safety error. `hook-fallback-applied`, `hook-omitted` and
+ *   `hook-fallback-unused` explain a chosen, defaulted or unnecessary fallback.
+ * - `hook-failure-policy-required` is hard; `hook-failure-policy-unused` and
+ *   `hook-failure-unguarded` warn about an ignored policy or a permitted failure.
+ * - `hook-host-version-required` warns that an emitted safety setting needs a minimum version.
+ * - `hook-rewrite-block` warns about a handler judging intermediate input, and
+ *   `hook-context-limit` is hard when static context exceeds a limit. The first slice rejects
+ *   rewrites and has no static context, so neither can arise from its declarations.
+ * - `hook-context-truncation-risk` warns when handlers share a documented context limit.
+ *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
  *
  * @public
  */
 export type FindingCode =
+  | 'hook-power-unavailable'
+  | 'hook-fallback-applied'
+  | 'hook-omitted'
+  | 'hook-failure-policy-required'
+  | 'hook-failure-policy-unused'
+  | 'hook-failure-unguarded'
+  | 'hook-host-version-required'
+  | 'hook-rewrite-block'
+  | 'hook-context-truncation-risk'
+  | 'hook-context-limit'
+  | 'hook-fallback-unused'
+  | 'hook-declaration-invalid'
+  | 'hook-source-conflict'
+  | 'hook-legacy-source'
   | 'schema-invalid'
   | 'name-consistency'
   | 'metadata-dir-isolation'

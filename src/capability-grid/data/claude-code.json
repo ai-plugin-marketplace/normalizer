@@ -487,8 +487,25 @@
             "n": 1,
             "date": "2026-11-15",
             "note": "The recording hook received `SessionStart` in a smoke run."
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/hooks.md#command-hook-fields",
+            "date": "2026-11-24",
+            "note": "Command hooks default to 600 seconds for these events."
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/hooks.md#add-context-for-claude",
+            "date": "2026-11-24",
+            "note": "Additional context over 10,000 characters is replaced by a file path and preview; code points are counted as specified by the unified model."
           }
-        ]
+        ],
+        "invocationDeadline": 600,
+        "contextLimit": {
+          "amount": 10000,
+          "unit": "code-points"
+        }
       },
       "prompt-submit": {
         "implementation": "native",
@@ -606,8 +623,25 @@
             "kind": "documentation",
             "ref": "https://code.claude.com/docs/en/hooks.md#pretooluse",
             "date": "2026-11-23"
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/hooks.md#command-hook-fields",
+            "date": "2026-11-24",
+            "note": "Command hooks default to 600 seconds for these events."
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://code.claude.com/docs/en/hooks.md#add-context-for-claude",
+            "date": "2026-11-24",
+            "note": "Additional context over 10,000 characters is replaced by a file path and preview; code points are counted as specified by the unified model."
           }
-        ]
+        ],
+        "invocationDeadline": 600,
+        "contextLimit": {
+          "amount": 10000,
+          "unit": "code-points"
+        }
       },
       "after-tool": {
         "implementation": "native",

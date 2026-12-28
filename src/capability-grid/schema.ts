@@ -681,6 +681,10 @@ const toolScopeSchema = z
   .strict();
 
 const momentShape = {
+  /** The documented default invocation deadline, in seconds; absent when unknown. */
+  invocationDeadline: z.number().positive().optional(),
+  /** The documented combined context limit and its counting unit. */
+  contextLimit: z.object({ amount: z.number().positive(), unit: textSchema }).strict().optional(),
   fidelity: fidelitySchema,
   powers: powersSchema,
   toolScope: toolScopeSchema.optional(),

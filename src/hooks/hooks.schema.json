@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-plugin-marketplace.dev/schemas/hooks/declaration-v1.json",
+  "title": "Portable hook declarations, version 1",
+  "type": "object",
+  "required": ["version", "hooks"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "hooks": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+      "additionalProperties": { "$ref": "#/$defs/hook" }
+    }
+  },
+  "$defs": {
+    "host": { "enum": ["claude-code", "codex", "claude-ai-chat", "claude-ai-cowork"] },
+    "fallback": { "enum": ["required", "omit", "late", "weaker", "stricter"] },
+    "hostFallbacks": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/host" },
+      "additionalProperties": { "$ref": "#/$defs/fallback" }
+    },
+    "hook": {
+      "type": "object",
+      "required": ["moment", "handler", "powers"],
+      "additionalProperties": false,
+      "properties": {
+        "moment": {
+          "enum": [
+            "session-start",
+            "prompt-submit",
+            "before-tool",
+            "after-tool",
+            "permission-request",
+            "before-compaction",
+            "after-compaction",
+            "subagent-start",
+            "subagent-stop",
+            "stop",
+            "cwd-changed",
+            "file-changed",
+            "model-switched"
+          ]
+        },
+        "handler": { "type": "string", "minLength": 1 },
+        "powers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["observe", "add-context", "block", "change-input", "ask-user", "change-output"]
+          }
+        },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^(shell|file-edit|mcp:[^/]+/[^/]+)$" }
+        },
+        "fallback": {
+          "oneOf": [{ "$ref": "#/$defs/fallback" }, { "$ref": "#/$defs/hostFallbacks" }]
+        },
+        "on-failure": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/host" },
+          "additionalProperties": { "const": "allow" }
+        },
+        "timeout": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "moment": { "const": "before-tool" } } },
+          "then": { "required": ["tools"] }
+        }
+      ]
+    }
+  }
+}

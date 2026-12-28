@@ -32,10 +32,10 @@ export const CLAUDE_HOOKS_SOURCES: readonly string[];
 
 // @public
 export const claudeHookEventSchema: z.ZodEnum<{
+    UserPromptSubmit: "UserPromptSubmit";
     PreToolUse: "PreToolUse";
     PostToolUse: "PostToolUse";
     Stop: "Stop";
-    UserPromptSubmit: "UserPromptSubmit";
 }>;
 
 // @public
@@ -45,10 +45,10 @@ export type ClaudeHooksFile = z.infer<typeof claudeHooksFileSchema>;
 export const claudeHooksFileSchema: z.ZodObject<{
     schemaVersion: z.ZodOptional<z.ZodString>;
     hooks: z.ZodRecord<z.ZodEnum<{
+        UserPromptSubmit: "UserPromptSubmit";
         PreToolUse: "PreToolUse";
         PostToolUse: "PostToolUse";
         Stop: "Stop";
-        UserPromptSubmit: "UserPromptSubmit";
     }> & z.core.$partial, z.ZodArray<z.ZodObject<{
         matcher: z.ZodOptional<z.ZodString>;
         description: z.ZodOptional<z.ZodString>;
@@ -84,6 +84,7 @@ export type FeatureOutcome = {
     readonly host: string;
     readonly implementation: Extract<Implementation, 'unavailable'>;
     readonly fidelity: readonly ['omitted'];
+    readonly requiredHostVersion?: string;
     readonly findings: readonly Finding[];
 } | {
     readonly feature: string;
@@ -91,6 +92,7 @@ export type FeatureOutcome = {
     readonly host: string;
     readonly implementation: Exclude<Implementation, 'unavailable'>;
     readonly fidelity: readonly Exclude<FidelityOutcome, 'omitted'>[];
+    readonly requiredHostVersion?: string;
     readonly findings: readonly Finding[];
 };
 
@@ -110,7 +112,7 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded';
+export type FindingCode = 'hook-power-unavailable' | 'hook-fallback-applied' | 'hook-omitted' | 'hook-failure-policy-required' | 'hook-failure-policy-unused' | 'hook-failure-unguarded' | 'hook-host-version-required' | 'hook-rewrite-block' | 'hook-context-truncation-risk' | 'hook-context-limit' | 'hook-fallback-unused' | 'hook-declaration-invalid' | 'hook-source-conflict' | 'hook-legacy-source' | 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded';
 
 // @beta
 export type HostFileChange = {

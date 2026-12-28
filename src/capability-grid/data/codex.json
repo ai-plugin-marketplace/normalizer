@@ -594,8 +594,31 @@
             "kind": "documentation",
             "ref": "https://learn.chatgpt.com/docs/hooks.md#sessionstart",
             "date": "2026-11-23"
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#configure-hooks",
+            "date": "2026-11-24",
+            "note": "Command hooks default to 600 seconds for these events."
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#large-hook-output",
+            "date": "2026-11-24",
+            "note": "The default additional context threshold is approximately 2,500 tokens per command hook."
+          },
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/main/codex-rs/utils/string/src/truncate.rs",
+            "date": "2026-11-24",
+            "note": "The estimate rounds UTF-8 byte length up to the next multiple of four bytes per token."
           }
-        ]
+        ],
+        "invocationDeadline": 600,
+        "contextLimit": {
+          "amount": 2500,
+          "unit": "codex-estimated-tokens"
+        }
       },
       "prompt-submit": {
         "implementation": "native",
@@ -751,8 +774,31 @@
             "kind": "documentation",
             "ref": "https://learn.chatgpt.com/docs/hooks.md#pretooluse",
             "date": "2026-11-23"
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#configure-hooks",
+            "date": "2026-11-24",
+            "note": "Command hooks default to 600 seconds for these events."
+          },
+          {
+            "kind": "documentation",
+            "ref": "https://learn.chatgpt.com/docs/hooks.md#large-hook-output",
+            "date": "2026-11-24",
+            "note": "The default additional context threshold is approximately 2,500 tokens per command hook."
+          },
+          {
+            "kind": "source",
+            "ref": "https://github.com/openai/codex/blob/main/codex-rs/utils/string/src/truncate.rs",
+            "date": "2026-11-24",
+            "note": "The estimate rounds UTF-8 byte length up to the next multiple of four bytes per token."
           }
-        ]
+        ],
+        "invocationDeadline": 600,
+        "contextLimit": {
+          "amount": 2500,
+          "unit": "codex-estimated-tokens"
+        }
       },
       "after-tool": {
         "implementation": "native",

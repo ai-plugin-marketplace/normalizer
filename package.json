@@ -41,6 +41,7 @@
     "evals:descriptions": "pnpm run build:evals && node evals/dist/cli.js descriptions"
   },
   "dependencies": {
+    "@cfworker/json-schema": "^4.1.6",
     "yaml": "^2.7.0",
     "zod": "^4.0.0"
   },

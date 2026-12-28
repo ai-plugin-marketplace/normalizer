@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-plugin-marketplace.dev/schemas/hooks/event-v1.json",
+  "title": "Portable hook event, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "host", "moment", "session", "cwd"],
+  "properties": {
+    "version": { "const": 1 },
+    "host": { "enum": ["claude-code", "codex"] },
+    "moment": { "enum": ["before-tool", "session-start"] },
+    "session": { "type": "string" },
+    "cwd": { "type": "string", "pattern": "^/" },
+    "tool": { "type": "string" },
+    "nativeTool": { "type": "string" },
+    "input": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "moment": { "const": "before-tool" } } },
+      "then": { "required": ["tool", "nativeTool", "input"] },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["tool"] },
+            { "required": ["nativeTool"] },
+            { "required": ["input"] }
+          ]
+        }
+      }
+    }
+  ]
+}
