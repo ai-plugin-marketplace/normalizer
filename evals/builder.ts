@@ -19,6 +19,23 @@ import { hookConfig } from './hooks.js';
 import { claudeTempPaths } from './claude-temp.js';
 import type { Host, IConsumer, IConsumerOptions } from './types.js';
 
+/**
+ * The machine facts consumer placement is checked against: how paths canonicalize, and where the
+ * account's real home is. Passed in so placement rules can be exercised against owned directories.
+ * @internal
+ */
+export interface IConsumerEnvironment {
+  /** Canonicalize a path, resolving every link. */
+  readonly realpath: (path: string) => Promise<string>;
+  /** The account's home directory, from account metadata rather than `HOME`. */
+  readonly homeDirectory: string;
+}
+
+/** The running machine's placement facts. */
+function systemEnvironment(): IConsumerEnvironment {
+  return { realpath, homeDirectory: userInfo().homedir };
+}
+
 /** Reject links and special files before copying, so fixtures cannot borrow machine state. */
 async function checkTree(path: string): Promise<void> {
   const info = await lstat(path);
@@ -39,13 +56,16 @@ async function checkTree(path: string): Promise<void> {
  * temp placement inside an existing checkout or the user's home before creating any consumer files.
  * Canonical paths prevent symlink aliases from bypassing the ancestry boundary.
  */
-async function isolatedTempDirectory(path = tmpdir()): Promise<string> {
+async function isolatedTempDirectory(
+  environment: IConsumerEnvironment,
+  path = tmpdir(),
+): Promise<string> {
   let directory: string;
   let home: string;
   try {
-    directory = await realpath(path);
+    directory = await environment.realpath(path);
     // Account metadata identifies the real home even when the caller overrides HOME.
-    home = await realpath(userInfo().homedir);
+    home = await environment.realpath(environment.homeDirectory);
   } catch {
     throw new Error(
       'TMPDIR isolation could not be validated: temporary or home directory could not be resolved',
@@ -131,25 +151,29 @@ export async function buildConsumer(
   host: Host,
   fixture: string,
   options: IConsumerOptions = {},
+  environment: IConsumerEnvironment = systemEnvironment(),
 ): Promise<IConsumer> {
   const installation = options.installation ?? 'project';
   if (installation === 'plugin' && host !== 'codex') {
     throw new Error('Plugin installation is defined only for Codex trials');
   }
   await checkTree(fixture);
-  const directory = await isolatedTempDirectory();
+  const directory = await isolatedTempDirectory(environment);
   // Validate both ancestries before allocating; the short root must not inherit another checkout or home.
   const shellDirectory =
     host === 'claude'
-      ? await isolatedTempDirectory(process.platform === 'darwin' ? '/private/tmp' : '/tmp')
+      ? await isolatedTempDirectory(
+          environment,
+          process.platform === 'darwin' ? '/private/tmp' : '/tmp',
+        )
       : undefined;
-  const root = await realpath(await mkdtemp(join(directory, 'normalizer-eval-')));
+  const root = await environment.realpath(await mkdtemp(join(directory, 'normalizer-eval-')));
   let claudeTemp: string | undefined;
   try {
     if (shellDirectory) {
       // Retain the allocated name until canonicalization succeeds so failure cleanup owns it.
       claudeTemp = await mkdtemp(join(shellDirectory, 'ne-'));
-      claudeTemp = await realpath(claudeTemp);
+      claudeTemp = await environment.realpath(claudeTemp);
       await mkdir(claudeTempPaths(claudeTemp).perUser, { mode: 0o700 });
     }
     const consumer: IConsumer = {

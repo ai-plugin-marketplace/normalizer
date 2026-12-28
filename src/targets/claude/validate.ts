@@ -21,7 +21,7 @@ import { parse as parseYaml } from 'yaml';
 import type { Finding } from '../../findings.js';
 import { claudeHooksFileSchema } from '../../hooks/claude-hooks-source.js';
 import { nameGrammarConformanceFindings } from '../open-plugins-conformance.js';
-import { hasTraversalSegment } from '../path-safety.js';
+import { hasTraversalSegment } from '../../plugin-source.js';
 import { claudeAgentFrontmatterSchema, claudePluginManifestSchema } from './schemas.js';
 import { CLAUDE_HOOKS_FILENAME, CLAUDE_HOOKS_SOURCES } from './transform.js';
 

@@ -6,56 +6,14 @@
  */
 import * as fs from 'node:fs';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
-import * as path from 'node:path';
 
 import type { z } from 'zod';
 
+import { isContainedPackagePath } from '../plugin-source.js';
 import type { openPluginsMcpServerSchema } from './agent-plugins-schemas.js';
 
 /** A validated transport shape; semantic checks refine the schema's JSON constraints. */
 type IMcpServer = z.infer<typeof openPluginsMcpServerSchema>;
-
-/** Whether a resolved child is the root itself or beneath it, with a path-segment boundary. */
-function isWithin(root: string, child: string): boolean {
-  const relative = path.relative(root, child);
-  return (
-    relative === '' ||
-    (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
-  );
-}
-
-/**
- * Resolve existing ancestors as well as the final path so a missing leaf beneath an external
- * symlink cannot evade containment. Existence is not required: start/connect failures belong to
- * the client, whereas the package validator owns static path safety (§4.1).
- */
-export function isContainedPackagePath(pluginDir: string, candidate: string): boolean {
-  try {
-    const root = fs.realpathSync.native(pluginDir);
-    // Preserve symlink/.. ordering. path.resolve and the non-native realpath implementation can
-    // normalize away a traversal before the filesystem has resolved the symlink (§4.1).
-    const absolute = path.isAbsolute(candidate)
-      ? candidate
-      : `${path.resolve(pluginDir)}${path.sep}${candidate}`;
-    let ancestor = absolute;
-    const suffix: string[] = [];
-    while (!fs.existsSync(ancestor)) {
-      // A dangling symlink is present package data whose containment cannot be established.
-      if (fs.lstatSync(ancestor, { throwIfNoEntry: false })?.isSymbolicLink()) {
-        return false;
-      }
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) {
-        return false;
-      }
-      suffix.unshift(path.basename(ancestor));
-      ancestor = parent;
-    }
-    return isWithin(root, path.resolve(fs.realpathSync.native(ancestor), ...suffix));
-  } catch {
-    return false;
-  }
-}
 
 /**
  * A lower bound on a cwd suffix after a single non-recursive placeholder pass. The unknown data

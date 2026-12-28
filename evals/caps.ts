@@ -28,9 +28,17 @@ const limitsSchema = z
   })
   .strict();
 
+/**
+ * Parse the runtime policy's text, rejecting any limit above its host's approved ceiling.
+ * @internal
+ */
+export function parseLimits(text: string): ILimits {
+  return limitsSchema.parse(JSON.parse(text));
+}
+
 /** Read the single runtime policy file, shared by dry and executable launches. @internal */
 export async function readLimits(): Promise<ILimits> {
-  return limitsSchema.parse(JSON.parse(await readFile(join(assetRoot, 'caps.json'), 'utf8')));
+  return parseLimits(await readFile(join(assetRoot, 'caps.json'), 'utf8'));
 }
 
 /**
