@@ -70,6 +70,39 @@ a target to that name, use `hostForTarget('claude')` (returns `'claude-code'`); 
 targets a skill restricted to the user or to the agent is left out with a warning, except on Vercel
 Skills, which installs from the authored source and so keeps the skill with a warning instead.
 
+### MCP servers
+
+`readMcpServers` reads MCP servers from Claude Code's or Codex's form, and
+`writeMcpServers` writes them in either. Together they convert in both directions, for a plugin
+(`location: 'plugin'`) and for a user's or project's configuration (`location: 'config'`):
+
+```ts
+import { readMcpServers, writeMcpServers } from '@ai-plugin-marketplace/normalizer';
+
+const source = readMcpServers({
+  host: 'claude',
+  location: 'plugin',
+  document: JSON.parse(mcpJson),
+});
+const codex = writeMcpServers({
+  host: 'codex',
+  location: 'plugin',
+  servers: source.servers,
+});
+
+// codex.document: the content of the MCP file for Codex.
+// codex.outcomes: how each server is delivered.
+// source.findings, codex.findings: what could not be read, was left out, or behaves differently.
+```
+
+You can also write the servers by hand, once, in the host-neutral form (`McpServerDeclaration`). A
+server that a host cannot run as declared is left out with a warning. So is one with a restriction the
+host cannot apply, such as a list of allowed tools, unless you pass `restrictionFallback: 'widen'`.
+The [specification](docs/specs/unified-model.md#10-mcp-servers) has the full mapping.
+
+For Codex's `config.toml`, pass the parsed TOML and serialize the returned document yourself. These
+functions read and write no files, and `projectPluginForHosts` does not call them.
+
 ### Skill frontmatter per host
 
 Hosts read different `SKILL.md` frontmatter keys. For Claude Code and Codex, the projection keeps,

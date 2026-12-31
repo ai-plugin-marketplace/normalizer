@@ -1211,5 +1211,309 @@
         ]
       }
     }
+  },
+  "mcp": {
+    "transport.stdio": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "An entry with a `command`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server was started."
+        }
+      ]
+    },
+    "transport.streamable-http": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "An entry with a `url`; `type` is optional.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server was connected to."
+        }
+      ]
+    },
+    "transport.sse": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "`type` is ignored and every `url` is connected to over streamable HTTP.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "An unknown `type` is removed with a warning in the log."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server with `type: \"sse\"` was listed as `streamable_http`."
+        }
+      ]
+    },
+    "transport.websocket": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "`type` is ignored and every `url` is connected to over streamable HTTP.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "An unknown `type` is removed with a warning in the log."
+        }
+      ]
+    },
+    "text.env": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "Values are used as written.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "Only the fields `type`, `oauth` and `cwd` of a plugin server are rewritten; no value is expanded."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "`codex mcp list --json` showed the placeholders of a plugin's servers unchanged."
+        }
+      ]
+    },
+    "text.plugin-root": {
+      "implementation": "native",
+      "fidelity": ["weaker"],
+      "mechanism": "No placeholder. A relative `cwd` is resolved against the installed plugin, so with `cwd: \".\"` a relative path reaches the plugin's files. The server then does not run in the session's directory.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "A relative `cwd` is joined to the plugin's root."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server with `command: \"./server.js\"` and `cwd: \".\"` ran in the installed plugin's directory. Without `cwd`, one ran in the session's directory."
+        }
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "There is no plugin; a relative `cwd` is resolved against the session's directory.",
+          "evidence": [
+            {
+              "kind": "observation",
+              "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+              "hostVersion": "0.180.0",
+              "n": 1,
+              "date": "2026-12-31",
+              "note": "Servers in the user's and the project's `config.toml` with a relative `cwd` ran in that directory under the session's."
+            }
+          ]
+        }
+      }
+    },
+    "text.plugin-data": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "Values are used as written.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "Only the fields `type`, `oauth` and `cwd` of a plugin server are rewritten; no value is expanded."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "`codex mcp list --json` showed the placeholders of a plugin's servers unchanged."
+        }
+      ]
+    },
+    "text.project-dir": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "Values are used as written.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "Only the fields `type`, `oauth` and `cwd` of a plugin server are rewritten; no value is expanded."
+        }
+      ]
+    },
+    "text.user-option": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "Values are used as written, and a plugin cannot ask the user for settings.",
+      "evidence": [
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "Only the fields `type`, `oauth` and `cwd` of a plugin server are rewritten; no value is expanded."
+        }
+      ]
+    },
+    "stdio.env-forward": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`env_vars` lists the variables to pass on. Others are not passed, except a few basic ones such as `HOME` and `PATH`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/utils.rs",
+          "date": "2026-12-31",
+          "note": "`DEFAULT_ENV_VARS` lists the basic variables."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server received the variable in `env_vars`. One without `env_vars` did not receive a variable that was set for Codex."
+        }
+      ]
+    },
+    "stdio.working-directory": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`cwd`; a relative path is resolved against the installed plugin, or in `config.toml` against the session's directory.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs",
+          "date": "2026-12-31",
+          "note": "A relative `cwd` is joined to the plugin's root."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server with `cwd: \".\"` ran in the installed plugin's directory."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Servers in the user's and the project's `config.toml` with a relative `cwd` ran in that directory under the session's."
+        }
+      ]
+    },
+    "http.header-from-env": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`env_http_headers` maps a header to a variable, and `bearer_token_env_var` names the variable of a bearer token. The variable is the whole value. If it is unset or blank, the header is not replaced.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/utils.rs",
+          "date": "2026-12-31",
+          "note": "A header from a variable overwrites one from `http_headers` only when the variable has a value."
+        }
+      ]
+    },
+    "http.headers-helper": {
+      "implementation": "native",
+      "fidelity": ["weaker"],
+      "mechanism": "`http_headers_helper`: a shell command, run in the session's directory without the user's environment.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin's helper ran in the session's directory and did not see a variable of the user's environment."
+        }
+      ]
+    },
+    "enabled": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`enabled: false`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "tool-filter": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`enabled_tools`, then `disabled_tools`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    }
   }
 }

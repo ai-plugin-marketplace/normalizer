@@ -1,9 +1,9 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.5.0
-**Last updated:** 2026-11-24
-**Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
+**Spec version:** 0.6.0
+**Last updated:** 2026-12-31
+**Scope:** How an author states intent once for skills, hooks and MCP servers, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
 
 ## 1. Why this exists
@@ -549,6 +549,8 @@ themselves.
   rewritten, and any output constraints. An event's presence alone does not establish support for
   every tool matched by a hook (§6.6). Each tool in the after-tool moment's tool scope carries
   `coversFailedCalls`, recording whether the event also delivers that tool's failed calls.
+- For MCP servers: per host, each feature a server can ask for (§10), such as a transport or a
+  reference the host fills in. A host with no MCP section has nothing recorded.
 - For build targets the grid does not cover as hosts (§4.2): known gaps, such as a skill audience
   restriction that Vercel Skills cannot honour because it installs from the authored source.
 - Where a fact depends on where a skill lives, such as a project skill compared with a skill
@@ -617,3 +619,100 @@ path. Outcome records and results summaries name hosts by their ids (§4.2).
   projection.
 - Arguments, per-skill model selection, forked execution and path-scoped loading are above the
   floor and not yet modelled.
+- Whether a plugin's build writes MCP files per host. Both Claude Code and Codex load `.mcp.json` at
+  the plugin's root by default, so one shared file is read by both, in two different ways (§10.3).
+
+## 10. MCP servers
+
+### 10.1 Declaration
+
+A server is declared once, in a form that belongs to no host. `readMcpServers` turns a host's file
+into declarations, and `writeMcpServers` turns declarations into a host's file. Converting between two
+hosts is a read followed by a write, so both directions use one set of rules. This covers Claude Code
+and Codex, and both places a host reads servers from:
+
+| Location | Claude Code                                                 | Codex                                                      |
+| -------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| `plugin` | `mcpServers` in `.mcp.json` or `.claude-plugin/plugin.json` | `mcpServers` in `.mcp.json` or `.codex-plugin/plugin.json` |
+| `config` | `mcpServers` in a project's `.mcp.json` or `~/.claude.json` | `mcp_servers` in a project's or the user's `config.toml`   |
+
+The functions take and return parsed content. Reading files, and parsing and writing TOML, is up to the
+caller. Reading from one location and writing to the other is allowed; what depends on a plugin, such as
+its directory, then has no counterpart and the server is left out.
+
+A server has a transport (`stdio`, `streamable-http`, `sse` or `websocket`), the settings of that
+transport, and optionally a tool-call timeout, lists of allowed and denied tools, and whether it is
+enabled. A value is plain text or a list of parts, where a part is text or something the host fills
+in: an environment variable, a directory or a user setting. Text is never searched for references,
+because hosts disagree about whether `${NAME}` is one.
+
+A host's own fields that the declaration does not describe are kept under `extensions.<host>`. They are
+written back for that host.
+
+### 10.2 Rules
+
+- Every mapping is fixed. Nothing is guessed, and what has no known mapping is reported.
+- A reader follows what the host does with a file, not what the field names suggest. For example,
+  `headers` in a file for Codex has no effect there, so it is kept as an unknown field.
+- A server that a host cannot run as declared is left out with `mcp-server-omitted`. As with a skill
+  (§4.3), leaving it out is the safe direction.
+- A restriction that a host cannot apply also leaves the server out. The author can choose
+  `restrictionFallback: 'widen'` to keep it without the restriction, which is reported as
+  `projection` with `widened` (§4). Restrictions are the lists of allowed and denied tools and Codex's
+  `default_tools_approval_mode`, `tools.<tool>.approval_mode` and `omit_tools_from`, where they
+  restrict. A disabled server is left out where it cannot be kept disabled, whatever the fallback.
+- A difference in behaviour, or a field left out, is `weaker` with a finding for each.
+- There is one outcome per valid server and host, with the feature `mcp.server` and the server's name
+  as subject.
+- Findings never quote a configured value, because it can be a credential.
+
+| Code                      | Severity | When emitted                                                                  |
+| ------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `mcp-declaration-invalid` | hard     | A server or file cannot be read, or does not work as written on its own host. |
+| `mcp-server-omitted`      | soft     | A server is left out of a host.                                               |
+| `mcp-server-differs`      | soft     | A server is carried but behaves differently.                                  |
+| `mcp-field-dropped`       | soft     | A field has no effect or no counterpart and is left out.                      |
+| `mcp-restriction-widened` | soft     | A server is kept without a restriction, as the author chose.                  |
+
+### 10.3 Mapping
+
+| Declaration                         | Claude Code                                        | Codex                                                  |
+| ----------------------------------- | -------------------------------------------------- | ------------------------------------------------------ |
+| `stdio`                             | `command`, `args`, `env`                           | `command`, `args`, `env`                               |
+| `streamable-http`                   | `type: "http"`, `url`                              | `url`                                                  |
+| `sse`, `websocket`                  | `type: "sse"`, `type: "ws"`                        | not supported                                          |
+| variable passed on under its name   | `env: { "A": "${A}" }`                             | `env_vars: ["A"]`                                      |
+| bearer token from a variable        | `Authorization: "Bearer ${A}"`                     | `bearer_token_env_var`                                 |
+| other header from a variable        | `"${A}"`, `"${A:-default}"`                        | `env_http_headers`, with the default in `http_headers` |
+| variable anywhere else              | `${A}`, `${A:-default}`                            | not supported                                          |
+| plugin directory, in a local server | `${CLAUDE_PLUGIN_ROOT}`                            | `cwd: "."` and a relative path; `weaker`               |
+| data directory, project directory   | `${CLAUDE_PLUGIN_DATA}`, `${CLAUDE_PROJECT_DIR}`   | not supported                                          |
+| user setting                        | `${user_config.KEY}`                               | not supported                                          |
+| working directory                   | not supported; paths are written in full, `weaker` | `cwd`                                                  |
+| headers from a command              | `headersHelper`                                    | `http_headers_helper`; `weaker`                        |
+| tool-call timeout                   | `timeout`, in milliseconds, at least 1000          | `tool_timeout_sec`                                     |
+| OAuth client id, callback port      | `oauth.clientId`, `oauth.callbackPort`             | the same                                               |
+| OAuth scopes                        | `oauth.scopes`, separated by spaces                | `scopes`, a list                                       |
+| disabled; allowed and denied tools  | not supported                                      | `enabled: false`; `enabled_tools`, `disabled_tools`    |
+
+In a user's or project's configuration, the mapping differs in these ways:
+
+- The plugin directory, data directory and user settings do not exist. Claude Code also does not fill in
+  `${CLAUDE_PROJECT_DIR}` there. A reader takes these placeholders as Claude Code does: as an ordinary
+  variable, or as text.
+- A relative `cwd` in `config.toml` is resolved against the session's directory.
+- `config.toml` has no `type`, and spells the OAuth fields `client_id` and `callback_port`.
+
+Differences between the hosts that apply to every server, or that no finding reports:
+
+- **Environment.** Claude Code gives a local server the user's whole environment. Codex gives it a few
+  basic variables and the ones it lists. This is reported when one host's file is written for the other.
+- **Unset variables.** Claude Code passes the text `${A}` on. Codex leaves the variable or header out.
+- **Default timeout.** A tool call can take 60 seconds on Codex, and hours on Claude Code.
+- **Relative paths.** Only a command, and arguments and variables that start with `./` or `../`
+  (also after `name=`), are recognised as paths when a working directory is written out for Claude Code.
+- **Withheld credentials.** Claude Code sends some credentials, such as `NPM_TOKEN`, as empty text in
+  `url` and `headers`. A server that refers to one is rejected, so that no other host sends it. Only
+  the names its documentation lists are known.
+- **One plugin file for both hosts.** Codex accepts a plugin's `.mcp.json` written for Claude Code without an error, but
+  sends no `headers` and does not fill in `${...}`. A plugin for both needs a file for each.

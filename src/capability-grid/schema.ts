@@ -96,6 +96,32 @@ export const POWER_IDS = [
 export type PowerId = (typeof POWER_IDS)[number];
 
 /**
+ * What MCP servers can ask of a host (spec section 10), named by what it applies to:
+ * `transport.*` for how the host reaches a server, `text.*` for what it fills in within configured
+ * values, `stdio.*` for local processes and `http.*` for remote servers.
+ */
+const MCP_FEATURES = [
+  'transport.stdio',
+  'transport.streamable-http',
+  'transport.sse',
+  'transport.websocket',
+  'text.env',
+  'text.plugin-root',
+  'text.plugin-data',
+  'text.project-dir',
+  'text.user-option',
+  'stdio.env-forward',
+  'stdio.working-directory',
+  'http.header-from-env',
+  'http.headers-helper',
+  'enabled',
+  'tool-filter',
+] as const;
+
+/** One thing an MCP server can ask of a host; see {@link MCP_FEATURES}. */
+export type McpFeature = (typeof MCP_FEATURES)[number];
+
+/**
  * The ways dynamic context can be delivered (spec section 5.4): the host's own form, a hook that
  * detects activation and injects the output, or an instruction rewritten into the skill body.
  * Each is a separate statement, because each has its own evidence and its own default.
@@ -820,6 +846,11 @@ const hostEntrySchema = z
   .object({
     skills: skillEntrySchema,
     hooks: hookEntrySchema,
+    /**
+     * MCP servers. Absent where nothing is recorded; every feature when present. A `project`
+     * override holds for a user's configuration too.
+     */
+    mcp: z.record(z.enum(MCP_FEATURES), supportSchema).optional(),
   })
   .strict();
 

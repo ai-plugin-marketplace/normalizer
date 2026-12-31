@@ -91,6 +91,17 @@
  * - `skill-frontmatter-unrecorded` — a frontmatter key is kept as written on one host, although
  *   what that host does with a key it is not known to read is not established. Reported once per
  *   key and host. Always `soft`.
+ * - `mcp-declaration-invalid` — an MCP server, or the file that holds the servers, cannot be read or
+ *   does not work as written on the host it was written for. Always `hard`. The other servers are
+ *   unaffected.
+ * - `mcp-server-omitted` — an MCP server is left out of one host's output, because that host cannot
+ *   run it as declared or cannot apply a restriction it states. Always `soft`.
+ * - `mcp-server-differs` — an MCP server is carried to one host but behaves differently there, such
+ *   as running in another directory. Always `soft`.
+ * - `mcp-field-dropped` — one field of an MCP server has no effect or no counterpart on a host and is
+ *   left out. Always `soft`.
+ * - `mcp-restriction-widened` — an MCP server is kept on one host without a restriction that host
+ *   cannot apply, because the author chose that. Always `soft`.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -116,7 +127,12 @@ export type FindingCode =
   | 'projection-not-implemented'
   | 'skill-frontmatter-removed'
   | 'skill-frontmatter-unenforced'
-  | 'skill-frontmatter-unrecorded';
+  | 'skill-frontmatter-unrecorded'
+  | 'mcp-declaration-invalid'
+  | 'mcp-server-omitted'
+  | 'mcp-server-differs'
+  | 'mcp-field-dropped'
+  | 'mcp-restriction-widened';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author

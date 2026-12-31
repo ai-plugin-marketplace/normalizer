@@ -1032,5 +1032,316 @@
         ]
       }
     }
+  },
+  "mcp": {
+    "transport.stdio": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "An entry with a `command`, and no `type` or `type: \"stdio\"`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "transport.streamable-http": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`type: \"http\"`, or its alias `streamable-http`. A `url` with no `type` is an error.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "transport.sse": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`type: \"sse\"`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "transport.websocket": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`type: \"ws\"`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "text.env": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${VAR}` and `${VAR:-default}` in `command`, `args`, `env`, `url` and `headers`. An unset variable with no default stays as the text `${VAR}`. Some credentials read as empty in `url` and `headers`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#environment-variable-expansion-in-mcp-json",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server received the value of a set variable, the default of an unset one, and the text `${VAR}` for an unset one with no default. `${NPM_TOKEN}` in a header was sent empty."
+        }
+      ]
+    },
+    "text.plugin-root": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${CLAUDE_PLUGIN_ROOT}`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#plugin-provided-mcp-servers",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Expanded in `command`, `args` and `env`."
+        }
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "There is no plugin; the placeholder stays as text.",
+          "evidence": [
+            {
+              "kind": "observation",
+              "ref": "https://code.claude.com/docs/en/mcp.md",
+              "hostVersion": "2.1.358",
+              "n": 1,
+              "date": "2026-12-31",
+              "note": "A server in a project's `.mcp.json` received the placeholder as text."
+            }
+          ]
+        }
+      }
+    },
+    "text.plugin-data": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${CLAUDE_PLUGIN_DATA}`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#plugin-provided-mcp-servers",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Expanded in `args`."
+        }
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "There is no plugin; the placeholder is read as the name of a variable.",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/mcp.md#environment-variable-expansion-in-mcp-json",
+              "date": "2026-12-31"
+            }
+          ]
+        }
+      }
+    },
+    "text.project-dir": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${CLAUDE_PROJECT_DIR}`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#plugin-provided-mcp-servers",
+          "date": "2026-12-31"
+        }
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "`${CLAUDE_PROJECT_DIR}` is set for the server, not for Claude Code itself, so it stays as text.",
+          "evidence": [
+            {
+              "kind": "documentation",
+              "ref": "https://code.claude.com/docs/en/mcp.md",
+              "date": "2026-12-31"
+            },
+            {
+              "kind": "observation",
+              "ref": "https://code.claude.com/docs/en/mcp.md",
+              "hostVersion": "2.1.358",
+              "n": 1,
+              "date": "2026-12-31",
+              "note": "Servers in a project's `.mcp.json` and in the user's `~/.claude.json` both received the placeholder as text."
+            }
+          ]
+        }
+      }
+    },
+    "text.user-option": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${user_config.KEY}`, except in `headersHelper`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/plugins-reference.md",
+          "date": "2026-12-31"
+        }
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "There is no plugin; the placeholder stays as text.",
+          "evidence": [
+            {
+              "kind": "observation",
+              "ref": "https://code.claude.com/docs/en/mcp.md",
+              "hostVersion": "2.1.358",
+              "n": 1,
+              "date": "2026-12-31",
+              "note": "A server in a project's `.mcp.json` received the placeholder as text."
+            }
+          ]
+        }
+      }
+    },
+    "stdio.env-forward": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`\"env\": { \"NAME\": \"${NAME}\" }`. The server also inherits the rest of the environment.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A plugin server received a variable its entry did not list."
+        }
+      ]
+    },
+    "stdio.working-directory": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "The server runs in the session's directory. A `cwd` field is ignored.",
+      "evidence": [
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Plugin servers with `cwd` set to a relative and to an absolute directory both ran in the session's directory. The documentation lists no such field."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Servers in a project's `.mcp.json` and in the user's `~/.claude.json` with a `cwd` also ran in the session's directory."
+        }
+      ]
+    },
+    "http.header-from-env": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`${VAR}` in a `headers` value.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#environment-variable-expansion-in-mcp-json",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Sent as a header and as a bearer token."
+        }
+      ]
+    },
+    "http.headers-helper": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`headersHelper`: a shell command, run in the plugin's directory with the user's environment.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#use-dynamic-headers-for-custom-authentication",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Ran in the plugin's directory and saw a variable of the user's environment."
+        }
+      ]
+    },
+    "enabled": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "An entry has no field that turns it off; the user turns a server off in `/mcp`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md#disable-a-server-without-removing-it",
+          "date": "2026-12-31"
+        }
+      ]
+    },
+    "tool-filter": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "An entry has no field that limits its tools. Permission rules do, and a plugin cannot ship them.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/mcp.md",
+          "date": "2026-12-31"
+        }
+      ]
+    }
   }
 }
