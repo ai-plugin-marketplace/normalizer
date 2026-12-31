@@ -1,9 +1,9 @@
 # Unified content model and host capabilities
 
 **Status:** Draft
-**Spec version:** 0.5.0
-**Last updated:** 2026-11-24
-**Scope:** How an author states intent once for skills and hooks, how the normalizer carries that
+**Spec version:** 0.6.0
+**Last updated:** 2026-12-31
+**Scope:** How an author states intent once for skills, hooks and standing instructions, how the normalizer carries that
 intent to each agent host, and how it reports where a host cannot honour it.
 
 ## 1. Why this exists
@@ -549,6 +549,8 @@ themselves.
   rewritten, and any output constraints. An event's presence alone does not establish support for
   every tool matched by a hook (§6.6). Each tool in the after-tool moment's tool scope carries
   `coversFailedCalls`, recording whether the event also delivers that tool's failed calls.
+- For standing instructions: per host, each feature they can ask for (§11), such as a place for one
+  directory's instructions. A host with no such section has nothing recorded.
 - For build targets the grid does not cover as hosts (§4.2): known gaps, such as a skill audience
   restriction that Vercel Skills cannot honour because it installs from the authored source.
 - Where a fact depends on where a skill lives, such as a project skill compared with a skill
@@ -615,5 +617,75 @@ path. Outcome records and results summaries name hosts by their ids (§4.2).
 - Where an author declares skill-level choices other than the agent-only fallback: widen for a
   user-only skill, opting into an unevaluated projection, and the hook-based dynamic-context
   projection.
-- Arguments, per-skill model selection, forked execution and path-scoped loading are above the
-  floor and not yet modelled.
+- Arguments, per-skill model selection, forked execution and path-scoped loading of skills are above
+  the floor and not yet modelled.
+
+## 11. Standing instructions
+
+### 11.1 Declaration
+
+Standing instructions ("rules") are what an agent is told in every session, or whenever it works on
+certain files: `CLAUDE.md` and `.claude/rules/` in Claude Code, `AGENTS.md` in Codex. This section does
+not cover Codex's own "rules", which are a policy for which commands may run.
+
+A rule has Markdown content and, optionally, a name, a project directory it is about, glob patterns
+for the files it is for, a mark that it is one person's own, and the files its text imports.
+`readRules` turns a host's files into rules, and `writeRules` turns rules into a host's files.
+Converting between two hosts is a read followed by a write. Both take and return the text of files and
+do not touch the disk.
+
+The files are a project's, or a user's own for every project. Neither function covers a plugin: Claude
+Code does not load a `CLAUDE.md` from one, and instructions in a plugin belong in a skill.
+
+### 11.2 Rules
+
+- Every mapping is fixed. What has no mapping is reported.
+- A reader follows what the host loads, not what is there. Text the host hides from the agent is not
+  carried over.
+- A rule that a host has no form for is left out with `rule-omitted`.
+- A rule for certain files is left out of a host that cannot load it for only those. With
+  `pathsFallback: 'state'` it is always loaded, with a sentence that says which files it is for. This
+  emulates the feature, so it is a `projection`, `weaker`, and needs the author's choice until an
+  evaluation passes (§3).
+- One person's instructions never go into a file that a project shares.
+- There is one outcome per valid rule and host, with the feature `rules.instructions`. The subject is
+  the rule's directory and name, or `.` for a project's main instructions, with `#personal` after it
+  for one person's own.
+
+| Code                       | Severity | When emitted                                                           |
+| -------------------------- | -------- | ---------------------------------------------------------------------- |
+| `rule-declaration-invalid` | hard     | A rule cannot be read, or is not a valid declaration.                  |
+| `rule-omitted`             | soft     | A rule is left out of a host.                                          |
+| `rule-differs`             | soft     | A rule is carried but loads or reads differently.                      |
+| `rule-import-missing`      | soft     | An imported file was not given, or is nested too deeply.               |
+| `rule-file-ignored`        | soft     | A file has no effect on its own host, because another one replaces it. |
+
+### 11.3 Mapping
+
+| Rule                            | Claude Code                                     | Codex                                            |
+| ------------------------------- | ----------------------------------------------- | ------------------------------------------------ |
+| main instructions of a project  | `CLAUDE.md`; also read from `.claude/CLAUDE.md` | `AGENTS.md`; also read from `AGENTS.override.md` |
+| named rule                      | `.claude/rules/<name>.md`                       | a section of `AGENTS.md`                         |
+| for one directory               | the same files in that directory                | the same file in that directory; `weaker`        |
+| for a pattern like `src/api/**` | `paths` in the rule's frontmatter               | `src/api/AGENTS.md`; `weaker`                    |
+| for any other pattern           | `paths` in the rule's frontmatter               | left out, or stated in the text                  |
+| one person's, in one project    | `CLAUDE.local.md`                               | not supported                                    |
+| a user's, for every project     | `CLAUDE.md` and `rules/` in `~/.claude`         | `AGENTS.md` in `~/.codex`                        |
+| imported file                   | `@path` in the text                             | the file's content, after the text               |
+
+Differences and limits:
+
+- **Directories.** Claude Code loads a directory's instructions when the agent reads or edits a file
+  there. Codex loads them only when the session starts in that directory or below.
+- **Overrides.** In a project, `AGENTS.override.md` replaces the `AGENTS.md` beside it even when it is
+  empty. In `~/.codex` an empty one is passed over.
+- **Hidden text.** Claude Code removes frontmatter and any HTML comment that stands on its own. Codex
+  shows both to the agent.
+- **`@path`.** To Codex this is plain text. Written for Claude Code, it becomes an import, which is
+  reported.
+- **Size.** Codex reads 32 KiB of project instructions by default, from the project's root down to the
+  session's directory, and cuts off the rest. An output that exceeds it is reported.
+- **One file for both hosts.** Claude Code reads `AGENTS.md` where a project has no `CLAUDE.md` or
+  `CLAUDE.local.md`, so such a project needs no conversion. A `CLAUDE.md` can also import `AGENTS.md`.
+- **Not read.** Settings that change which files a host loads, such as Claude Code's
+  `claudeMdExcludes` and Codex's `project_doc_fallback_filenames`, are not taken into account.

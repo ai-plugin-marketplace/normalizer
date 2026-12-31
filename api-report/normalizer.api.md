@@ -110,7 +110,7 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded' | 'rule-declaration-invalid' | 'rule-omitted' | 'rule-differs' | 'rule-import-missing' | 'rule-file-ignored';
 
 // @beta
 export type HostFileChange = {
@@ -175,6 +175,61 @@ export interface PluginProjectionInput {
 
 // @beta
 export function projectPluginForHosts(input: PluginProjectionInput): PluginProjection;
+
+// @beta
+export function readRules(input: RuleReadInput): RuleReadResult;
+
+// @beta
+export interface RuleDeclaration {
+    readonly content: string;
+    readonly directory?: string | undefined;
+    readonly imports?: readonly {
+        readonly path: string;
+        readonly content: string;
+    }[] | undefined;
+    readonly name?: string | undefined;
+    readonly paths?: readonly string[] | undefined;
+    readonly personal?: boolean | undefined;
+}
+
+// @beta
+export type RuleHost = 'claude' | 'codex';
+
+// @beta
+export interface RuleReadInput {
+    readonly files: Readonly<Record<string, string>>;
+    readonly host: RuleHost;
+    // (undocumented)
+    readonly scope: RuleScope;
+}
+
+// @beta
+export interface RuleReadResult {
+    readonly findings: readonly Finding[];
+    readonly rules: readonly RuleDeclaration[];
+}
+
+// @beta
+export type RuleScope = 'project' | 'user';
+
+// @beta
+export interface RuleWriteInput {
+    // (undocumented)
+    readonly host: RuleHost;
+    readonly pathsFallback?: 'omit' | 'state' | undefined;
+    // (undocumented)
+    readonly rules: readonly RuleDeclaration[];
+    // (undocumented)
+    readonly scope: RuleScope;
+}
+
+// @beta
+export interface RuleWriteResult {
+    readonly files: Readonly<Record<string, string>>;
+    // (undocumented)
+    readonly findings: readonly Finding[];
+    readonly outcomes: readonly FeatureOutcome[];
+}
 
 // @public
 export function scaffoldClaudeFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];
@@ -251,5 +306,8 @@ export function validateOpenPluginsPlugin(pluginDir: string): Finding[];
 
 // @public
 export function validateVercelPlugin(pluginDir: string): Finding[];
+
+// @beta
+export function writeRules(input: RuleWriteInput): RuleWriteResult;
 
 ```

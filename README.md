@@ -10,11 +10,12 @@ shapes and the code that carries one authored source to each of them:
 - **Hook transforms** that turn a `hooks/claude.yaml` source into each host's hooks file.
 - **Runtime adapters** that generated hooks call: the hook payload adapter, which presents every
   host's hook payload to a handler in one shape, and the Cursor controller shim.
+- **Standing instructions**: conversion between `CLAUDE.md` with `.claude/rules/` and `AGENTS.md`.
 - **Manifest scaffolds** for a new plugin, per host.
 - **Bundlers** for hosts that install a single extension per repository (Gemini, Kiro).
 
-It works on a plugin's own content: a plugin directory, a hooks file, a manifest. It has no
-knowledge of where plugins live in a repository, how they are discovered, or how a marketplace
+It works on a plugin's own content (a plugin directory, a hooks file, a manifest) and on the
+instruction files of a project or a user. It has no knowledge of where plugins live in a repository, how they are discovered, or how a marketplace
 registry lists them. [`@ai-plugin-marketplace/core`](https://github.com/ai-plugin-marketplace/tools)
 builds that structure on top of this package.
 
@@ -69,6 +70,36 @@ a target to that name, use `hostForTarget('claude')` (returns `'claude-code'`); 
 `undefined` for a target the model does not cover yet, such as `cursor` or `vercel`. On those
 targets a skill restricted to the user or to the agent is left out with a warning, except on Vercel
 Skills, which installs from the authored source and so keeps the skill with a warning instead.
+
+### Standing instructions
+
+`readRules` reads the instruction files of a project or a user from Claude Code's form (`CLAUDE.md`,
+`.claude/rules/`) or Codex's (`AGENTS.md`), and `writeRules` writes them in either. Together they
+convert in both directions:
+
+```ts
+import { readRules, writeRules } from '@ai-plugin-marketplace/normalizer';
+
+const source = readRules({
+  host: 'claude',
+  scope: 'project', // or 'user', with paths relative to ~/.claude or ~/.codex
+  files: { 'CLAUDE.md': claudeMd, '.claude/rules/testing.md': testingMd },
+});
+const codex = writeRules({ host: 'codex', scope: 'project', rules: source.rules });
+
+// codex.files: { 'AGENTS.md': ... }, the whole text of each file.
+// codex.outcomes: how each rule is delivered.
+// source.findings, codex.findings: what was left out, or loads differently.
+```
+
+Pass the files that instructions import with `@path` too, so that their content can be carried to
+Codex. A rule for a pattern Codex cannot express, such as `**/*.ts`, is left out with a warning, unless
+you pass `pathsFallback: 'state'` to always load it with a sentence that says which files it is for.
+Instructions in `CLAUDE.local.md` are never put in a shared file. The
+[specification](docs/specs/unified-model.md#11-standing-instructions) has the full mapping.
+
+These functions read and write no files. Whether to replace or merge with a file that exists is up to
+you.
 
 ### Skill frontmatter per host
 

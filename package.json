@@ -41,6 +41,7 @@
     "evals:descriptions": "pnpm run build:evals && node evals/dist/cli.js descriptions"
   },
   "dependencies": {
+    "marked": "^18.4.5",
     "yaml": "^2.7.0",
     "zod": "^4.0.0"
   },

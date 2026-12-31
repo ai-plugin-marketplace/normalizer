@@ -1,6 +1,6 @@
 # Capability grid
 
-The capability grid records what each agent host supports for skills and hooks. Transforms read it
+The capability grid records what each agent host supports for skills, hooks and standing instructions. Transforms read it
 instead of encoding support decisions themselves, so it is the one place where "does this host do
 X?" is answered, and every answer carries the evidence behind it. This page describes the grid's
 schema and the rule that decides whether an entry counts as verified.
@@ -158,6 +158,16 @@ then `covered`, and reports the first entry that matches, with how it matched. W
 exact name or alias wins over any pattern, and the first matching pattern wins, so a pattern that
 matches every name must come last in its list. A tool no entry matches is not recorded.
 `failedCallCoverage` reads the same answer at `after-tool`: an excluded tool is never delivered.
+
+## Standing instructions
+
+`rules` maps each feature standing instructions can ask for to one statement of support, with
+`implementation`, `fidelity`, `mechanism` and `evidence` as elsewhere. The features are `project`,
+`directory`, `personal`, `user`, `path-scope` and `import`. Spec section 11 gives the mapping they stand
+for.
+
+A host that records `rules` records every feature. Claude Code and Codex do. The two Claude.ai hosts
+have no `rules` section, and `ruleSupport` returns `undefined` for them.
 
 ## Evidence
 

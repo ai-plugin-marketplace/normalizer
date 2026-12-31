@@ -91,6 +91,15 @@
  * - `skill-frontmatter-unrecorded` — a frontmatter key is kept as written on one host, although
  *   what that host does with a key it is not known to read is not established. Reported once per
  *   key and host. Always `soft`.
+ * - `rule-declaration-invalid` — a rule cannot be read or is not a valid declaration, and is left out.
+ *   Always `hard`. The other rules are unaffected.
+ * - `rule-omitted` — a rule is left out of one host's files, because that host has no form for it.
+ *   Always `soft`.
+ * - `rule-differs` — a rule is carried to one host but loads or reads differently there. Always `soft`.
+ * - `rule-import-missing` — instructions name a file with `@path` whose content was not given or is
+ *   nested too deeply, so it is not carried over. Always `soft`.
+ * - `rule-file-ignored` — an instruction file has no effect on its own host, because another replaces
+ *   it. Always `soft`.
  *
  * Consumers that define a wider code set should keep these literals unchanged so a
  * {@link Finding} from this package is assignable to their own finding type.
@@ -116,7 +125,12 @@ export type FindingCode =
   | 'projection-not-implemented'
   | 'skill-frontmatter-removed'
   | 'skill-frontmatter-unenforced'
-  | 'skill-frontmatter-unrecorded';
+  | 'skill-frontmatter-unrecorded'
+  | 'rule-declaration-invalid'
+  | 'rule-omitted'
+  | 'rule-differs'
+  | 'rule-import-missing'
+  | 'rule-file-ignored';
 
 /**
  * A single problem found in a plugin's content: either as one host sees it, or in what the author

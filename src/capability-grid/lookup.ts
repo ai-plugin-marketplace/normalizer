@@ -41,6 +41,7 @@ import type {
   NonHostTargetId,
   PowerGrant,
   PowerId,
+  RuleFeature,
   ScopedSupport,
   SkillScope,
   Support,
@@ -180,6 +181,19 @@ function answer(support: ScopedSupport): SupportAnswer {
       gatePasses(support.implementation, verified, failed) && support.requiresAuthorChoice !== true,
     failedEvaluations: failed,
   };
+}
+
+/**
+ * How `host` supports a feature of standing instructions, or `undefined` where the grid records
+ * nothing about them on that host.
+ */
+export function ruleSupport(
+  grid: Grid,
+  host: HostId,
+  feature: RuleFeature,
+): SupportAnswer | undefined {
+  const statement = grid.hosts[host].rules?.[feature];
+  return statement && answer(statement);
 }
 
 /**
