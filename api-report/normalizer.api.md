@@ -110,7 +110,7 @@ export interface Finding {
 }
 
 // @public
-export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded';
+export type FindingCode = 'schema-invalid' | 'name-consistency' | 'metadata-dir-isolation' | 'open-plugins-conformance' | 'skill-audience-invalid' | 'skill-audience-omitted' | 'skill-audience-widened' | 'skill-audience-reduced' | 'skill-audience-unenforced' | 'skill-audience-conflict' | 'skill-name-duplicate' | 'skill-location-unsupported' | 'source-unreadable' | 'skill-audience-prefix-invalid' | 'native-form-refuted' | 'projection-not-implemented' | 'skill-frontmatter-removed' | 'skill-frontmatter-unenforced' | 'skill-frontmatter-unrecorded' | 'mcp-declaration-invalid' | 'mcp-server-omitted' | 'mcp-server-differs' | 'mcp-field-dropped' | 'mcp-restriction-widened';
 
 // @beta
 export type HostFileChange = {
@@ -148,6 +148,98 @@ export type Implementation = 'native' | 'projection' | 'unavailable';
 // @public
 export const INITIAL_PLUGIN_VERSION = "0.0.1";
 
+// @beta
+export type McpHost = 'claude' | 'codex';
+
+// @beta
+export interface McpReadInput {
+    readonly document: unknown;
+    readonly host: McpHost;
+    readonly plugin?: string | undefined;
+}
+
+// @beta
+export interface McpReadResult {
+    readonly findings: readonly Finding[];
+    readonly servers: Readonly<Record<string, McpServerDeclaration>>;
+}
+
+// @beta
+export interface McpRemoteServer extends McpServerCommon {
+    // (undocumented)
+    readonly headers?: Readonly<Record<string, McpText>> | undefined;
+    readonly headersHelper?: McpText | undefined;
+    // (undocumented)
+    readonly oauth?: {
+        readonly clientId?: string | undefined;
+        readonly callbackPort?: number | undefined;
+        readonly scopes?: readonly string[] | undefined;
+    } | undefined;
+    // (undocumented)
+    readonly transport: 'streamable-http' | 'sse' | 'websocket';
+    // (undocumented)
+    readonly url: McpText;
+}
+
+// @beta
+export interface McpServerCommon {
+    readonly enabled?: boolean | undefined;
+    readonly extensions?: {
+        readonly claude?: Readonly<Record<string, unknown>> | undefined;
+        readonly codex?: Readonly<Record<string, unknown>> | undefined;
+    } | undefined;
+    readonly tools?: {
+        readonly allow?: readonly string[] | undefined;
+        readonly deny?: readonly string[] | undefined;
+    } | undefined;
+    readonly toolTimeoutMs?: number | undefined;
+}
+
+// @beta
+export type McpServerDeclaration = McpStdioServer | McpRemoteServer;
+
+// @beta
+export interface McpStdioServer extends McpServerCommon {
+    // (undocumented)
+    readonly args?: readonly McpText[] | undefined;
+    readonly command: McpText;
+    readonly env?: Readonly<Record<string, McpText>> | undefined;
+    readonly inheritEnv?: boolean | undefined;
+    // (undocumented)
+    readonly transport: 'stdio';
+    readonly workingDirectory?: McpText | undefined;
+}
+
+// @beta
+export type McpText = string | readonly McpTextPart[];
+
+// @beta
+export type McpTextPart = string | {
+    readonly env: string;
+    readonly default?: string | undefined;
+} | {
+    readonly path: 'plugin-root' | 'plugin-data' | 'project-dir';
+} | {
+    readonly option: string;
+};
+
+// @beta
+export interface McpWriteInput {
+    readonly host: McpHost;
+    readonly plugin?: string | undefined;
+    readonly restrictionFallback?: 'omit' | 'widen' | undefined;
+    readonly servers: Readonly<Record<string, McpServerDeclaration>>;
+}
+
+// @beta
+export interface McpWriteResult {
+    readonly document: {
+        readonly mcpServers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+    };
+    readonly findings: readonly Finding[];
+    readonly outcomes: readonly FeatureOutcome[];
+}
+
 // @public
 export function parseClaudeHooksYaml(yamlContent: string): ClaudeHooksFile;
 
@@ -175,6 +267,9 @@ export interface PluginProjectionInput {
 
 // @beta
 export function projectPluginForHosts(input: PluginProjectionInput): PluginProjection;
+
+// @beta
+export function readMcpServers(input: McpReadInput): McpReadResult;
 
 // @public
 export function scaffoldClaudeFiles(pluginName: string, opts?: TargetScaffoldOptions): ScaffoldedFile[];
@@ -251,5 +346,8 @@ export function validateOpenPluginsPlugin(pluginDir: string): Finding[];
 
 // @public
 export function validateVercelPlugin(pluginDir: string): Finding[];
+
+// @beta
+export function writeMcpServers(input: McpWriteInput): McpWriteResult;
 
 ```

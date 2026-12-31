@@ -36,6 +36,7 @@ import type {
   Grid,
   HostEntry,
   HostId,
+  McpFeature,
   MomentEntry,
   MomentId,
   NonHostTargetId,
@@ -180,6 +181,19 @@ function answer(support: ScopedSupport): SupportAnswer {
       gatePasses(support.implementation, verified, failed) && support.requiresAuthorChoice !== true,
     failedEvaluations: failed,
   };
+}
+
+/**
+ * How `host` supports an MCP feature for a plugin's servers, or `undefined` where the grid records
+ * nothing about MCP on that host.
+ */
+export function mcpSupport(
+  grid: Grid,
+  host: HostId,
+  feature: McpFeature,
+): SupportAnswer | undefined {
+  const statement = grid.hosts[host].mcp?.[feature];
+  return statement && answer(statement);
 }
 
 /**

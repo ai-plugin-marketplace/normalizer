@@ -39,6 +39,19 @@ export { projectPluginForHosts } from './host-projection.js';
 export type { HostProjection, PluginProjection, PluginProjectionInput } from './host-projection.js';
 export type { HostFileChange } from './host-file-change.js';
 
+// MCP servers: one host-neutral form, read from and written to each host's own.
+export { readMcpServers, writeMcpServers } from './mcp/convert.js';
+export type { McpReadInput, McpReadResult, McpWriteInput, McpWriteResult } from './mcp/convert.js';
+export type {
+  McpHost,
+  McpRemoteServer,
+  McpServerCommon,
+  McpServerDeclaration,
+  McpStdioServer,
+  McpText,
+  McpTextPart,
+} from './mcp/model.js';
+
 // Hook payload adapter: the generated script that presents every host's hook payload to a
 // handler in one shape.
 export {
