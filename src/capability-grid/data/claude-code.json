@@ -1032,5 +1032,127 @@
         ]
       }
     }
+  },
+  "rules": {
+    "project": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`CLAUDE.md` or `.claude/CLAUDE.md`, and each file in `.claude/rules/`, loaded at the start of a session.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "The first request held `CLAUDE.md`, then `.claude/CLAUDE.md`, then the rules in no set order. Frontmatter and comments that stand on their own were removed."
+        }
+      ]
+    },
+    "directory": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "The same files in a subdirectory, loaded when the agent reads or edits a file there.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Reading a file in a subdirectory added that directory's `CLAUDE.md` and rules."
+        }
+      ]
+    },
+    "personal": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`CLAUDE.local.md`, loaded after the shared files.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "The first request held it last."
+        }
+      ]
+    },
+    "user": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`CLAUDE.md` and `rules/` in `~/.claude` or `CLAUDE_CONFIG_DIR`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "The first request held both, before the project's files."
+        }
+      ]
+    },
+    "path-scope": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`paths` in the frontmatter of a rule. The rule loads when the agent reads or edits a matching file.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A rule loaded after a matching file was read. One whose only pattern is `**` loaded at the start."
+        }
+      ]
+    },
+    "import": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`@path` in the text, up to four files deep. The text stays, and the file's content is added.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://code.claude.com/docs/en/memory.md",
+          "hostVersion": "2.1.358",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "`@path` counted at the start of a text run or after a space, with trailing punctuation and a `#fragment` removed. In code, HTML and link targets it did not."
+        }
+      ]
+    }
   }
 }

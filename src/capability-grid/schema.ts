@@ -96,6 +96,16 @@ export const POWER_IDS = [
 export type PowerId = (typeof POWER_IDS)[number];
 
 /**
+ * What standing instructions can ask of a host (spec section 11): instructions for a whole project,
+ * for one of its directories or for one person in it, a user's own for every project, a rule only for
+ * files that match a pattern, and loading another file named in the text.
+ */
+const RULE_FEATURES = ['project', 'directory', 'personal', 'user', 'path-scope', 'import'] as const;
+
+/** One thing standing instructions can ask of a host; see {@link RULE_FEATURES}. */
+export type RuleFeature = (typeof RULE_FEATURES)[number];
+
+/**
  * The ways dynamic context can be delivered (spec section 5.4): the host's own form, a hook that
  * detects activation and injects the output, or an instruction rewritten into the skill body.
  * Each is a separate statement, because each has its own evidence and its own default.
@@ -820,6 +830,8 @@ const hostEntrySchema = z
   .object({
     skills: skillEntrySchema,
     hooks: hookEntrySchema,
+    /** Standing instructions. Absent where nothing is recorded; every feature when present. */
+    rules: z.record(z.enum(RULE_FEATURES), scopedSupportSchema).optional(),
   })
   .strict();
 

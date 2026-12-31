@@ -39,6 +39,16 @@ export { projectPluginForHosts } from './host-projection.js';
 export type { HostProjection, PluginProjection, PluginProjectionInput } from './host-projection.js';
 export type { HostFileChange } from './host-file-change.js';
 
+// Standing instructions: one host-neutral form, read from and written to each host's own files.
+export { readRules, writeRules } from './rules/convert.js';
+export type {
+  RuleReadInput,
+  RuleReadResult,
+  RuleWriteInput,
+  RuleWriteResult,
+} from './rules/convert.js';
+export type { RuleDeclaration, RuleHost, RuleScope } from './rules/model.js';
+
 // Hook payload adapter: the generated script that presents every host's hook payload to a
 // handler in one shape.
 export {

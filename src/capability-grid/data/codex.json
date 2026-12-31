@@ -1211,5 +1211,136 @@
         ]
       }
     }
+  },
+  "rules": {
+    "project": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`AGENTS.md`, or `AGENTS.override.md` in its place, loaded at the start of a session up to 32 KiB in all.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/agents_md.rs",
+          "hostVersion": "0.180.0",
+          "date": "2026-12-31",
+          "note": "The first of the two names that exists is read, even when it is empty."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "The first request held the file as written, with its frontmatter and comments."
+        }
+      ]
+    },
+    "directory": {
+      "implementation": "native",
+      "fidelity": ["weaker"],
+      "mechanism": "The same files in a subdirectory, loaded only when the session starts in that directory or below. Otherwise the agent has to open them.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/agents_md.rs",
+          "hostVersion": "0.180.0",
+          "date": "2026-12-31",
+          "note": "Looks from the project's root down to the session's directory."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "A session started in the root held only the root's file; one started two levels down held all three."
+        }
+      ]
+    },
+    "personal": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "No file adds to a project's shared instructions. `AGENTS.override.md` replaces them.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "With both files in a directory, only `AGENTS.override.md` was in the request."
+        }
+      ]
+    },
+    "user": {
+      "implementation": "native",
+      "fidelity": [],
+      "mechanism": "`AGENTS.md`, or a non-empty `AGENTS.override.md` in its place, in `~/.codex` or `CODEX_HOME`.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "date": "2026-12-31"
+        },
+        {
+          "kind": "source",
+          "ref": "https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/codex-home/src/instructions/mod.rs",
+          "hostVersion": "0.180.0",
+          "date": "2026-12-31",
+          "note": "An empty override is passed over."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "With an empty override, the request held `AGENTS.md`."
+        }
+      ]
+    },
+    "path-scope": {
+      "implementation": "projection",
+      "fidelity": ["weaker"],
+      "mechanism": "The rule is part of `AGENTS.md`, with a sentence that says which files it is for. A pattern for a whole directory uses that directory's `AGENTS.md` instead.",
+      "evidence": [
+        {
+          "kind": "documentation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "date": "2026-12-31",
+          "note": "Describes no way to load instructions for files that match a pattern."
+        }
+      ]
+    },
+    "import": {
+      "implementation": "unavailable",
+      "fidelity": ["omitted"],
+      "mechanism": "`@path` is plain text. A build has to put the file's content in `AGENTS.md`.",
+      "evidence": [
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "`@docs/a.md` stayed as text and the file's content was not in the request."
+        }
+      ]
+    }
   }
 }
