@@ -167,6 +167,9 @@ matches every name must come last in its list. A tool no entry matches is not re
 `stdio.*` and `http.*` (local and remote servers), `enabled` and `tool-filter`. Spec section 10 gives
 the mapping they stand for.
 
+The general statement is about a plugin's servers. A `project` override under `scopes` replaces it for
+servers in a project's or user's configuration.
+
 A host that records `mcp` records every feature. Claude Code and Codex do. The two Claude.ai hosts have
 no `mcp` section, and `mcpSupport` returns `undefined` for them.
 

@@ -1,5 +1,5 @@
 /**
- * Reading and writing a plugin's MCP servers for one host.
+ * Reading and writing MCP servers for one host, in a plugin or in a user's or project's configuration.
  *
  * What a host supports is read from the capability grid; how it spells each field is in that host's
  * own module. This module holds the rules that are the same for every host: a server that a host
@@ -18,7 +18,7 @@ import { codexForm } from './codex.js';
 import { describeIssues } from './host-form.js';
 import type { HostForm, WriteContext } from './host-form.js';
 import { mcpServerDeclarationSchema } from './model.js';
-import type { McpHost, McpServerDeclaration } from './model.js';
+import type { McpHost, McpLocation, McpServerDeclaration } from './model.js';
 import { ServerReport } from './report.js';
 
 const FORMS: Readonly<Record<McpHost, HostForm>> = { claude: claudeCodeForm, codex: codexForm };
@@ -61,12 +61,15 @@ function formOf(host: McpHost): HostForm {
 export interface McpReadInput {
   /** The host whose form the document is in. */
   readonly host: McpHost;
+  /** Where the document comes from. */
+  readonly location: McpLocation;
   /**
-   * The parsed content of the plugin's MCP file, or the value of `mcpServers` in its manifest: an
-   * object with an `mcpServers` key, or the servers keyed by name.
+   * The parsed content of the file: an object that holds the servers under `mcpServers`, or under
+   * `mcp_servers` for Codex's `config.toml`. Other keys are ignored. For a plugin, it can also be the
+   * servers themselves, keyed by name, as in a manifest.
    */
   readonly document: unknown;
-  /** The plugin's name, used to scope findings. */
+  /** The plugin's name, if there is one, used to scope findings. */
   readonly plugin?: string | undefined;
 }
 
@@ -86,7 +89,7 @@ export interface McpReadResult {
 }
 
 /**
- * Reads a plugin's MCP servers from a host's own form.
+ * Reads MCP servers from a host's own form.
  *
  * Follows what the host does with the file, not what its field names suggest: a field the host
  * ignores is kept under `extensions` and has no effect elsewhere. Findings name fields and
@@ -97,11 +100,12 @@ export interface McpReadResult {
  * @beta
  */
 export function readMcpServers(input: McpReadInput): McpReadResult {
-  const { host, document, plugin } = input;
+  const { host, location, document, plugin } = input;
   const form = formOf(host);
-  const wrapped = isObject(document) ? document['mcpServers'] : undefined;
-  const servers = isObject(wrapped) ? wrapped : document;
-  if (!isObject(servers) || (wrapped !== undefined && !isObject(wrapped))) {
+  const wrapped = isObject(document) ? document[form.serversKey[location]] : undefined;
+  // A whole configuration file without the key states no servers; a plugin's file is a map of them.
+  const servers = wrapped ?? (location === 'config' && isObject(document) ? {} : document);
+  if (!isObject(servers)) {
     return {
       servers: {},
       findings: [
@@ -119,7 +123,7 @@ export function readMcpServers(input: McpReadInput): McpReadResult {
   const findings: Finding[] = [];
   for (const [name, raw] of Object.entries(servers)) {
     const report = new ServerReport(name, plugin);
-    const server = form.read(raw, report);
+    const server = form.read(raw, location, report);
     findings.push(...report.findings);
     const failed = report.findings.some(({ severity }) => severity === 'hard');
     if (server !== undefined && !failed) read.push([name, server]);
@@ -135,9 +139,11 @@ export function readMcpServers(input: McpReadInput): McpReadResult {
 export interface McpWriteInput {
   /** The host to write for. */
   readonly host: McpHost;
+  /** Where the host will read the servers from. */
+  readonly location: McpLocation;
   /** The servers, keyed by name. */
   readonly servers: Readonly<Record<string, McpServerDeclaration>>;
-  /** The plugin's name, used to scope findings. */
+  /** The plugin's name, if there is one, used to scope findings. */
   readonly plugin?: string | undefined;
   /**
    * What to do with a server whose restriction the host cannot apply, such as a list of allowed
@@ -152,10 +158,13 @@ export interface McpWriteInput {
  * @beta
  */
 export interface McpWriteResult {
-  /** The content of the host's MCP file, holding every server the host can run. */
-  readonly document: {
-    readonly mcpServers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
-  };
+  /**
+   * The content of the host's file, holding every server the host can run under the key the host
+   * reads: `mcpServers`, or `mcp_servers` for Codex's `config.toml`.
+   */
+  readonly document: Readonly<
+    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
+  >;
   /**
    * One outcome per valid server, with the feature `mcp.server` and the server's name as subject. A
    * server that was left out is `unavailable`.
@@ -175,7 +184,7 @@ export interface McpWriteResult {
  * transport, a reference the host would not fill in, or a restriction it cannot apply. A server that
  * is written but behaves differently, or loses a field, has a warning for each difference.
  *
- * To convert between hosts, pass the `servers` of {@link readMcpServers} for the other host.
+ * To convert between hosts, or between a plugin and a configuration file, pass the `servers` of {@link readMcpServers} for the other host.
  *
  * @throws If `host` is not one of {@link McpHost}.
  *
@@ -187,7 +196,7 @@ export function writeMcpServers(input: McpWriteInput): McpWriteResult {
 
 /** {@link writeMcpServers} against a given grid. */
 export function writeWithGrid(grid: Grid, input: McpWriteInput): McpWriteResult {
-  const { host, plugin, restrictionFallback = 'omit' } = input;
+  const { host, location, plugin, restrictionFallback = 'omit' } = input;
   const form = formOf(host);
   const hostId = hostForTarget(host) as HostId;
   const written: [string, Record<string, unknown>][] = [];
@@ -214,12 +223,15 @@ export function writeWithGrid(grid: Grid, input: McpWriteInput): McpWriteResult 
     }
 
     const supports = (feature: McpFeature) =>
-      mcpSupport(grid, hostId, feature)?.enabledByDefault === true;
+      mcpSupport(grid, hostId, feature, location)?.enabledByDefault === true;
     const context: WriteContext = {
+      location,
       supports,
       require: (feature, field) => {
         if (supports(feature)) return true;
-        report.blockers.push(`\`${field}\` ${UNSUPPORTED[feature]}, which ${form.label} cannot do`);
+        report.blockers.push(
+          `\`${field}\` ${UNSUPPORTED[feature]}, which ${form.label} cannot do ${location === 'plugin' ? 'in a plugin' : 'in a configuration file'}`,
+        );
         return false;
       },
     };
@@ -282,7 +294,11 @@ export function writeWithGrid(grid: Grid, input: McpWriteInput): McpWriteResult 
     });
   }
 
-  return { document: { mcpServers: Object.fromEntries(written) }, outcomes, findings };
+  return {
+    document: { [form.serversKey[location]]: Object.fromEntries(written) },
+    outcomes,
+    findings,
+  };
 }
 
 /** What a field asks for, to complete "`<field>` ..., which <host> cannot do". */

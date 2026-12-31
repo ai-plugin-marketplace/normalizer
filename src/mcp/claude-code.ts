@@ -1,6 +1,6 @@
 /**
- * Claude Code's form of a plugin's MCP servers: `.mcp.json` at the plugin's root, or `mcpServers` in
- * `.claude-plugin/plugin.json`.
+ * Claude Code's form of MCP servers: `mcpServers` in a plugin's `.mcp.json` or manifest, in a
+ * project's `.mcp.json`, or in the user's `~/.claude.json`.
  *
  * @see https://code.claude.com/docs/en/mcp.md
  * @see https://code.claude.com/docs/en/plugins-reference.md
@@ -8,7 +8,13 @@
 import { z } from 'zod';
 
 import { ENV_NAME, isAbsolutePath, literal, parts, simplify } from './model.js';
-import type { McpServerDeclaration, McpStdioServer, McpText, McpTextPart } from './model.js';
+import type {
+  McpLocation,
+  McpServerDeclaration,
+  McpStdioServer,
+  McpText,
+  McpTextPart,
+} from './model.js';
 import { compact, describeIssues, unmodelled } from './host-form.js';
 import type { HostForm, WriteContext } from './host-form.js';
 import type { ServerReport } from './report.js';
@@ -58,16 +64,20 @@ function split(text: string, pattern: RegExp, toPart: (match: RegExpExecArray) =
   return simplify([...found, text.slice(offset)]);
 }
 
-/** Reads the references Claude Code expands in a value. */
-function parseText(text: string): McpText {
-  return split(text, REFERENCE, ([, option, name = '', fallback]) => {
-    if (option !== undefined) return { option };
+/**
+ * Reads the references Claude Code expands in a value. Outside a plugin, only environment variables
+ * are: `${user_config.KEY}` is plain text, and the path placeholders name variables like any other.
+ */
+function parseText(text: string, location: McpLocation): McpText {
+  return split(text, REFERENCE, ([whole, option, name = '', fallback]) => {
+    if (option !== undefined) return location === 'plugin' ? { option } : whole;
     if (fallback !== undefined) return { env: name, default: fallback };
-    return pathPart(name) ?? { env: name };
+    return (location === 'plugin' ? pathPart(name) : undefined) ?? { env: name };
   });
 }
 
-function parseHelper(text: string): McpText {
+function parseHelper(text: string, location: McpLocation): McpText {
+  if (location !== 'plugin') return text;
   return split(text, PATH_REFERENCE, ([, name = '']) => pathPart(name) ?? name);
 }
 
@@ -79,9 +89,19 @@ function renderPart(part: McpTextPart): string {
 }
 
 /** Writes a value, reporting plain text that Claude Code would read as a reference. */
-function renderText(text: McpText, field: string, report: ServerReport): string {
+function renderText(
+  text: McpText,
+  field: string,
+  { location, require }: WriteContext,
+  report: ServerReport,
+): string {
+  for (const part of parts(text)) {
+    if (typeof part === 'string') continue;
+    if ('path' in part) require(`text.${part.path}`, field);
+    else if ('option' in part) require('text.user-option', field);
+  }
   const rendered = parts(text).map(renderPart).join('');
-  if (JSON.stringify(parseText(rendered)) === JSON.stringify(simplify(parts(text)))) {
+  if (JSON.stringify(parseText(rendered, location)) === JSON.stringify(simplify(parts(text)))) {
     return rendered;
   }
   if (
@@ -134,10 +154,12 @@ const TRANSPORTS = {
 
 const TYPES = { 'streamable-http': 'http', sse: 'sse', websocket: 'ws' } as const;
 
-function mapText(values: Readonly<Record<string, string>> | undefined) {
+function mapText(values: Readonly<Record<string, string>> | undefined, location: McpLocation) {
   return (
     values &&
-    Object.fromEntries(Object.entries(values).map(([name, value]) => [name, parseText(value)]))
+    Object.fromEntries(
+      Object.entries(values).map(([name, value]) => [name, parseText(value, location)]),
+    )
   );
 }
 
@@ -159,7 +181,11 @@ function rejectWithheld(field: string, text: McpText, report: ServerReport): voi
   }
 }
 
-function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefined {
+function read(
+  raw: unknown,
+  location: McpLocation,
+  report: ServerReport,
+): McpServerDeclaration | undefined {
   const type = z.looseObject({ type: z.unknown() }).safeParse(raw).data?.type;
   if (type === undefined || type === 'stdio') {
     const parsed = stdioSchema.safeParse(raw);
@@ -172,9 +198,9 @@ function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefi
     const { type: _type, command, args, env, timeout, ...rest } = parsed.data;
     return compact({
       transport: 'stdio' as const,
-      command: parseText(command),
-      args: args?.map(parseText),
-      env: mapText(env),
+      command: parseText(command, location),
+      args: args?.map((arg) => parseText(arg, location)),
+      env: mapText(env, location),
       inheritEnv: true,
       toolTimeoutMs: readTimeout(timeout, report),
       extensions: unmodelled('claude', rest),
@@ -190,9 +216,9 @@ function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefi
   const { clientId, callbackPort, scopes, ...oauthRest } = oauth ?? {};
   const server = compact({
     transport: TRANSPORTS[kind],
-    url: parseText(url),
-    headers: mapText(headers),
-    headersHelper: headersHelper === undefined ? undefined : parseHelper(headersHelper),
+    url: parseText(url, location),
+    headers: mapText(headers, location),
+    headersHelper: headersHelper === undefined ? undefined : parseHelper(headersHelper, location),
     oauth:
       oauth && compact({ clientId, callbackPort, scopes: scopes?.split(/\s+/).filter(Boolean) }),
     toolTimeoutMs: readTimeout(timeout, report),
@@ -247,15 +273,16 @@ function withoutWorkingDirectory(server: McpStdioServer, report: ServerReport): 
 
 function write(
   declared: McpServerDeclaration,
-  { supports, require }: WriteContext,
+  context: WriteContext,
   report: ServerReport,
 ): Record<string, unknown> {
+  const { supports, require } = context;
   const renderMap = (field: string, values: Readonly<Record<string, McpText>> | undefined) =>
     values &&
     Object.fromEntries(
       Object.entries(values).map(([name, value]) => [
         name,
-        renderText(value, `${field}.${name}`, report),
+        renderText(value, `${field}.${name}`, context, report),
       ]),
     );
 
@@ -281,14 +308,25 @@ function write(
       if (!ENV_NAME.test(name)) report.blockers.push(`\`env\` has an unusable variable name`);
     }
     return compact({
-      command: renderText(server.command, 'command', report),
-      args: server.args?.map((arg, index) => renderText(arg, `args[${String(index)}]`, report)),
+      command: renderText(server.command, 'command', context, report),
+      args: server.args?.map((arg, index) =>
+        renderText(arg, `args[${String(index)}]`, context, report),
+      ),
       env: renderMap('env', server.env),
       timeout,
     });
   }
 
-  if (declared.headersHelper !== undefined) require('http.headers-helper', 'headersHelper');
+  if (declared.headersHelper !== undefined) {
+    require('http.headers-helper', 'headersHelper');
+    for (const part of parts(declared.headersHelper)) {
+      if (typeof part === 'string') continue;
+      if ('path' in part) require(`text.${part.path}`, 'headersHelper');
+      if ('option' in part) {
+        report.blockers.push('its `headersHelper` uses a user setting, which Claude Code rejects');
+      }
+    }
+  }
   const checked = { url: declared.url, ...declared.headers };
   for (const [name, value] of Object.entries(checked)) {
     for (const part of parts(value)) {
@@ -300,7 +338,7 @@ function write(
   const { clientId, callbackPort, scopes } = declared.oauth ?? {};
   return compact({
     type: TYPES[declared.transport],
-    url: renderText(declared.url, 'url', report),
+    url: renderText(declared.url, 'url', context, report),
     headers: renderMap('headers', declared.headers),
     headersHelper: declared.headersHelper && parts(declared.headersHelper).map(renderPart).join(''),
     timeout,
@@ -311,6 +349,7 @@ function write(
 /** Claude Code's reader and writer. */
 export const claudeCodeForm: HostForm = {
   label: 'Claude Code',
+  serversKey: { plugin: 'mcpServers', config: 'mcpServers' },
   read,
   write,
   modelledKeys: ['type', 'command', 'args', 'env', 'url', 'headers', 'headersHelper', 'timeout'],

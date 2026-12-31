@@ -72,14 +72,23 @@ Skills, which installs from the authored source and so keeps the skill with a wa
 
 ### MCP servers
 
-`readMcpServers` reads the MCP servers of a plugin from Claude Code's or Codex's form, and
-`writeMcpServers` writes them in either. Together they convert in both directions:
+`readMcpServers` reads MCP servers from Claude Code's or Codex's form, and
+`writeMcpServers` writes them in either. Together they convert in both directions, for a plugin
+(`location: 'plugin'`) and for a user's or project's configuration (`location: 'config'`):
 
 ```ts
 import { readMcpServers, writeMcpServers } from '@ai-plugin-marketplace/normalizer';
 
-const source = readMcpServers({ host: 'claude', document: JSON.parse(mcpJson) });
-const codex = writeMcpServers({ host: 'codex', servers: source.servers });
+const source = readMcpServers({
+  host: 'claude',
+  location: 'plugin',
+  document: JSON.parse(mcpJson),
+});
+const codex = writeMcpServers({
+  host: 'codex',
+  location: 'plugin',
+  servers: source.servers,
+});
 
 // codex.document: the content of the MCP file for Codex.
 // codex.outcomes: how each server is delivered.
@@ -91,7 +100,8 @@ server that a host cannot run as declared is left out with a warning. So is one 
 host cannot apply, such as a list of allowed tools, unless you pass `restrictionFallback: 'widen'`.
 The [specification](docs/specs/unified-model.md#10-mcp-servers) has the full mapping.
 
-These functions read and write no files, and `projectPluginForHosts` does not call them.
+For Codex's `config.toml`, pass the parsed TOML and serialize the returned document yourself. These
+functions read and write no files, and `projectPluginForHosts` does not call them.
 
 ### Skill frontmatter per host
 

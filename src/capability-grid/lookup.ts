@@ -184,16 +184,18 @@ function answer(support: ScopedSupport): SupportAnswer {
 }
 
 /**
- * How `host` supports an MCP feature for a plugin's servers, or `undefined` where the grid records
- * nothing about MCP on that host.
+ * How `host` supports an MCP feature for servers of a plugin or of a user's or project's
+ * configuration, or `undefined` where the grid records nothing about MCP on that host.
  */
 export function mcpSupport(
   grid: Grid,
   host: HostId,
   feature: McpFeature,
+  location: 'plugin' | 'config',
 ): SupportAnswer | undefined {
   const statement = grid.hosts[host].mcp?.[feature];
-  return statement && answer(statement);
+  const scope = location === 'plugin' ? 'plugin' : 'project';
+  return statement && answer(forScope(statement, scope, `mcp.${feature} on ${host}`));
 }
 
 /**

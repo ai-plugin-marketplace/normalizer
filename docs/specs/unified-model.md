@@ -628,9 +628,17 @@ path. Outcome records and results summaries name hosts by their ids (§4.2).
 
 A server is declared once, in a form that belongs to no host. `readMcpServers` turns a host's file
 into declarations, and `writeMcpServers` turns declarations into a host's file. Converting between two
-hosts is a read followed by a write, so both directions use one set of rules. This covers the MCP
-file of a plugin for Claude Code and Codex. It does not cover a user's own configuration, such as
-Codex's `config.toml`.
+hosts is a read followed by a write, so both directions use one set of rules. This covers Claude Code
+and Codex, and both places a host reads servers from:
+
+| Location | Claude Code                                                 | Codex                                                      |
+| -------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| `plugin` | `mcpServers` in `.mcp.json` or `.claude-plugin/plugin.json` | `mcpServers` in `.mcp.json` or `.codex-plugin/plugin.json` |
+| `config` | `mcpServers` in a project's `.mcp.json` or `~/.claude.json` | `mcp_servers` in a project's or the user's `config.toml`   |
+
+The functions take and return parsed content. Reading files, and parsing and writing TOML, is up to the
+caller. Reading from one location and writing to the other is allowed; what depends on a plugin, such as
+its directory, then has no counterpart and the server is left out.
 
 A server has a transport (`stdio`, `streamable-http`, `sse` or `websocket`), the settings of that
 transport, and optionally a tool-call timeout, lists of allowed and denied tools, and whether it is
@@ -687,6 +695,14 @@ written back for that host.
 | OAuth scopes                        | `oauth.scopes`, separated by spaces                | `scopes`, a list                                       |
 | disabled; allowed and denied tools  | not supported                                      | `enabled: false`; `enabled_tools`, `disabled_tools`    |
 
+In a user's or project's configuration, the mapping differs in these ways:
+
+- The plugin directory, data directory and user settings do not exist. Claude Code also does not fill in
+  `${CLAUDE_PROJECT_DIR}` there. A reader takes these placeholders as Claude Code does: as an ordinary
+  variable, or as text.
+- A relative `cwd` in `config.toml` is resolved against the session's directory.
+- `config.toml` has no `type`, and spells the OAuth fields `client_id` and `callback_port`.
+
 Differences between the hosts that apply to every server, or that no finding reports:
 
 - **Environment.** Claude Code gives a local server the user's whole environment. Codex gives it a few
@@ -698,5 +714,5 @@ Differences between the hosts that apply to every server, or that no finding rep
 - **Withheld credentials.** Claude Code sends some credentials, such as `NPM_TOKEN`, as empty text in
   `url` and `headers`. A server that refers to one is rejected, so that no other host sends it. Only
   the names its documentation lists are known.
-- **One file for both hosts.** Codex accepts a `.mcp.json` written for Claude Code without an error, but
+- **One plugin file for both hosts.** Codex accepts a plugin's `.mcp.json` written for Claude Code without an error, but
   sends no `headers` and does not fill in `${...}`. A plugin for both needs a file for each.

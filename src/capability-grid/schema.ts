@@ -96,7 +96,7 @@ export const POWER_IDS = [
 export type PowerId = (typeof POWER_IDS)[number];
 
 /**
- * What a plugin's MCP servers can ask of a host (spec section 10), named by what it applies to:
+ * What MCP servers can ask of a host (spec section 10), named by what it applies to:
  * `transport.*` for how the host reaches a server, `text.*` for what it fills in within configured
  * values, `stdio.*` for local processes and `http.*` for remote servers.
  */
@@ -846,8 +846,11 @@ const hostEntrySchema = z
   .object({
     skills: skillEntrySchema,
     hooks: hookEntrySchema,
-    /** MCP servers of a plugin. Absent where nothing is recorded; every feature when present. */
-    mcp: z.record(z.enum(MCP_FEATURES), scopedSupportSchema).optional(),
+    /**
+     * MCP servers. Absent where nothing is recorded; every feature when present. A `project`
+     * override holds for a user's configuration too.
+     */
+    mcp: z.record(z.enum(MCP_FEATURES), supportSchema).optional(),
   })
   .strict();
 

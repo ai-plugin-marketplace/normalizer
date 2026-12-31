@@ -4,11 +4,12 @@
 import type { z } from 'zod';
 
 import type { McpFeature } from '../capability-grid/schema.js';
-import type { McpHost, McpServerDeclaration } from './model.js';
+import type { McpHost, McpLocation, McpServerDeclaration } from './model.js';
 import type { ServerReport } from './report.js';
 
 /** What a writer may ask about the host it writes for. The answers come from the capability grid. */
 export interface WriteContext {
+  readonly location: McpLocation;
   /** Whether the host has the feature. */
   readonly supports: (feature: McpFeature) => boolean;
   /** Reports the server as unusable, naming the field that needs the feature, if the host lacks it. */
@@ -19,8 +20,14 @@ export interface WriteContext {
 export interface HostForm {
   /** The host's name in messages. */
   readonly label: string;
+  /** The key that holds the servers in the host's document. */
+  readonly serversKey: Readonly<Record<McpLocation, string>>;
   /** Reads one server, or reports why it cannot be read. */
-  readonly read: (raw: unknown, report: ServerReport) => McpServerDeclaration | undefined;
+  readonly read: (
+    raw: unknown,
+    location: McpLocation,
+    report: ServerReport,
+  ) => McpServerDeclaration | undefined;
   /** Writes one server. The result is discarded when the report has blockers. */
   readonly write: (
     server: McpServerDeclaration,

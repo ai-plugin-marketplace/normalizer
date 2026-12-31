@@ -152,9 +152,13 @@ export const INITIAL_PLUGIN_VERSION = "0.0.1";
 export type McpHost = 'claude' | 'codex';
 
 // @beta
+export type McpLocation = 'plugin' | 'config';
+
+// @beta
 export interface McpReadInput {
     readonly document: unknown;
     readonly host: McpHost;
+    readonly location: McpLocation;
     readonly plugin?: string | undefined;
 }
 
@@ -226,6 +230,7 @@ export type McpTextPart = string | {
 // @beta
 export interface McpWriteInput {
     readonly host: McpHost;
+    readonly location: McpLocation;
     readonly plugin?: string | undefined;
     readonly restrictionFallback?: 'omit' | 'widen' | undefined;
     readonly servers: Readonly<Record<string, McpServerDeclaration>>;
@@ -233,9 +238,7 @@ export interface McpWriteInput {
 
 // @beta
 export interface McpWriteResult {
-    readonly document: {
-        readonly mcpServers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
-    };
+    readonly document: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>;
     readonly findings: readonly Finding[];
     readonly outcomes: readonly FeatureOutcome[];
 }

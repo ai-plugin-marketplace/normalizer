@@ -1327,7 +1327,24 @@
           "date": "2026-12-31",
           "note": "A plugin server with `command: \"./server.js\"` and `cwd: \".\"` ran in the installed plugin's directory. Without `cwd`, one ran in the session's directory."
         }
-      ]
+      ],
+      "scopes": {
+        "project": {
+          "implementation": "unavailable",
+          "fidelity": ["omitted"],
+          "mechanism": "There is no plugin; a relative `cwd` is resolved against the session's directory.",
+          "evidence": [
+            {
+              "kind": "observation",
+              "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+              "hostVersion": "0.180.0",
+              "n": 1,
+              "date": "2026-12-31",
+              "note": "Servers in the user's and the project's `config.toml` with a relative `cwd` ran in that directory under the session's."
+            }
+          ]
+        }
+      }
     },
     "text.plugin-data": {
       "implementation": "unavailable",
@@ -1405,7 +1422,7 @@
     "stdio.working-directory": {
       "implementation": "native",
       "fidelity": [],
-      "mechanism": "`cwd`; a relative path is resolved against the installed plugin.",
+      "mechanism": "`cwd`; a relative path is resolved against the installed plugin, or in `config.toml` against the session's directory.",
       "evidence": [
         {
           "kind": "documentation",
@@ -1425,6 +1442,14 @@
           "n": 1,
           "date": "2026-12-31",
           "note": "A plugin server with `cwd: \".\"` ran in the installed plugin's directory."
+        },
+        {
+          "kind": "observation",
+          "ref": "https://learn.chatgpt.com/docs/extend/mcp.md",
+          "hostVersion": "0.180.0",
+          "n": 1,
+          "date": "2026-12-31",
+          "note": "Servers in the user's and the project's `config.toml` with a relative `cwd` ran in that directory under the session's."
         }
       ]
     },

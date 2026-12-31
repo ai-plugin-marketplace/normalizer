@@ -44,6 +44,7 @@ export { readMcpServers, writeMcpServers } from './mcp/convert.js';
 export type { McpReadInput, McpReadResult, McpWriteInput, McpWriteResult } from './mcp/convert.js';
 export type {
   McpHost,
+  McpLocation,
   McpRemoteServer,
   McpServerCommon,
   McpServerDeclaration,

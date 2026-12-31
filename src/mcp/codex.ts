@@ -1,10 +1,11 @@
 /**
- * Codex's form of a plugin's MCP servers: `.mcp.json` at the plugin's root, or the file or object
- * that `mcpServers` in `.codex-plugin/plugin.json` names.
+ * Codex's form of MCP servers: `mcpServers` in a plugin's `.mcp.json` or manifest, or `mcp_servers`
+ * in a user's or project's `config.toml`.
  *
  * Codex expands nothing in these files. It offers a few dedicated fields instead: `env_vars` passes
  * variables on, `bearer_token_env_var` and `env_http_headers` take header values from variables, and
- * a relative `cwd` is resolved against the installed plugin.
+ * a relative `cwd` is resolved against the installed plugin, or in `config.toml` against the session's
+ * directory.
  *
  * @see https://learn.chatgpt.com/docs/extend/mcp.md
  * @see https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/plugin_config.rs
@@ -14,6 +15,7 @@ import { z } from 'zod';
 
 import { isAbsolutePath, literal, parts, simplify } from './model.js';
 import type {
+  McpLocation,
   McpRemoteServer,
   McpServerDeclaration,
   McpStdioServer,
@@ -61,7 +63,7 @@ const remoteSchema = z.looseObject({
   env_http_headers: stringMap.optional(),
   bearer_token_env_var: z.string().optional(),
   http_headers_helper: z.string().min(1).optional(),
-  auth: z.enum(['oauth', 'chatgpt']).optional(),
+  auth: z.enum(['oauth', 'chatgpt', 'ema_auth']).optional(),
   oauth: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -86,7 +88,7 @@ const STDIO_ONLY = ['args', 'env', 'env_vars', 'cwd', 'bearer_token'];
 
 const KNOWN_TYPES = ['stdio', 'http', 'streamable_http', 'streamable-http'];
 
-/** Codex accepts these OAuth fields in either spelling, and prefers the one with underscores. */
+/** In a plugin, Codex accepts either spelling of these OAuth fields and prefers underscores. */
 const OAUTH_SPELLINGS: Readonly<Record<string, string>> = {
   clientId: 'client_id',
   clientSecret: 'client_secret',
@@ -105,12 +107,13 @@ function normalizeOauth(raw: Readonly<Record<string, unknown>> = {}): Record<str
   ]) as Record<string, unknown>;
 }
 
-function readDirectory(cwd: string): McpText {
-  if (isAbsolutePath(cwd)) return cwd;
+/** The directory a server runs in, or `undefined` for the session's own. */
+function readDirectory(cwd: string | undefined, location: McpLocation): McpText | undefined {
+  if (cwd === undefined || isAbsolutePath(cwd)) return cwd;
   const relative = cwd.replace(/^(?:\.\/+)+/, '').replace(/\/+$/, '');
-  return relative === '' || relative === '.'
-    ? [{ path: 'plugin-root' }]
-    : [{ path: 'plugin-root' }, `/${relative}`];
+  const isBase = relative === '' || relative === '.';
+  if (location === 'config') return isBase ? undefined : relative;
+  return isBase ? [{ path: 'plugin-root' }] : [{ path: 'plugin-root' }, `/${relative}`];
 }
 
 function readTools(allow: string[] | undefined, deny: string[] | undefined) {
@@ -145,7 +148,11 @@ function readHeaders(
   return headers.size === 0 ? undefined : Object.fromEntries(headers.values());
 }
 
-function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefined {
+function read(
+  raw: unknown,
+  location: McpLocation,
+  report: ServerReport,
+): McpServerDeclaration | undefined {
   const object = z.record(z.string(), z.unknown()).safeParse(raw);
   if (!object.success) {
     report.invalid('it is not an object.');
@@ -190,7 +197,7 @@ function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefi
       args,
       env: Object.keys(variables).length === 0 ? undefined : variables,
       inheritEnv: false,
-      workingDirectory: cwd === undefined ? undefined : readDirectory(cwd),
+      workingDirectory: readDirectory(cwd, location),
       enabled,
       toolTimeoutMs: tool_timeout_sec === undefined ? undefined : tool_timeout_sec * 1000,
       tools: readTools(enabled_tools, disabled_tools),
@@ -210,11 +217,17 @@ function read(raw: unknown, report: ServerReport): McpServerDeclaration | undefi
     parsed.data;
   const { url, http_headers, env_http_headers, bearer_token_env_var, ...further } = distant;
   const { http_headers_helper, scopes, oauth: rawOauth, ...rest } = further;
+  if (rest.auth === 'ema_auth' && location === 'plugin') {
+    report.invalid('Codex does not let a plugin use `auth: "ema_auth"`.');
+    return undefined;
+  }
   if (type !== undefined && (type === 'stdio' || !KNOWN_TYPES.includes(type))) {
     report.differs('Codex ignores its `type` and connects over streamable HTTP.');
   }
 
-  const oauth = oauthSchema.safeParse(normalizeOauth(rawOauth));
+  const oauth = oauthSchema.safeParse(
+    location === 'plugin' ? normalizeOauth(rawOauth) : (rawOauth ?? {}),
+  );
   if (!oauth.success) {
     report.invalid(`\`oauth\`: ${describeIssues(oauth.error)}.`);
     return undefined;
@@ -281,7 +294,11 @@ function writeStdio(
     } else {
       cwd = literal(workingDirectory);
       if (cwd === undefined) {
-        report.blockers.push('Codex can start it only in a fixed directory or in the plugin');
+        report.blockers.push('Codex cannot fill in its working directory');
+      } else if (context.location === 'plugin' && !isAbsolutePath(cwd)) {
+        report.blockers.push(
+          "its working directory is relative to the session's, and Codex would resolve it in the plugin",
+        );
       }
     }
   }
@@ -385,9 +402,13 @@ function writeRemote(
   }
 
   const { clientId, callbackPort, scopes } = server.oauth ?? {};
-  const oauth = compact({ clientId, callbackPort });
+  const inPlugin = context.location === 'plugin';
+  const oauth = inPlugin
+    ? compact({ clientId, callbackPort })
+    : compact({ client_id: clientId, callback_port: callbackPort });
   return compact({
-    type: 'http',
+    // `config.toml` has no such field, and Codex warns about it there.
+    type: inPlugin ? 'http' : undefined,
     url: plain(server.url, 'url', context, report),
     http_headers: statics.length === 0 ? undefined : Object.fromEntries(statics),
     env_http_headers: fromEnv.length === 0 ? undefined : Object.fromEntries(fromEnv),
@@ -417,6 +438,7 @@ function write(
 /** Codex's reader and writer. */
 export const codexForm: HostForm = {
   label: 'Codex',
+  serversKey: { plugin: 'mcpServers', config: 'mcp_servers' },
   read,
   write,
   modelledKeys: [

@@ -21,6 +21,15 @@ import { z } from 'zod';
 export type McpHost = 'claude' | 'codex';
 
 /**
+ * Where a host reads the servers from: an installed plugin, or the configuration of a user or a
+ * project. A host treats the same entry differently in the two; for example, only a plugin has a
+ * directory of its own.
+ *
+ * @beta
+ */
+export type McpLocation = 'plugin' | 'config';
+
+/**
  * One piece of a value: plain text, or something the host supplies when it starts the server.
  *
  * - `{ env }`: an environment variable of the user's, with an optional `default` for when it is unset.
@@ -91,8 +100,8 @@ export interface McpStdioServer extends McpServerCommon {
    */
   readonly inheritEnv?: boolean | undefined;
   /**
-   * Where the server runs: an absolute path, or a path that starts with a `{ path }` part. Absent
-   * means the directory the session runs in.
+   * Where the server runs: an absolute path, a path that starts with a `{ path }` part, or a path
+   * relative to the directory the session runs in. Absent means that directory itself.
    */
   readonly workingDirectory?: McpText | undefined;
 }
@@ -143,12 +152,6 @@ const textSchema = z.union([z.string(), z.array(textPartSchema)]);
 /** Text that names something, so it cannot be empty. */
 const requiredTextSchema = textSchema.refine((text) => text.length > 0, 'must not be empty');
 
-/** A directory that does not depend on where it is resolved from. */
-const directorySchema = requiredTextSchema.refine((text) => {
-  const first = parts(text)[0];
-  return typeof first === 'string' ? isAbsolutePath(first) : first !== undefined && 'path' in first;
-}, 'must be an absolute path or start with a { path } part');
-
 const commonShape = {
   enabled: z.boolean().optional(),
   toolTimeoutMs: z.number().positive().optional(),
@@ -173,7 +176,7 @@ export const mcpServerDeclarationSchema: z.ZodType<McpServerDeclaration> = z.dis
       args: z.array(textSchema).optional(),
       env: z.record(z.string(), textSchema).optional(),
       inheritEnv: z.boolean().optional(),
-      workingDirectory: directorySchema.optional(),
+      workingDirectory: requiredTextSchema.optional(),
       ...commonShape,
     }),
     z.strictObject({

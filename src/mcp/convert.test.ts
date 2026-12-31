@@ -7,14 +7,27 @@ import { describe, expect, it } from 'vitest';
 import { loadCapabilityGrid } from '../capability-grid/lookup.js';
 import type { Grid } from '../capability-grid/schema.js';
 import { readMcpServers, writeMcpServers, writeWithGrid } from './convert.js';
-import type { McpHost, McpServerDeclaration } from './model.js';
+import type { McpHost, McpLocation, McpServerDeclaration } from './model.js';
+
+interface ConvertOptions {
+  restrictionFallback?: 'widen' | undefined;
+  location?: McpLocation;
+}
 
 /** Converts one server and returns its entry, `undefined` when it was left out, and what was said. */
-function convert(from: McpHost, to: McpHost, entry: unknown, restrictionFallback?: 'widen') {
-  const source = readMcpServers({ host: from, document: { mcpServers: { s: entry } } });
-  const target = writeMcpServers({ host: to, servers: source.servers, restrictionFallback });
+function convert(
+  from: McpHost,
+  to: McpHost,
+  entry: unknown,
+  { restrictionFallback, location = 'plugin' }: ConvertOptions = {},
+) {
+  const key = (host: McpHost) =>
+    host === 'codex' && location === 'config' ? 'mcp_servers' : 'mcpServers';
+  const source = readMcpServers({ host: from, location, document: { [key(from)]: { s: entry } } });
+  const { servers } = source;
+  const target = writeMcpServers({ host: to, location, servers, restrictionFallback });
   return {
-    entry: target.document.mcpServers['s'],
+    entry: target.document[key(to)]?.['s'],
     outcome: target.outcomes[0],
     codes: [...source.findings, ...target.findings].map(({ code }) => code),
     text: [...source.findings, ...target.findings].map(({ message }) => message).join('\n'),
@@ -23,10 +36,10 @@ function convert(from: McpHost, to: McpHost, entry: unknown, restrictionFallback
 
 const toCodex = (entry: unknown) => convert('claude', 'codex', entry);
 const toClaude = (entry: unknown, fallback?: 'widen') =>
-  convert('codex', 'claude', entry, fallback);
+  convert('codex', 'claude', entry, { restrictionFallback: fallback });
 
 function write(host: McpHost, server: McpServerDeclaration) {
-  return writeMcpServers({ host, servers: { s: server } });
+  return writeMcpServers({ host, location: 'plugin', servers: { s: server } });
 }
 
 describe('Claude Code to Codex', () => {
@@ -287,6 +300,7 @@ describe('reading', () => {
   ])('reports a server %s cannot use and keeps the others: %j', (host, bad) => {
     const { servers, findings } = readMcpServers({
       host,
+      location: 'plugin',
       document: { mcpServers: { bad, good: { command: 'x' } } },
       plugin: 'demo',
     });
@@ -304,20 +318,22 @@ describe('reading', () => {
     const document: unknown = JSON.parse(
       '{"__proto__": {"command": "x"}, "a b": {"command": "y"}}',
     );
-    const { servers } = readMcpServers({ host: 'codex', document });
+    const { servers } = readMcpServers({ host: 'codex', location: 'plugin', document });
     expect(Object.keys(servers)).toEqual(['__proto__', 'a b']);
-    const written = writeMcpServers({ host: 'codex', servers });
-    expect(Object.keys(written.document.mcpServers)).toEqual(['__proto__', 'a b']);
+    const written = writeMcpServers({ host: 'codex', location: 'plugin', servers });
+    expect(Object.keys(written.document['mcpServers'] ?? {})).toEqual(['__proto__', 'a b']);
   });
 
   it.each([[null], [[]], ['x'], [{ mcpServers: [] }]])('rejects the document %j', (document) => {
-    const { servers, findings } = readMcpServers({ host: 'claude', document });
+    const { servers, findings } = readMcpServers({ host: 'claude', location: 'plugin', document });
     expect(servers).toEqual({});
     expect(findings.map(({ severity }) => severity)).toEqual(['hard']);
   });
 
   it('refuses a host it has no form for', () => {
-    expect(() => readMcpServers({ host: 'cursor' as McpHost, document: {} })).toThrow('cursor');
+    expect(() =>
+      readMcpServers({ host: 'cursor' as McpHost, location: 'plugin', document: {} }),
+    ).toThrow('cursor');
   });
 });
 
@@ -383,6 +399,107 @@ describe('round trips', () => {
   });
 });
 
+describe('user and project configuration', () => {
+  const location = 'config';
+
+  it("writes Codex's config.toml keys", () => {
+    const { entry, codes } = convert(
+      'claude',
+      'codex',
+      {
+        type: 'http',
+        url: 'https://example.com',
+        headers: { Authorization: 'Bearer ${T}' },
+        oauth: { clientId: 'id', callbackPort: 8080 },
+      },
+      { location },
+    );
+    // No `type`, and OAuth fields with underscores: config.toml ignores the other spellings.
+    expect(entry).toEqual({
+      url: 'https://example.com',
+      bearer_token_env_var: 'T',
+      oauth: { client_id: 'id', callback_port: 8080 },
+    });
+    expect(codes).toEqual([]);
+  });
+
+  it("resolves a relative cwd in config.toml against the session's directory", () => {
+    const { entry } = convert(
+      'codex',
+      'claude',
+      { command: './server', args: ['../a'], cwd: './sub' },
+      { location },
+    );
+    expect(entry).toEqual({ command: 'sub/server', args: ['sub/../a'] });
+  });
+
+  it('ignores the OAuth spelling that only a plugin may use', () => {
+    const { entry, text } = convert(
+      'codex',
+      'claude',
+      { url: 'https://example.com', oauth: { clientId: 'id' } },
+      { location },
+    );
+    expect(entry).toEqual({ type: 'http', url: 'https://example.com' });
+    expect(text).toContain("Codex's `oauth.clientId`");
+  });
+
+  it('reads plugin placeholders in a Claude Code configuration as Claude Code does', () => {
+    const { servers } = readMcpServers({
+      host: 'claude',
+      location,
+      document: {
+        mcpServers: { s: { command: '${CLAUDE_PLUGIN_ROOT}/x', args: ['${user_config.k}'] } },
+      },
+    });
+    expect(servers['s']).toMatchObject({
+      command: [{ env: 'CLAUDE_PLUGIN_ROOT' }, '/x'],
+      args: ['${user_config.k}'],
+    });
+  });
+
+  it.each<McpHost>(['claude', 'codex'])(
+    "leaves a server that needs its plugin's directory out of a %s configuration",
+    (host) => {
+      const { document, findings } = writeMcpServers({
+        host,
+        location,
+        servers: { s: { transport: 'stdio', command: [{ path: 'plugin-root' }, '/x'] } },
+      });
+      expect(Object.values(document)).toEqual([{}]);
+      expect(findings.map(({ code }) => code)).toEqual(['mcp-server-omitted']);
+    },
+  );
+
+  it("does not move a directory under the session's into a plugin", () => {
+    const { document } = writeMcpServers({
+      host: 'codex',
+      location: 'plugin',
+      servers: { s: { transport: 'stdio', command: 'x', workingDirectory: 'sub' } },
+    });
+    expect(document['mcpServers']).toEqual({});
+  });
+
+  it('finds the servers in a whole configuration file, and none where it states none', () => {
+    const read = (document: unknown) => readMcpServers({ host: 'codex', location, document });
+    expect(Object.keys(read({ model: 'm', mcp_servers: { s: { command: 'x' } } }).servers)).toEqual(
+      ['s'],
+    );
+    expect(read({ model: 'm' })).toEqual({ servers: {}, findings: [] });
+  });
+
+  it('writes a server back as it was read', () => {
+    const entry = {
+      url: 'https://example.com',
+      auth: 'ema_auth',
+      http_headers_helper: '/bin/h',
+      http_headers_helper_env_vars: ['A'],
+      oauth: { client_id: 'id', client_secret: 's' },
+    };
+    expect(convert('codex', 'codex', entry, { location }).entry).toEqual(entry);
+  });
+});
+
 describe('writing a declaration', () => {
   it('writes one declaration for both hosts without a warning when both can honour it', () => {
     const server: McpServerDeclaration = {
@@ -405,7 +522,6 @@ describe('writing a declaration', () => {
 
   it.each<[string, unknown]>([
     ['an unknown field', { transport: 'stdio', command: 'x', cwd: '.' }],
-    ['a relative working directory', { transport: 'stdio', command: 'x', workingDirectory: 'sub' }],
     ['no command', { transport: 'stdio', command: '' }],
     [
       'an extension that repeats a modelled field',
@@ -413,7 +529,7 @@ describe('writing a declaration', () => {
     ],
   ])('rejects a declaration with %s', (_name, server) => {
     const { document, outcomes, findings } = write('codex', server as McpServerDeclaration);
-    expect(document.mcpServers).toEqual({});
+    expect(document['mcpServers']).toEqual({});
     expect(outcomes).toEqual([]);
     expect(findings.map(({ severity, code }) => [severity, code])).toEqual([
       ['hard', 'mcp-declaration-invalid'],
@@ -426,7 +542,7 @@ describe('writing a declaration', () => {
       url: 'https://example.com',
       headers: { 'X-Key': [{ env: 'NPM_TOKEN' }] },
     });
-    expect(document.mcpServers).toEqual({});
+    expect(document['mcpServers']).toEqual({});
   });
 });
 
@@ -442,6 +558,7 @@ it('follows the capability grid rather than its own idea of a host', () => {
   };
   const { outcomes } = writeWithGrid(grid, {
     host: 'codex',
+    location: 'plugin',
     servers: { s: { transport: 'stdio', command: 'x', env: { A: [{ env: 'A' }] } } },
   });
   expect(outcomes[0]?.implementation).toBe('unavailable');
