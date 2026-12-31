@@ -125,6 +125,11 @@ describe('Claude Code to Codex', () => {
       '`headersHelper`',
     ],
     [
+      'a path in the plugin beside an option in the session directory',
+      { command: '${CLAUDE_PLUGIN_ROOT}/server', args: ['--root=./src'] },
+      'only one of them',
+    ],
+    [
       'a path in the plugin beside one in the session directory',
       { command: '${CLAUDE_PLUGIN_ROOT}/server', args: ['.'] },
       'only one of them',

@@ -287,7 +287,7 @@ function writeStdio(
   }
   if (usesRoot && require('text.plugin-root', 'the plugin directory')) {
     if (workingDirectory === undefined) {
-      if ([command, ...args].some((text) => /^\.\.?(?:\/|$)/.test(literal(text) ?? ''))) {
+      if (texts.some((text) => /^(?:[^=/]*=)?\.\.?(?:\/|$)/.test(literal(text) ?? ''))) {
         report.blockers.push(
           "it uses paths relative to both the plugin's directory and the session's, and Codex can resolve only one of them",
         );
